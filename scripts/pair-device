@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Pair Cupola through its real Add computer UI, without a human step.
 
-This test harness approves with `cupola pair --yes`, which exists only in
-dev-pairing builds (never in released packages). Released CLIs instead require
-the person's phone verification text: `pair --approve <deviceId> --code <text>`.
+This test harness approves with `cupola pair --yes --watch-stdin`, so `--host-cli`
+(default: `cupola` on the host's PATH) must be a CLI that offers it. Released
+CLIs instead require the person's phone verification text:
+`pair --approve <deviceId> --code <text>`.
 No pairing deep link,
 production install, profile creation, provider prompt or chat mutation is used.
 """
@@ -69,62 +70,6 @@ def lock_device(device):
         handle.close()
         raise LeaseBusy(f"app: device {device} is already being paired by another command")
     return handle
-
-
-def host_cli(args):
-    if args.host_cli:
-        return args.host_cli
-    if args.host != "local":
-        return remote_host_cli(args)
-    # An installed `wonder` is a release build with no blind approval. Build the
-    # dev host (feature dev-pairing) from this checkout without installing or
-    # restarting the companion.
-    target = ROOT / ".local/build/auto-pair-cli"
-    env = dict(os.environ, CARGO_TARGET_DIR=str(target))
-    env["CARGO_BUILD_JOBS"] = str(min(4, max(1, int(env.get("CARGO_BUILD_JOBS", "4")))))
-    with (args.evidence / "cli-build.log").open("w") as log:
-        result = subprocess.run(["cargo", "build", "-p", "wonderd", "--features", "dev-pairing", "--bin", "cupola"],
-                                cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=args.build_timeout)
-    if result.returncode:
-        raise Failure("host: local CLI build failed; see cli-build.log")
-    return str(target / "debug/cupola")
-
-
-def remote_host_build(host, source):
-    """Build in the selected VM checkout; never use or replace its installation."""
-    build = ["build", "--locked", "-p", "wonderd", "--features", "dev-pairing", "--bin", "cupola", "--bin", "wonderd"]
-    if host.platform == "windows":
-        source = ps_quote(source) if source else "(Join-Path $HOME 'Wonder')"
-        script = ("$ErrorActionPreference='Stop'; Set-Location " + source + "; "
-                  "if (-not $env:CARGO_BUILD_JOBS -or [int]$env:CARGO_BUILD_JOBS -gt 4) {$env:CARGO_BUILD_JOBS='4'}; "
-                  "$env:CARGO_TARGET_DIR=(Join-Path (Get-Location) '.local/build/auto-pair-cli'); "
-                  "$env:PATH=(Join-Path $HOME '.cargo/bin')+';'+$env:PATH; "
-                  "$env:WONDER_WIN_ARCH=if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') {'aarch64'} else {'x86_64'}; "
-                  "& (Join-Path $env:ProgramFiles 'Git/bin/bash.exe') 'scripts/windows/cargo-windows' " +
-                  " ".join(ps_quote(a) for a in build) + "; if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}; "
-                  "Write-Output ('WONDER_DEV_CLI='+ (Join-Path $env:CARGO_TARGET_DIR ($env:WONDER_WIN_ARCH+'-pc-windows-gnullvm/debug/cupola.exe')))")
-        encoded = base64.b64encode(script.encode("utf-16le")).decode()
-        return [*host.ssh, "powershell -NoProfile -NonInteractive -OutputFormat Text -EncodedCommand " + encoded]
-    source = shlex.quote(source) if source else '"$HOME/Wonder"'
-    script = ('set -eu; export PATH="$HOME/.cargo/bin:$PATH"; cd ' + source + '; '
-              'export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-4}; '
-              'if [ "$CARGO_BUILD_JOBS" -gt 4 ]; then export CARGO_BUILD_JOBS=4; fi; '
-              'export CARGO_TARGET_DIR="$PWD/.local/build/auto-pair-cli"; ' +
-              shlex.join(["cargo", *build]) + '; printf "\\nWONDER_DEV_CLI=%s/debug/cupola\\n" "$CARGO_TARGET_DIR"')
-    return [*host.ssh, "sh -c " + shlex.quote(script)]
-
-
-def remote_host_cli(args):
-    host = Host(args.host, args.host_platform, "cupola")
-    result = subprocess.run(remote_host_build(host, args.host_source), text=True, capture_output=True,
-                            timeout=args.build_timeout)
-    (args.evidence / "cli-build.log").write_text(result.stdout + result.stderr)
-    if result.returncode:
-        raise Failure("host: VM dev-pairing CLI build failed; select a current checkout with --host-source; see cli-build.log")
-    paths = [line.removeprefix("WONDER_DEV_CLI=") for line in result.stdout.splitlines() if line.startswith("WONDER_DEV_CLI=")]
-    if len(paths) != 1:
-        raise Failure("host: VM build did not identify its dev-pairing CLI; see cli-build.log")
-    return paths[0]
 
 
 def select_profiles(profiles, device, now):
@@ -312,7 +257,7 @@ def pair(args):
             lease = True
         elif not args.xctestrun:
             physical_profiles(args)
-        host = Host(args.host, args.host_platform, host_cli(args), args.host_data_dir)
+        host = Host(args.host, args.host_platform, args.host_cli, args.host_data_dir)
         status = host.call("status").get("host") or {}
         host_id = status.get("hostInstallationId")
         if not host_id:
@@ -474,8 +419,7 @@ def main():
     parser.add_argument("--host", required=True, help="local or an SSH name (linux-build-host / windows-build-host)")
     parser.add_argument("--device", required=True, help="simulator UDID or USB device UDID; Testing only")
     parser.add_argument("--host-platform", choices=["auto", "posix", "windows"], default="auto")
-    parser.add_argument("--host-cli", help="explicit dev-pairing executable; otherwise build from source on the host")
-    parser.add_argument("--host-source", help="remote checkout to build (default: the SSH user's default source folder); never installs or restarts the host")
+    parser.add_argument("--host-cli", default="cupola", help="cupola on that host (default: on PATH)")
     parser.add_argument("--host-data-dir", help="optional existing host data directory, passed only on that host")
     parser.add_argument("--method", choices=["link", "code"], default="link")
     parser.add_argument("--route", choices=["tailscale", "home"], help="route the offer names (default: the host's main route)")

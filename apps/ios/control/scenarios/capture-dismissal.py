@@ -14,7 +14,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[4]
 BASE = ['subagent-fixture', 'chat-layout', 'chat-layout-unsaved', 'project-subagents',
-        'terminal-available', 'project-files-send', 'open-project-thread', 'rail-fixture']
+        'project-files-send', 'open-project-thread', 'rail-fixture']
 TARGETS = {'files': 'workspace-file-list', 'pull-requests': 'pull-request-row:128',
            'reply-changes': 'reply-changes', 'details': 'thread-details-rename',
            'terminal': 'terminal-output', 'agent-task': 'project-subagent-transcript',
@@ -208,7 +208,7 @@ def main():
             if screen == 'effort': fixtures += ['project-provider-switch', 'context-usage']
             if screen == 'context': fixtures += ['context-usage', 'context-usage-open']
             if screen == 'tasks':
-                fixtures += ['project-claude-tasks', 'task-roster-open']
+                fixtures += ['task-roster-open']
                 if args.device == 'duo': fixtures += ['task-roster-in-bar']
             if screen == 'voice': fixtures += ['voice-preview', 'project-actions', 'project-speed', 'send-states']
             if screen == 'browser':

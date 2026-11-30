@@ -1,0 +1,21 @@
+# On a computer that serves T3, a chat's Terminal pill opens a shell for that chat (a local fixture stands in for the computer's shell): recorded output shows, typing echoes, and closing and reopening keeps the shell; no chat route is read. Scripted T3 server only, no model
+driver on
+launch --fixture t3-wire --fixture terminal-preview --fixture t3-scripted --arg projects,chats,running-turn
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-thread:claude:thread:fixture:chat-1 --timeout 20
+tap --id project-thread:claude:thread:fixture:chat-1
+wait --id message-draft --timeout 15
+wait --contains "Settings now group appearance and notifications." --timeout 15
+wait --id conversation-terminal-pill --timeout 10
+tap --id conversation-terminal-pill
+wait --id terminal-output --contains "build.sh" --timeout 15
+wait --id terminal-key-ctrl --contains "Off" --timeout 10
+shot t3-terminal-open
+type "pwd"
+wait --id terminal-output --contains "wonder-app % pwd" --timeout 5
+tap --id terminal-key-ctrl
+type "c"
+wait --id terminal-output --contains "pwd^C" --timeout 5
+shot t3-terminal-typed

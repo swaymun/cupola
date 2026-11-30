@@ -89,51 +89,25 @@ private struct InlineSVGSheet: View {
     }
 }
 
-/// An SVG drawing from a converted page, shown as a picture: its markup is an
-/// `<img>` in the sandboxed web view (no scripts, no network, no navigation),
-/// so nothing in it runs or loads. The wrapper is built off the main actor.
-struct HTMLDrawingView: View {
-    let drawing: HTMLVisualPage.Drawing
-    @State private var html: String?
-    var body: some View {
-        Group {
-            if let html { ConstrainedHTML(html: html).allowsHitTesting(false) } else { Color.clear }
-        }
-        .task(id: drawing.svg) {
-            let svg = drawing.svg
-            html = await Task.detached(priority: .userInitiated) {
-                "<style>html,body{margin:0;height:100%;background:transparent}img{width:100%;height:100%;object-fit:contain}</style>"
-                    + "<img alt=\"\" src=\"data:image/svg+xml;base64,\(Data(svg.utf8).base64EncodedString())\">"
-            }.value
-        }
-    }
-}
-
-/// A page an agent published for the reader (T3 Code's `html_render`), drawn
-/// from its verified file in the reader's theme: a bounded preview
-/// in the conversation, the whole page behind Expand.
-/// Download and conversion run off the main actor; a page already prepared
-/// (same SHA-256) shows at once when its row returns.
+/// A page an agent published for the reader (T3's `html_render`), drawn from
+/// its verified bytes in the reader's theme: the page in the conversation at
+/// the height it measures, the whole page full screen behind Expand.
+/// A page already fetched shows at once when its row returns.
 struct PublishedPageView: View {
     let model: ConnectionModel
     let chat: ChatSummary
     let file: ConversationFile
     @Environment(\.wonderTheme) private var theme
     @Environment(\.wonderTypography) private var typography
-    @State private var prepared: HTMLVisualCache.Prepared?
+    @State private var prepared: HTMLPageCache.Prepared?
     @State private var failure: String?
     @State private var expanded = false
     @State private var retry = 0
-    /// Parts shown in the row; the rest opens with Expand.
-    static let inlineBlocks = 16
 
     private var title: String { Self.title(of: file) }
     /// The page's name without its file extension.
     static func title(of file: ConversationFile) -> String {
-        for suffix in [".html", ".json"] where file.name.lowercased().hasSuffix(suffix) {
-            return String(file.name.dropLast(suffix.count))
-        }
-        return file.name
+        file.name.lowercased().hasSuffix(".html") ? String(file.name.dropLast(5)) : file.name
     }
 
     var body: some View {
@@ -161,30 +135,13 @@ struct PublishedPageView: View {
         .accessibilityIdentifier("html-render-page")
         .task(id: "\(file.id):\(file.sha256 ?? ""):\(retry)") { await load() }
         .sheet(isPresented: $expanded) {
-            if let prepared { ExpandedMessageSheet(title: title, content: .page(prepared.html, fence: false)) }
+            if let prepared { ExpandedMessageSheet(title: title, source: prepared.html, fence: false) }
         }
     }
 
     @ViewBuilder private var content: some View {
         if let prepared {
-            if prepared.rendersHTML {
-                HTMLArtifactView(html: prepared.html, inline: true)
-            } else if prepared.page.isEmpty {
-                Text("This page has nothing Cupola can show.")
-                    .font(typography.font(.footnote)).foregroundStyle(theme.secondaryText)
-            } else {
-                let opening = prepared.page.opening(Self.inlineBlocks)
-                HTMLVisualPageView(page: opening.page, theme: theme.nativeUI,
-                                   fonts: typography.nativeUI,
-                                   lazy: false, drawing: { AnyView(HTMLDrawingView(drawing: $0)) }) { text in
-                    AgentMessageText(text: text)
-                }
-                if opening.remaining > 0 {
-                    Button("Show the whole page (\(opening.remaining) more \(opening.remaining == 1 ? "part" : "parts"))") { expanded = true }
-                        .font(.subheadline.weight(.medium)).frame(minHeight: 44)
-                        .accessibilityIdentifier("html-render-more")
-                }
-            }
+            HTMLArtifactView(html: prepared.html, inline: true, initialHeight: CGFloat(file.height ?? 80))
         } else if let failure {
             VStack(alignment: .leading, spacing: 4) {
                 Label(failure, systemImage: "exclamationmark.triangle").font(typography.font(.footnote))
@@ -198,13 +155,13 @@ struct PublishedPageView: View {
 
     private func load() async {
         failure = nil
-        if let sha256 = file.sha256, let hit = await HTMLVisualCache.shared.cached(sha256: sha256) {
+        if let hit = await HTMLPageCache.shared.cached(file) {
             prepared = hit
             return
         }
         do {
             let data = try await model.download(file, chat: chat)
-            guard let value = await HTMLVisualCache.shared.prepare(page: data)
+            guard let value = await HTMLPageCache.shared.prepare(page: data, file: file)
             else { throw FileFailure.integrity }
             guard !Task.isCancelled else { return }
             prepared = value

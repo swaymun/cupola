@@ -1,0 +1,24 @@
+{
+  // Not upstream's tsconfig.base.json: that one turns on the Effect diagnostics, and this package
+  // is a plain command-line harness checked together with tests/oracle/tools and
+  // clients/chrome/link (the replay drives a scenario with the recorder's own driver), which are
+  // written for bun without Effect. The strictness flags are upstream's, except the two that
+  // code rules out (parameter properties, loose optional properties).
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "useDefineForClassFields": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true,
+    "types": ["node"],
+    "lib": ["ESNext", "DOM", "DOM.Iterable"]
+  },
+  "include": ["src", "test", "vite.config.ts"]
+}

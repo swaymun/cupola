@@ -6,8 +6,8 @@ launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-un
 wait --id new-chat-draft --timeout 30
 shot ui-polish-new-chat
 sidebar open
-wait --id pinned-thread:codex:read-fixture --timeout 20
-tap --id pinned-thread:codex:read-fixture
+wait --id pinned-thread:codex:fixture-parent-conversation --timeout 20
+tap --id pinned-thread:codex:fixture-parent-conversation
 wait --id message-draft --timeout 20
 shot ui-polish-conversation
 tap --id message-draft
@@ -23,6 +23,8 @@ tap --id settings-computer:diagnostic-host
 wait --id connection-settings --timeout 10
 shot ui-polish-computer-settings
 back
+# This iPhone › Notifications: the Apple sign-in, then the switches.
+tap --id settings-notifications-row
 wait --id account-consent --timeout 10
 wait --id account-sign-in-apple
 shot ui-polish-notifications
@@ -30,6 +32,7 @@ tap --id account-sign-in-apple
 wait --id settings-notifications --contains "Off" --timeout 10
 wait --id account-provider --timeout 10
 shot ui-polish-notifications-signed-in
+back
 wait --id settings-add-computer --timeout 10
 tap --id settings-add-computer
 wait --id pairing-entry-mode --timeout 10
@@ -68,8 +71,8 @@ shot ui-polish-automations
 back
 sidebar open
 wait --id sidebar-automations --timeout 10
-launch --fixture automations-fixture --arg=-diagnostics-theme --arg=wonder --arg=-UIPreferredContentSizeCategoryName --arg=UICTContentSizeCategoryL --arg=-AppleInterfaceStyle --arg=Light
-wait --id automation-row:fixture-morning-schedule --timeout 15
+launch --fixture t3-wire --fixture automations-open --fixture t3-scripted --arg projects,chats,providers,scheduled-tasks --arg=-diagnostics-theme --arg=wonder --arg=-UIPreferredContentSizeCategoryName --arg=UICTContentSizeCategoryL --arg=-AppleInterfaceStyle --arg=Light
+wait --id automation-row:scheduled-task:fixture:morning --timeout 20
 shot ui-polish-automations-saved
 tap --id project-automation-new
 wait --id project-automation-thread --timeout 10
@@ -96,6 +99,7 @@ launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-un
 wait --id open-sidebar --timeout 30
 sidebar open
 tap --id sidebar-settings
+tap --id settings-notifications-row
 wait --id settings-notifications --timeout 10
 wait --id settings-live-activities --contains "Off" --timeout 5
 shot ui-polish-settings-system-off

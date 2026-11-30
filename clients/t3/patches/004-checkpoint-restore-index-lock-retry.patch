@@ -1,0 +1,24 @@
+diff --git a/apps/server/src/vcs/VcsProcess.ts b/apps/server/src/vcs/VcsProcess.ts
+index 28b46c8..a4c45dc 100644
+--- a/apps/server/src/vcs/VcsProcess.ts
++++ b/apps/server/src/vcs/VcsProcess.ts
+@@ -79,6 +79,7 @@ export const GIT_INDEX_LOCKED_DETAIL =
+   "Git's index is locked. Wait for other Git operations to finish, then try again.";
+ 
+ export const CHECKPOINT_CAPTURE_OPERATION = "GitVcsDriver.checkpoints.captureCheckpoint";
++export const CHECKPOINT_RESTORE_OPERATION = "GitVcsDriver.checkpoints.restoreCheckpoint";
+ 
+ // Caller operations are diagnostic strings; only known labels may become metric attributes.
+ const gitMetricOperations = new Set([
+@@ -404,7 +405,10 @@ export const make = Effect.gen(function* () {
+     const bounded = vcsProcesses.withPermits(1)(runUnbounded(input));
+     if (
+       input.command === "git" &&
+-      input.operation === CHECKPOINT_CAPTURE_OPERATION &&
++      // A new worktree's background index swap holds index.lock for a moment; a restore that
++      // lands then retries, as a capture does, instead of failing the rewind.
++      (input.operation === CHECKPOINT_CAPTURE_OPERATION ||
++        input.operation === CHECKPOINT_RESTORE_OPERATION) &&
+       input.onStdoutChunk === undefined
+     ) {
+       return yield* bounded.pipe(

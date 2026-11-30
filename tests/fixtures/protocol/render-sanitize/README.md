@@ -47,7 +47,6 @@ C = Codex; Cl = Claude. Raw message columns combine user and assistant text; met
 ```sh
 python3 tests/fixtures/protocol/render-sanitize/audit.py --source transcripts --exclude-cwd "$PWD"
 python3 tests/fixtures/protocol/render-sanitize/audit.py --source rpc --threads-per-project 30
-cargo test -p wonderd rendering_fixtures_preserve_content_and_remove_transport_markup --lib
 swift test --package-path apps/native --filter MarkdownBlocksTests
 scripts/wonderctl run apps/ios/control/scenarios/render-sanitize.wctl
 ```

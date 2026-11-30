@@ -1,0 +1,41 @@
+{
+  "group": "devices",
+  "ported": true,
+  "owns": "the paired-device list: list, rename, revoke (owner or the device itself, signed), forget",
+  "rpcMethods": [
+    "devices.list",
+    "devices.revoke",
+    "devices.rename",
+    "devices.forget"
+  ],
+  "httpRoutes": [
+    "GET /api/v1/devices",
+    "PATCH /api/v1/devices/{deviceId}",
+    "POST /api/v1/devices/{deviceId}/revoke",
+    "POST /api/v1/devices/{deviceId}/forget",
+    "POST /api/v1/devices/pairing/offers",
+    "POST /api/v1/devices/pairing/offers/{offerId}/cancel",
+    "GET /api/v1/devices/pairing/pending",
+    "POST /api/v1/devices/pairing/pending/{deviceId}/confirm",
+    "POST /api/v1/devices/pairing/pending/{deviceId}/reject",
+    "POST /api/v1/devices/pairing/allow",
+    "POST /api/v1/devices/{deviceId}/remove"
+  ],
+  "rust": [
+    {
+      "path": "crates/wonderd/src/lib.rs",
+      "lines": "8502-8660",
+      "note": "list, rename, forget, revoke handlers",
+      "count": 159
+    }
+  ],
+  "rustLines": 159,
+  "oracle": "tests/oracle/devices",
+  "existingOracles": [
+    "tests/oracle/crypto/actions.json",
+    "clients/chrome/tests/browser/e2e-host.spec.ts"
+  ],
+  "docs": [
+    "docs/protocol/RPC.md#methods"
+  ]
+}

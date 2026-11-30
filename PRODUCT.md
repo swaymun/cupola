@@ -12,17 +12,18 @@ ios
 
 ## Users
 
-Cupola is for someone who wants to continue agent work on their iPhone or iPad
-while their own Mac runs it. They return to a Project thread, understand what
+Cupola is for someone who wants to continue agent work on their iPhone, iPad or
+in Chrome while their own computer runs it. They return to a Project thread, understand what
 has happened, answer requests and keep working. Phone and tablet are equal
 product surfaces.
 
 ## Product Purpose
 
 Cupola is a native messenger for Project threads. A Project supplies the working
-folder; a thread preserves the conversation with its provider. The Mac owns
-execution, credentials and local data. The phone makes that work accessible
-through readable conversations, files, approvals and remote computer control.
+folder; a thread preserves the conversation with its provider. The computer owns
+execution, credentials and local data. The phone
+and Chrome make that work accessible through readable conversations, files,
+approvals and computer sharing.
 
 ## Positioning
 
@@ -33,13 +34,14 @@ control of the Mac are deliberate Cupola additions.
 
 ## Operating Context
 
-- SwiftUI owns the iPhone and iPad app. The `cupola` command (macOS, Linux and
-  Windows) sets up and runs the host and its settings; there is no desktop app.
-- The daemon connects Project threads to Codex App Server (the Codex CLI or the
-  ChatGPT app's Codex), Claude Agent SDK, and experimental OpenCode and Cursor over
-  ACP; threads open in T3 Code go through T3 Code's own MCP endpoint. Their limits
-  are listed in [installation](INSTALL.md#opencode--experimental).
-  Linux host support requires its own verified release.
+- Four parts: the host (T3 Code's server forked in TypeScript, `clients/t3`), Cupola
+  for Chrome (an extension running T3's web app, `clients/chrome`), the SwiftUI iPhone
+  and iPad app (`apps/ios`, `apps/native`), and computer sharing (`native/computer-use`
+  on macOS, `crates/wonderd/computer-helper` on Linux and Windows).
+- The `cupola` command (macOS, Linux and Windows) sets up and runs the host:
+  `setup`, `start`, `stop`, `status`, `pair`/`allow` and `update`.
+- The host runs the providers T3 Code supports on the owner's computer. Their limits
+  are listed in [installation](INSTALL.md#agents).
 - Paired devices reach the Mac directly on the same Wi-Fi, and optionally through
   Tailscale away from home. Push wakes the phone through
   APNs with encrypted previews; a working tunnel alone cannot wake it.
@@ -60,7 +62,7 @@ legacy implementation is removal work, not a supported product requirement.
 Normal UI uses Project and thread names, provider identity and plain actions.
 Keep protocol methods, transport state, internal IDs and raw tool inventories
 in explicit developer details. Do not add a Cupola account, default telemetry,
-a Chrome extension dependency or cloud conversation storage.
+T3's hosted relay, cloud or sign-in, or cloud conversation storage.
 
 Release and publication permissions are defined by AGENTS.md and the owner's
 current request. This document does not override standing upload authorization.
@@ -76,7 +78,7 @@ when it helps the person act. Avoid decorative metadata and nested status cards.
 - Product decision: [ADR 0008](docs/adr/0008-native-project-threads.md).
 - App shell and conversations: `apps/ios/Wonder/`.
 - Shared native models: `apps/native/Sources/WonderPairing/`.
-- Host commands: `crates/wonderd/src/headless/cli.rs`.
+- Host commands: `clients/t3/cupola/cli/src/commands.ts`.
 - Theme and typography owners: listed in [DESIGN.md](DESIGN.md).
 - Scenario coverage: [apps/ios/CONTROL.md](apps/ios/CONTROL.md).
 

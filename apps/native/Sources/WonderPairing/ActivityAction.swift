@@ -4,7 +4,7 @@ public enum ActivityKind: String, Sendable {
     case userMessage, agentMessage, approval, commandExecution, fileChange, webSearch
     case mcpToolCall, dynamicToolCall, collabAgentToolCall, subAgentActivity, functionCallOutput
     case imageView, imageGeneration, sleep, reasoning, plan, hookPrompt, enteredReviewMode, exitedReviewMode
-    case contextCompaction, providerSwitch, taskNotification, error, unknown
+    case contextCompaction, providerSwitch, taskNotification, threadNotice, error, unknown
 }
 
 public enum ActivityState: String, Sendable {
@@ -22,10 +22,7 @@ public enum ActivityState: String, Sendable {
         let hasError = payload["error"].map { $0 != .null && $0.string != "" } == true
         let imageError = item.type == "imageGeneration" && payload["failure"].map { $0 != .null && $0.string != "" } == true
         let commandError = item.type == "commandExecution" && payload["exitCode"]?.number.map { $0 != 0 } == true
-        let kind = ActivityKind(rawValue: item.type) ?? .unknown
-        let messageNotSent = ActivityAction.ownedTool(kind, payload) == .messageChat
-            && ActivityAction.messageOutcome(item, payload).failed
-        return item.type == "error" || messageNotSent || resultError || hasError || imageError || commandError || payload["success"]?.bool == false ? .failed : state
+        return item.type == "error" || resultError || hasError || imageError || commandError || payload["success"]?.bool == false ? .failed : state
     }
 }
 
@@ -37,8 +34,7 @@ public struct ActivityAction: Equatable, Sendable {
         case ask, updateTasks, createTask, readTasks, stopTask, findTools, changeMode
         case spawnAgent, messageAgent, resumeAgent, waitAgent, stopAgent, listAgents
         case imageView, imageGeneration, wait, startReview, finishReview, instructions, result, think, tool
-        case publishPage, previewPage, showVisual
-        case listChats, readChat, messageChat, queueMessage, confirmMessage, waitChat, delegateTask
+        case publishPage, previewPage
 
         var words: (present: String, past: String, verb: String, object: String, symbol: String) {
             switch self {
@@ -75,17 +71,6 @@ public struct ActivityAction: Equatable, Sendable {
             case .tool: ("Using", "Used", "use", "tool", "puzzlepiece.extension")
             case .publishPage: ("Publishing", "Published", "publish", "page", "doc.richtext")
             case .previewPage: ("Checking", "Checked", "check", "page", "doc.text.magnifyingglass")
-            case .showVisual: ("Showing", "Showed", "show", "visual", "chart.bar.doc.horizontal")
-            case .listChats: ("Checking", "Checked", "check", "chats", "list.bullet")
-            case .readChat: ("Reading", "Read", "read", "chat", "text.bubble")
-            case .messageChat: ("Sending", "Sent", "send", "message", "paperplane")
-            // The chat was busy: the message waits its turn there.
-            case .queueMessage: ("Sending", "Queued", "send", "message", "paperplane")
-            // The computer could not tell whether the chat received it.
-            case .confirmMessage: ("Sending", "Couldn’t confirm", "confirm", "message", "paperplane")
-            case .waitChat: ("Waiting for", "Waited for", "wait for", "reply", "hourglass")
-            // Handing off queues the task in its chat; it is not yet running.
-            case .delegateTask: ("Handing off", "Handed off", "hand off", "task", "arrow.triangle.branch")
             }
         }
     }
@@ -170,16 +155,8 @@ public struct ActivityAction: Equatable, Sendable {
             return [action(operation, fields)]
         case .mcpToolCall, .dynamicToolCall:
             if payload["server"]?.string == "cua_repl" || payload["tool"]?.string == "wonder_computer_use" { return [action(.computer)] }
-            // The Mac recognized a page published for the reader, or a page
+            // A page published for the reader (T3's html_render), or a page
             // the agent rendered to check its work.
-            if payload["tool"]?.string == "wonder_show_visual" { return [action(.showVisual)] }
-            // Cupola's own thread tools, as the host registered them: Codex and
-            // Claude report them as dynamic tools without a server, OpenCode and
-            // Cursor under the Cupola server. The verb turns past tense only on a
-            // confirmed result; arguments name no resolved chat, so none is shown.
-            if let operation = ownedTool(kind, payload) {
-                return [action(operation == .messageChat ? messageOutcome(item, payload).kind : operation)]
-            }
             if payload["htmlRender"] != nil { return [action(.publishPage)] }
             if payload["mediaInDetails"]?.bool == true { return [action(.previewPage)] }
             // App Server appContext is the verified connector identity. An arbitrary
@@ -209,41 +186,9 @@ public struct ActivityAction: Equatable, Sendable {
         case .exitedReviewMode: return [action(.finishReview)]
         case .hookPrompt: return [action(.instructions)]
         case .functionCallOutput: return [action(.result)]
-        case .userMessage, .agentMessage, .approval, .plan, .contextCompaction, .providerSwitch, .taskNotification, .error, .unknown: return []
+        case .userMessage, .agentMessage, .approval, .plan, .contextCompaction, .providerSwitch, .taskNotification, .threadNotice, .error, .unknown: return []
         }
     }
-
-    /// Cupola's own thread tools, as the host registered them: Codex and
-    /// Claude report them as dynamic tools without a server, OpenCode and
-    /// Cursor under the Cupola server.
-    static func ownedTool(_ kind: ActivityKind, _ payload: [String: ThreadValue]) -> Kind? {
-        let owned = kind == .dynamicToolCall ? (payload["server"]?.string ?? "").isEmpty
-            : kind == .mcpToolCall && payload["server"]?.string == "Cupola"
-        return owned ? ownedTools[payload["tool"]?.string ?? ""] : nil
-    }
-
-    /// What a finished send reports about its message (`report_delivery` in
-    /// thread_tools.rs): only "delivered" is a sent message. "pending" waits
-    /// its turn; "failed" and "uncertain" (or no outcome at all) are not
-    /// confirmed, so the row fails rather than claiming the message arrived.
-    static func messageOutcome(_ item: ReadItem, _ payload: [String: ThreadValue]) -> (kind: Kind, failed: Bool) {
-        guard item.state == ActivityState.completed.rawValue, payload["success"]?.bool != false else { return (.messageChat, false) }
-        let text = (payload["result"] ?? payload["contentItems"])?.toolOutputText ?? ""
-        let result = text.data(using: .utf8).flatMap { try? JSONDecoder().decode(ThreadValue.self, from: $0) }
-        guard case .object(let fields) = result else { return (.confirmMessage, true) }
-        switch fields["outcome"]?.string {
-        case "delivered": return (.messageChat, false)
-        case "pending": return (.queueMessage, false)
-        case "failed": return (.messageChat, true)
-        default: return (.confirmMessage, true)
-        }
-    }
-
-    /// Protocol IDs stay as the host registers them (`thread_tools.rs`).
-    private static let ownedTools: [String: Kind] = [
-        "wonder_thread_list": .listChats, "wonder_thread_read": .readChat, "wonder_thread_send": .messageChat,
-        "wonder_thread_wait": .waitChat, "wonder_delegate": .delegateTask,
-    ]
 
     static func summary(_ kind: Kind, count: Int, paths: Set<String>, hasUnknownPaths: Bool) -> String {
         switch kind {

@@ -1,0 +1,26 @@
+# devices: iphone duo
+# (Duo: run with --input rig; the folded Duo's sidebar does not open from an AXe tap.) On a computer that serves T3, a Project with more chats than a page (320 in Notes) lists its first 30 and Show more instead of every chat; Show more lists the next 30 below them; a search still finds a chat that is not listed yet. Scripted T3 server only, no model
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats,many-chats
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --label "Collapse Notes" --timeout 20
+wait --id project-thread:claude:thread:fixture:many-001 --timeout 20
+shot t3-chats-show-more-first-rows
+reveal up --id threads-more:project:fixture:notes
+wait --id project-thread:claude:thread:fixture:many-030 --timeout 10
+wait --id project-thread:claude:thread:fixture:many-031 --never 2
+shot t3-chats-show-more-row
+tap --id threads-more:project:fixture:notes
+wait --id project-thread:claude:thread:fixture:many-031 --timeout 10
+reveal up --id threads-more:project:fixture:notes
+wait --id project-thread:claude:thread:fixture:many-060 --timeout 10
+wait --id project-thread:claude:thread:fixture:many-061 --never 2
+shot t3-chats-show-more-next-rows
+# A chat that Show more has not listed yet is still found by its name.
+tap --id sidebar-search
+type "Trip note 300"
+wait --id project-thread:claude:thread:fixture:many-300 --timeout 15
+wait --id threads-more:project:fixture:notes --never 2
+shot t3-chats-show-more-search

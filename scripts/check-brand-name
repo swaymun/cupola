@@ -11,7 +11,8 @@ planning recommendations, not proof of runtime visibility. No broad replacement
 is safe: an endpoint, bundle ID and visible brand can share one source line.
 Tracked and nonignored new UTF-8 text is scanned; binaries are reported as excluded. Historical
 plans/research and developer-only/test references are listed separately. The
-checker, policy and rename plan exclude themselves to keep the baseline stable.
+checker, policy and rename plan exclude themselves to keep the baseline stable. Imported third-party
+source (check-platform-wording's THIRD_PARTY: clients/chrome/upstream/) keeps its own names and is skipped.
 """
 import argparse
 from collections import Counter, defaultdict
@@ -33,7 +34,7 @@ if len(set(exception_keys)) != len(exception_keys) or any(
     sys.exit("Fix scripts/brand-name-allowlist.json: unique exact path/text exceptions and reviewed reasons are required.")
 LEXER = runpy.run_path(str(ROOT / "scripts/check-platform-wording"))
 PROTECTED = [(re.compile(rule["pattern"]), rule["reason"]) for rule in POLICY["protected_spans"]]
-ARCHIVE_SCRIPTS = re.compile(r"^scripts/(?:.*(?:package|release|archive|appcast|sign-macos|prepare-cli-tap|link-cli|install-mac|install-signed|install-dev).*)$")
+ARCHIVE_SCRIPTS = re.compile(r"^scripts/(?:.*(?:package|release|archive|appcast|prepare-cli-tap|install-mac|install-signed|install-dev).*)$")
 SOURCE_EXTENSIONS = {".swift", ".rs", ".m", ".mm", ".c", ".h", ".py", ".sh", ".ps1", ".js", ".mjs", ".ts"}
 JS_TOKEN = re.compile(r"[A-Za-z_$][\w$]*|=>|&&|\|\|")
 
@@ -165,15 +166,9 @@ def surface(path):
         return "installers-homebrew"
     if ARCHIVE_SCRIPTS.match(path):
         return "release-archives"
-    if path.startswith("crates/wonderd/src/headless/") or path == "crates/wonderd/Cargo.toml":
-        return "cli-command-help-output"
-    if path.startswith("crates/wonderd/src/"):
-        return "daemon-phone-text"
-    if path.startswith(("crates/wonder-store/", "crates/wonder-app-server/")):
-        return "store-adapter-phone-text"
     if path.startswith("services/push/"):
         return "push-service"
-    if path.startswith(("services/claude-runtime/", "services/acp-runtime/", "native/computer-use")):
+    if path.startswith(("services/claude-runtime/", "native/computer-use")):
         return "runtime-helpers"
     if path.startswith(("scripts/", ".github/", "fastlane/")):
         return "developer-tooling"
@@ -200,17 +195,10 @@ def classify(path, line, match, section, test_region=False, multiline=False):
         if "UsageDescription" in line:
             return "rename", "Permission prompt shown by iOS."
         return "keep-internal", "Xcode target/module/product reference; display names are controlled separately."
-    if path == "crates/wonderd/Cargo.toml":
-        if line.strip() == 'name = "wonder"':
-            return "rename", "Public binary target becomes cupola; package and wonderd target stay."
-        return "keep-internal", "Cargo package, dependency or developer comment."
-    if path == "crates/wonder-app-server/src/lib.rs" and '"name":' in line:
-        return "keep-internal", "App Server client identity; only its human title changes."
     stripped = line.lstrip()
     comment = stripped.startswith(("//", "#", "/*", "*", "<!--"))
-    if comment and not (path.endswith("/headless/cli.rs") and stripped.startswith("///")):
-        if not is_markdown(path):
-            return "keep-internal", "Source comment, preprocessor statement or developer documentation."
+    if comment and not is_markdown(path):
+        return "keep-internal", "Source comment, preprocessor statement or developer documentation."
     if section in {"docs-readme", "app-store-metadata", "store-web-graphics", "pairing-web", "installers-homebrew", "release-archives"}:
         return "rename", "Public prose, command, distribution name or archive reference; review protected paths before replacement."
     if path.endswith((".html", ".storyboard", ".strings", ".xcstrings", ".stringsdict")):
@@ -219,8 +207,6 @@ def classify(path, line, match, section, test_region=False, multiline=False):
         if re.search(r"(?:IconFile|Executable|Identifier|AppGroup|Keychain|widgetKind|URLSchemes)", line):
             return "keep-internal", "Bundle resource, executable or compatibility key."
         return "rename", "Plist text candidate; inspect the enclosing key before editing."
-    if path.endswith("/headless/cli.rs") and stripped.startswith("///"):
-        return "rename", "Clap doc comment rendered in public command help."
     if Path(path).suffix in SOURCE_EXTENSIONS:
         # A lexical inventory, not a language parser. Keep code symbols separate;
         # include multiline prose so Swift/Rust long help does not disappear.
@@ -233,6 +219,8 @@ def classify(path, line, match, section, test_region=False, multiline=False):
 
 
 def scan_lines(path, lines):
+    if LEXER["third_party"](path):
+        return
     section = surface(path)
     source = "\n".join(lines)
     literal_ranges = None
@@ -257,8 +245,7 @@ def scan_lines(path, lines):
             position = offset + match.start()
             in_literal = literal_ranges is not None and any(a <= position < b for a, b in literal_ranges)
             tag, reason = classify(path, line, match, section, test_region, multiline or in_literal)
-            help_doc = path.endswith("/headless/cli.rs") and line.lstrip().startswith("///")
-            if literal_ranges is not None and not help_doc and (
+            if literal_ranges is not None and (
                 not any(a <= position < b for a, b in literal_ranges)
                 or any(a <= position < b for a, b in excluded)
             ):
@@ -327,20 +314,16 @@ def self_test():
         ("apps/ios/Wonder/View.swift", 'Text("Wonder uses WONDER_DATA_DIR and ~/.wonder")', ["rename", "keep-internal", "keep-internal"]),
         ("apps/ios/Wonder.xcodeproj/project.pbxproj", 'WONDER_APP_DISPLAY_NAME = "Wonder Testing";', ["keep-internal", "rename"]),
         ("apps/ios/Wonder/Wonder.entitlements", '<string>group.com.swaymun.wonder</string>', ["keep-internal"]),
-        ("crates/wonderd/src/headless/cli.rs", '/// Start the Wonder host', ["rename"]),
-        ("crates/wonderd/Cargo.toml", 'name = "wonder"', ["rename"]),
-        ("crates/wonderd/Cargo.toml", 'name = "wonderd"', ["keep-internal"]),
-        ("crates/wonderd/src/headless/cli.rs", '"cupola chat --project Wonder"', ["rename"]),
         ("README.md", 'xcodebuild -project apps/ios/Wonder.xcodeproj -scheme WonderUITests', ["keep-internal", "keep-internal"]),
         ("README.md", 'Open Wonder: https://mywonderbot.com ~/.wonder WONDER_DATA_DIR', ["rename", "keep-internal", "keep-internal", "keep-internal"]),
         ("plans/old.md", 'Wonder was the old product name', ["keep-internal"]),
         (".orch/briefs/unit.md", 'Rename Wonder to Cupola', ["keep-internal"]),
         ("apps/ios/WonderWidget/Widget.swift", '.accessibilityLabel("Wonder, ready")', ["rename"]),
         ("apps/ios/PushShared/PushPreview.swift", 'let category = "wonder.command-approval"', ["keep-internal"]),
-        ("crates/wonderd/src/ingestion.rs", 'let key = "_wonderRuntimeId";', ["keep-internal"]),
-        ("crates/wonder-api/src/pairing.rs", 'const DOMAIN: &str = "wonder-session-v1";', ["keep-internal"]),
+        ("clients/t3/cupola/server/src/ingestion.ts", 'const key = "_wonderRuntimeId";', ["keep-internal"]),
+        ("clients/t3/cupola/modules/pairing/src/pairing.ts", 'const DOMAIN = "wonder-session-v1";', ["keep-internal"]),
         ("services/push/src/cloudflare.ts", 'const name = `wonder-${label}`;', ["keep-internal"]),
-        ("crates/wonder-store/src/queue.rs", 'let state = "accepted_by_wonder";', ["keep-internal"]),
+        ("clients/t3/cupola/migrate/src/queue.ts", 'const state = "accepted_by_wonder";', ["keep-internal"]),
         ("README.md", 'See apps/ios/Wonder/View.swift; run `wonder status`.', ["keep-internal", "rename"]),
         ("llms.txt", '# Wonder', ["rename"]),
     ]
@@ -351,28 +334,32 @@ def self_test():
     source = ["#[cfg(all(test, unix))]", "mod test_support;", 'fn before() { println!("Wonder before"); }',
               "#[cfg(test)]", "mod distribution_contract_tests {", '    let help = "Wonder fixture";', "}",
               'fn after() { println!("Wonder after"); }']
-    actual = [r["tag"] for r in scan_lines("crates/wonderd/src/headless/main.rs", source)]
+    actual = [r["tag"] for r in scan_lines("crates/wonderd/computer-helper/src/main.rs", source)]
     if actual != ["rename", "keep-internal", "rename"]:
         raise AssertionError(f"Test module boundaries hid production text: {actual}")
     for path, source, expected in [
         ("apps/ios/Wonder/View.swift", 'Text("wonder")', ["rename"]),
         ("apps/ios/Wonder/View.swift", 'Text("Open Wonder, WONDER_DATA_DIR ~/.wonder com.swaymun.wonder")',
          ["rename", "keep-internal", "keep-internal", "keep-internal"]),
-        ("services/claude-runtime/bridge.mjs", 'const x = { wonder: "wonder", title: "Wonder" };',
+        ("services/claude-runtime/projection.mjs", 'const x = { wonder: "wonder", title: "Wonder" };',
          ["keep-internal", "rename", "rename"]),
-        ("services/acp-runtime/projection.mjs", '// Wonder\'s code\nconst wonder = true; const x = wonder ? "Wonder" : "OpenCode";',
+        ("services/claude-runtime/project-history.mjs", '// Wonder\'s code\nconst wonder = true; const x = wonder ? "Wonder" : "OpenCode";',
          ["keep-internal", "keep-internal", "keep-internal", "rename"]),
         ("services/push/src/accounts.ts", 'const html = `<p>Wonder\'s account</p>\n<p>Open Wonder</p>${wonder}`;',
          ["rename", "rename", "keep-internal"]),
-        ("services/claude-runtime/bridge.mjs", 'const valid = /^wonder:[a-z0-9-]+$/.test(name); const copy = "Open Wonder";',
+        ("services/claude-runtime/projection.mjs", 'const valid = /^wonder:[a-z0-9-]+$/.test(name); const copy = "Open Wonder";',
          ["keep-internal", "rename"]),
-        ("services/acp-runtime/tool-server.mjs", 'const id = `wonder-${hash("wonder")}`;',
+        ("services/claude-runtime/session-file.mjs", 'const id = `wonder-${hash("wonder")}`;',
          ["keep-internal", "rename"]),
         ("site/public/styles.css", '.brand::after { content: "Wonder"; }', ["rename"]),
     ]:
         actual = [row['tag'] for row in scan_lines(path, source.splitlines())]
         assert actual == expected, (path, source, expected, actual)
-    print(f"Brand inventory self-test: {len(cases) + 9} cases passed.")
+    # Imported T3 Code source keeps its own names; the same file in Cupola's own extension code is still checked.
+    imported = ['const title = "T3 Code, by the makers of Wonder";']
+    assert list(scan_lines("clients/chrome/upstream/apps/web/src/title.ts", imported)) == []
+    assert [row["tag"] for row in scan_lines("clients/chrome/extension/src/title.ts", imported)] == ["rename"]
+    print(f"Brand inventory self-test: {len(cases) + 11} cases passed.")
 
 
 def main():

@@ -51,7 +51,7 @@ public enum ConversationMarkdown {
         }
         for row in rows {
             if row.isProviderSwitch, let next = family(row, "toFamily") { provider = next }
-            if row.item?.type == "reasoning" || row.isContextCompaction || row.isProviderSwitch || row.isTaskNotification { continue }
+            if row.item?.type == "reasoning" || row.isContextCompaction || row.isProviderSwitch || row.isTaskNotification || row.isThreadNotice { continue }
             let text = (row.isPlan ? row.planText : row.text)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if row.isUser {
                 if !text.isEmpty { speak("You", text) }

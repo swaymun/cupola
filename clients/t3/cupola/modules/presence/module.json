@@ -1,0 +1,23 @@
+{
+  "group": "presence",
+  "ported": true,
+  "owns": "a device's signed presence report, so a computer stops pushing to a phone that is looking at the chat",
+  "rpcMethods": [],
+  "httpRoutes": [
+    "POST /api/v1/push/presence"
+  ],
+  "rust": [
+    {
+      "path": "crates/wonderd/src/push.rs",
+      "lines": "165-208",
+      "note": "presence handler; whole file counted under push",
+      "count": 44
+    }
+  ],
+  "rustLines": 44,
+  "oracle": "tests/oracle/presence",
+  "existingOracles": [
+    "tests/oracle/crypto/actions.json"
+  ],
+  "docs": []
+}

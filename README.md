@@ -18,8 +18,11 @@ your own sign-ins and plans.
   <img src="assets/screenshots/approval.png" width="260" alt="Cupola on iPhone: a request to push a branch, with Allow once, Allow for this session, Decline and Stop this turn (demo content)">
 </p>
 
-This repository is the whole product: the Mac host, the iOS app and the optional
-push service. It is MIT licensed.
+This repository is the whole product: the host on your computer, Cupola for
+Chrome, the iPhone and iPad app, the computer-sharing helpers and the optional
+push service. It is MIT licensed; the host and Cupola for Chrome are built on
+[T3 Code](https://github.com/pingdotgg/t3code) (MIT), see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Install
 
@@ -27,9 +30,8 @@ push service. It is MIT licensed.
 
 ```sh
 brew install --cask swaymun/tap/cupola
-cupola init
-cupola service install     # starts now and at every login
-cupola doctor
+cupola setup --autostart     # sets up, starts now and at every login
+cupola status --check
 ```
 
 **iPhone or iPad** (iOS 26 or later): join the [TestFlight beta](https://testflight.apple.com/join/2WSyUHZY).
@@ -44,14 +46,23 @@ setting Cupola up for someone should follow [SETUP.md](SETUP.md).
 
 ## Build from source
 
-Needs Rust, and Xcode on a Mac for the app. Full instructions and the checks are in
-[DEVELOPMENT.md](DEVELOPMENT.md).
+Full instructions and the checks are in [DEVELOPMENT.md](DEVELOPMENT.md). In short:
 
-**Host** (Rust workspace in `crates/`):
+**Host** (TypeScript, `clients/t3`: T3 Code's server, unchanged in `clients/t3/upstream/`,
+with Cupola's modules in `clients/t3/cupola/`). Node and pnpm are pinned and fetched with
+their checksums checked:
 
 ```sh
-cargo build --release -p wonderd --features experimental-headless --bin cupola --bin wonderd
-cargo test --workspace
+source clients/t3/scripts/toolchain.sh && t3_use_toolchain clients/t3/toolchain.json
+(cd clients/t3 && pnpm install --frozen-lockfile)
+node clients/t3/cupola/server/src/main.ts --base-dir /tmp/cupola-home
+bash clients/t3/check.sh
+```
+
+**Cupola for Chrome** (`clients/chrome`, needs [Bun](https://bun.sh)):
+
+```sh
+bash clients/chrome/check.sh --browser   # install, typecheck, tests, build, browser tests
 ```
 
 **iOS app** (`apps/ios`, Xcode, iOS 26 SDK). The signing team is left empty, so a
@@ -67,16 +78,19 @@ To run on a device, choose your own team and bundle identifiers in Xcode; see
 
 ## How it works
 
-The `cupola` host (Rust, `crates/wonderd`) runs on your computer. It drives your
-installed agents through their own interfaces (the Codex App Server, a bundled Claude
-Agent SDK runtime, OpenCode, Cursor’s CLI and T3 Code’s MCP server), keeps Projects,
-threads and history in a local SQLite store (`crates/wonder-store`) and serves a
-signed HTTPS API (`crates/wonder-api`) that the native SwiftUI app (`apps/ios`, with
-shared Swift code in `apps/native`) talks to directly over your Wi-Fi or Tailscale.
-Pairing needs you at the Mac: the phone’s hardware-backed key is approved on the host,
-every request is signed with it, and approvals, secrets and screen control are gated
-on the Mac. An optional Cloudflare Worker (`services/push`) carries notification
-previews that only your Mac and phone can decrypt.
+The host runs on your computer: T3 Code's server, started by Cupola's entry point
+with T3's hosted relay, cloud, sign-in and telemetry off, plus Cupola's modules for
+pairing, devices, the sealed channel, notifications and computer sharing. It drives
+your installed agents through T3's providers and keeps Projects and chats in a local
+SQLite store. Cupola for Chrome (`clients/chrome`) is T3 Code's web app inside a
+Chrome extension, talking to the host on `127.0.0.1` over one sealed connection. The
+native SwiftUI app (`apps/ios`, with shared Swift code in `apps/native`) talks to the
+host directly over your Wi-Fi or Tailscale. Pairing needs you at the computer: each
+device's key is approved there and every session is sealed with it. Screen sharing
+uses a Swift helper on macOS (`native/computer-use`) and a Rust helper on Linux and
+Windows (`crates/wonderd/computer-helper`). An optional Cloudflare Worker
+(`services/push`) carries notification previews that only your computer and phone
+can decrypt.
 
 ## Contributing and security
 

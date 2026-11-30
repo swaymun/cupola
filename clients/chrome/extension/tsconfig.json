@@ -1,0 +1,37 @@
+{
+  "extends": "../../t3/upstream/tsconfig.base.json",
+  "compilerOptions": {
+    "module": "Preserve",
+    "moduleResolution": "Bundler",
+    "erasableSyntaxOnly": false,
+    "lib": [
+      "ES2024",
+      "ESNext.Disposable",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "types": [
+      "chrome",
+      "node"
+    ],
+    "plugins": [],
+    "paths": {
+      "@t3tools/shared/*": [
+        "../../t3/upstream/packages/shared/src/*.ts"
+      ]
+    }
+  },
+  "include": [
+    "src",
+    "build",
+    "vite.config.ts",
+    "vite.worker.config.ts",
+    "../tests/browser",
+    "../tests/store"
+  ],
+  "exclude": [
+    "src/**/*.test.ts",
+    "src/pages",
+    "src/app"
+  ]
+}

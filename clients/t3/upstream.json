@@ -1,0 +1,92 @@
+{
+  "repository": "https://github.com/pingdotgg/t3code",
+  "license": "MIT, Copyright (c) 2026 T3 Tools Inc.",
+  "tag": "v0.1.13",
+  "commit": "bc0f04da94f64b5e487c598761a43b4cf06b2ac9",
+  "commitDate": "2026-11-26T11:04:18-08:00",
+  "rule": "Every file upstream tracks at the commit is imported, except a path matched by `exclude` and not listed in `include`. A pattern ending in `/` is a directory prefix; `*` matches within one path segment; anything else is an exact path.",
+  "exclude": [
+    {
+      "pattern": "apps/mobile/",
+      "why": "Cupola has its own phone app."
+    },
+    {
+      "pattern": "apps/desktop/",
+      "why": "Cupola has its own computer app; no Electron shell is shipped. How it starts the server was read and is reproduced in `cupola/server`."
+    },
+    {
+      "pattern": "apps/marketing/",
+      "why": "Upstream's website."
+    },
+    {
+      "pattern": "infra/",
+      "why": "Upstream's hosted relay (`infra/relay`) and hosted build cache (`infra/task-cache`): cloud services Cupola does not run or use."
+    },
+    {
+      "pattern": ".github/",
+      "why": "Upstream's CI, release and issue automation; Cupola lands through `scripts/land`."
+    },
+    {
+      "pattern": ".repos/",
+      "why": "248 MB of vendored reference checkouts of two other projects (effect, alchemy-effect) kept for upstream's coding agents. Not T3 Code source, not built, tested or shipped, and under their own licenses."
+    },
+    {
+      "pattern": ".agents/",
+      "why": "Instructions and skills for upstream's coding agents. Inside this repository they would be read as instructions by Cupola's own agents."
+    },
+    {
+      "pattern": ".claude/",
+      "why": "Same: upstream agent configuration (a symlink to `.agents/skills`)."
+    },
+    {
+      "pattern": ".cursor/",
+      "why": "Same: upstream agent configuration."
+    },
+    {
+      "pattern": ".macroscope/",
+      "why": "Same: prompts for upstream's review agents."
+    },
+    {
+      "pattern": "AGENTS.md",
+      "why": "Same: upstream's agent instructions. A nested AGENTS.md is loaded by agents working under that directory."
+    },
+    {
+      "pattern": "CLAUDE.md",
+      "why": "Same."
+    },
+    {
+      "pattern": ".task-cache.json",
+      "why": "Names upstream's hosted build cache endpoint. Without it the root Vite config can never attach a remote cache."
+    },
+    {
+      "pattern": "apps/web/src/components/device/models/*.glb",
+      "why": "Apple-authored 3D device models. Upstream's own `sources.json` beside them says \"No open-source or redistribution license has been established.\" Outside the MIT grant (same exclusion as `clients/chrome/upstream`)."
+    }
+  ],
+  "include": [
+    {
+      "path": "infra/task-cache/src/remoteCache.ts",
+      "why": "Upstream's root `vite.config.ts`, which every package's test config loads, imports this 30-line file. Taking it byte-identical avoids a patch to `vite.config.ts`. It returns no cache address here: `.task-cache.json` is excluded and no credentials file exists."
+    }
+  ],
+  "stats": {
+    "tracked": 33625,
+    "imported": 6414,
+    "excludedBy": {
+      "apps/mobile/": 1956,
+      "apps/desktop/": 344,
+      "apps/marketing/": 105,
+      "infra/": 206,
+      ".github/": 65,
+      ".repos/": 24488,
+      ".agents/": 31,
+      ".claude/": 1,
+      ".cursor/": 2,
+      ".macroscope/": 5,
+      "AGENTS.md": 1,
+      "CLAUDE.md": 1,
+      ".task-cache.json": 1,
+      "apps/web/src/components/device/models/*.glb": 5
+    }
+  }
+}

@@ -1,0 +1,27 @@
+# On a computer that serves T3 and already has Projects, Add Project › New folder opens New chat on the Project it just made, not the one that was there, and the first message starts its chat in that Project. Scripted T3 server only, no model
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats,providers
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-row:project:fixture:cupola --timeout 20
+tap --id sidebar-add-project
+tap --id add-project-new-folder
+tap --id new-folder-name
+type "Recipes"
+tap --id new-folder-create
+wait --id new-chat-draft --timeout 20
+wait --id destination-picker --contains "Recipes" --timeout 15
+# It stays there: the computer's own list arriving must not move the draft to an older Project.
+wait --id destination-picker --contains "Cupola" --never 5
+wait --id destination-picker --contains "Notes" --never 2
+shot t3-new-folder-chat-project
+tap --id new-chat-draft --type TextArea
+type "Plan the spring menu"
+tap --id new-chat-send
+wait --id message-draft --timeout 20
+driver on
+assert --path t3wire.dispatched --equals '["Plan the spring menu"]'
+assert --path t3wire.createdProjects --equals '["Recipes"]' --timeout 15
+driver off
+shot t3-new-folder-chat-sent

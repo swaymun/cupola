@@ -1,0 +1,24 @@
+# On a computer that serves T3, a long chat (1,200 items) opens at its newest reply with no scroll arrow; scrolling up into the history shows the return-to-bottom arrow, and tapping it brings the newest reply back and hides the arrow; scripted T3 server only, no model
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats,running-turn,long-history
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-thread:claude:thread:fixture:long-history --timeout 20
+tap --id project-thread:claude:thread:fixture:long-history
+wait --id message-draft --timeout 15
+wait --contains "All twelve scripts are ported; the last one needed a new flag." --timeout 20
+wait --id scroll-to-bottom --never 2
+shot t3-long-history-newest
+swipe down --in conversation-scroll
+swipe down --in conversation-scroll
+wait --id scroll-to-bottom --timeout 10
+wait --contains "All twelve scripts are ported; the last one needed a new flag." --gone --timeout 5
+shot t3-long-history-arrow
+tap --id scroll-to-bottom
+wait --contains "All twelve scripts are ported; the last one needed a new flag." --timeout 10
+wait --id scroll-to-bottom --gone --timeout 10
+driver on
+assert --path t3wire.chatRouteRequests --equals '[]'
+driver off
+shot t3-long-history-returned

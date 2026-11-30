@@ -1,0 +1,34 @@
+# On a computer that serves T3, a reply types out: after a send the open chat shows the reply partly written while its run is running (many publishes, each longer), the Chats row shows the thread working, and both end on the finished reply; scripted T3 server only
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats,running-turn
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-thread:claude:thread:fixture:chat-1 --timeout 20
+tap --id project-thread:claude:thread:fixture:chat-1
+wait --id message-draft --timeout 15
+tap --id message-draft --type TextArea
+type "Add a dark mode toggle"
+wait --id send-message --timeout 15
+tap --id send-message
+driver on
+assert --path t3wire.open.thread:fixture:chat-1.replyState --equals '"streaming"' --timeout 15
+assert --path t3wire.open.thread:fixture:chat-1.working --equals true
+assert --path t3wire.open.thread:fixture:chat-1.turnStatus --equals '"inProgress"'
+driver off
+wait --contains "I looked at the theme files." --timeout 10
+wait --id stop-response --timeout 5
+shot t3-wire-stream-typing
+driver on
+assert --path t3wire.open.thread:fixture:chat-1.turnStatus --equals '"completed"' --timeout 40
+assert --path t3wire.open.thread:fixture:chat-1.replyState --equals '"completed"'
+assert --path t3wire.open.thread:fixture:chat-1.working --equals false
+assert --path t3wire.typedOut --equals true
+assert --path t3wire.chatRouteRequests --equals '[]'
+driver off
+wait --contains "it follows the system setting until you choose Light or Dark." --timeout 10
+wait --id stop-response --gone --timeout 10
+shot t3-wire-stream-finished
+sidebar open
+wait --id project-thread:claude:thread:fixture:chat-1 --timeout 10
+shot t3-wire-stream-list

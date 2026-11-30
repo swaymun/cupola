@@ -3,34 +3,52 @@ title = "Cupola"
 [extend]
 useDefault = true
 
-# Every entry below was read and is a test vector or a declaration, not a credential.
+# Every entry below was read and is a test vector, a public key or a declaration, not a credential.
+# clients/t3/upstream/ (T3 Code's published source) is handled by scripts/export-open-source, which
+# drops hits only in files that still hash to upstream's blob.
 [[allowlists]]
 description = "Declarations and defaults-keys whose names contain 'key'"
 targetRules = ["generic-api-key"]
 regexTarget = "match"
 regexes = [
   '''(?:pendingRemovalKey|defaultsKey) = "[a-z0-9-]+"''',
-  '''(?:privateKey|hostKey): (?:Curve25519\.KeyAgreement|P256\.Signing)\.PrivateKey''',
+  '''(?:privateKey|hostKey|key): (?:Curve25519\.KeyAgreement|P256\.Signing)\.PrivateKey''',
+  '''key schedule, ChaCha20-Poly1305''',
 ]
 
 [[allowlists]]
-description = "Made-up tokens and keys that tests feed to redactors and parsers"
+description = "Made-up tokens and keys that tests feed to redactors, parsers and fixture hosts"
 targetRules = ["generic-api-key", "curl-auth-header"]
 regexTarget = "match"
 regexes = [
-  '''token = "0123456789abcdef0123456789abcdef"''',
-  '''token=abcdef1234567890''',
+  '''(?i)token = "(?:0123456789abcdef|fedcba9876543210)+"''',
   '''apiKey\\?":\s*\\?"(?:abc123def456|sk-0123456789abcdefghij)''',
-  '''Authorization: Bearer secret-token''',
-  '''nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==''',
-  '''key = "sk-fixture-api-key-0000"''',
+  '''apiKey: "sk-0123456789abcdefghij"''',
+  '''LINK_SECRET = "q0ZbW1i9oRZxGmT3_Hq2xvC1o9aJ2hKcN4e8y7uVb2w"''',
+  '''T3CODE_CLERK_PUBLISHABLE_KEY: "pk_test_Y3Vwb2xhLmV4YW1wbGUudGVzdCQ"''',
+  '''hostKeyPin":"eVElSlnYFU0FW3yplln9VSohSzzUCozRr30qraB6qlE"''',
 ]
 
 [[allowlists]]
-description = "Public host-key pins and deterministic vectors in wire-contract fixtures"
+description = "Fixed WebSocket handshake nonces (base64 of 'oracle-oracle-oracl', 'cupola-t3-test-key!', RFC 6455's sample)"
+targetRules = ["generic-api-key"]
+regexTarget = "match"
+regexes = [
+  '''(?i)sec-websocket-key"?:\s*"?(?:b3JhY2xlLW9yYWNsZS1vcmFjbA==|Y3Vwb2xhLXQzLXRlc3Qta2V5IQ==|dGhlIHNhbXBsZSBub25jZQ==)''',
+]
+
+[[allowlists]]
+description = "The Chrome extension's public key (manifest.json `key`), which fixes its development ID"
+targetRules = ["generic-api-key"]
+paths = ['''clients/chrome/extension/manifest\.json''']
+
+[[allowlists]]
+description = "Public host-key pins, deterministic crypto vectors and a throwaway host's recorded devices in test fixtures"
 targetRules = ["generic-api-key"]
 paths = [
   '''tests/contracts/native/.*\.json''',
   '''packages/protocol/fixtures/.*\.json''',
-  '''crates/wonderd/src/(?:headless/triage|rescue)\.rs''',
+  '''tests/oracle/crypto/.*\.json''',
+  '''tests/fixtures/rust-host/devices\.json''',
+  '''clients/t3/cupola/modules/rpc-core/test/axum\.requests\.json''',
 ]

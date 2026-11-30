@@ -1,0 +1,69 @@
+# On a computer that serves T3, a chat waiting on an approval opens with its request card with T3's own choices (Approve first); Approve and Decline each send runtime-request.respond signed with the phone's key (the scripted server checks the signature as the host does and records it), the card closes and the run goes on to the agent's answer. A question chat answers a single-choice and a multiple-choice question with T3's option values. Scripted T3 server only, no model
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,approval
+assert --path t3wire.pendingRequests --equals '["runtime-request:fixture:approval"]' --timeout 20
+# Pending before the chat list arrived: not news, so no banner over the header.
+assert --path t3wire.attentionLanded --equals true --timeout 10
+assert --path t3wire.alerts --equals '[]'
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-thread:claude:thread:fixture:approval --timeout 20
+tap --id project-thread:claude:thread:fixture:approval
+wait --id approval-accept-runtime-request:fixture:approval --timeout 15
+wait --contains "rm drafts/2029-*.md" --timeout 5
+wait --contains "Approve"
+shot t3-approval-card
+tap --id approval-accept-runtime-request:fixture:approval
+driver on
+assert --path t3wire.answers --equals '[{"requestId":"runtime-request:fixture:approval","decision":"accept","signed":true}]' --timeout 10
+assert --path t3wire.pendingRequests --equals '[]' --timeout 10
+assert --path t3wire.open.thread:fixture:approval.turnStatus --equals '"completed"' --timeout 30
+assert --path t3wire.chatRouteRequests --equals '[]'
+driver off
+wait --id approval-accept-runtime-request:fixture:approval --gone --timeout 5
+wait --contains "Deleted the four drafts from 2029." --timeout 15
+shot t3-approval-approved
+
+# Decline, on a fresh server: the same request is refused and the agent says so.
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,approval
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-thread:claude:thread:fixture:approval --timeout 20
+tap --id project-thread:claude:thread:fixture:approval
+wait --id approval-decline-runtime-request:fixture:approval --timeout 15
+tap --id approval-decline-runtime-request:fixture:approval
+driver on
+assert --path t3wire.answers --equals '[{"requestId":"runtime-request:fixture:approval","decision":"decline","signed":true}]' --timeout 10
+assert --path t3wire.pendingRequests --equals '[]' --timeout 10
+assert --path t3wire.open.thread:fixture:approval.turnStatus --equals '"completed"' --timeout 30
+driver off
+wait --contains "Okay, I left the drafts where they are." --timeout 15
+shot t3-approval-declined
+
+# A question: one answer from each question's options, sent as T3's values.
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,question
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-thread:claude:thread:fixture:question --timeout 20
+tap --id project-thread:claude:thread:fixture:question
+wait --id question-option-tone-Plain --timeout 15
+wait --contains "How should the release notes read?"
+shot t3-question-card
+tap --id question-option-tone-Plain
+tap --label "Next question" --type Button
+wait --id question-option-sections-Fixes --timeout 5
+tap --id "question-option-sections-New features"
+tap --id question-option-sections-Fixes
+tap --id question-reply
+driver on
+assert --path t3wire.answers --equals '[{"requestId":"runtime-request:fixture:question","answers":{"tone":"plain","sections":["New features","Fixes"]},"signed":true}]' --timeout 10
+assert --path t3wire.pendingRequests --equals '[]' --timeout 10
+assert --path t3wire.open.thread:fixture:question.turnStatus --equals '"completed"' --timeout 30
+driver off
+wait --contains "Thanks. Writing the notes with " --timeout 15
+shot t3-question-answered

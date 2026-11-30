@@ -1,0 +1,38 @@
+# On a computer that serves T3, New chat shows T3's permission modes in the shield menu beside the model, starting from the computer's default for new chats (Full access here); the choice (Ask first, then Plan first) goes on thread.create, the first message follows as message.dispatch, and the new chat opens in the same mode; no chat route is read. Scripted T3 server only, no model
+# Menu rows are matched by their label ("Title, description"): iPad and Duo menus do not carry the rows' identifiers.
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats,providers
+assert --path t3wire.agentSettings.runtimeMode --equals '"full-access"' --timeout 30
+driver off
+wait --id new-chat-draft --timeout 30
+wait --id new-chat-access --label "Permissions" --contains "Full access" --timeout 15
+wait --id plan-mode-chip --gone --timeout 2
+shot t3-new-chat-default-mode
+tap --id new-chat-access
+wait --contains "Ask first, Asks" --timeout 5
+shot t3-new-chat-mode-menu
+tap --contains "Ask first, Asks"
+wait --contains "Auto, Decides" --gone --timeout 5
+wait --id new-chat-access --contains "Ask first" --timeout 10
+tap --id new-chat-access
+wait --contains "Plan first, Writes" --timeout 5
+tap --contains "Plan first, Writes"
+wait --contains "Auto, Decides" --gone --timeout 5
+wait --id new-chat-access --contains "Ask first, Plan first" --timeout 10
+wait --id plan-mode-chip --gone --timeout 2
+tap --id new-chat-draft --type TextArea
+type "Plan the spring cleanup"
+wait --id new-chat-send --timeout 10
+shot t3-new-chat-ready
+tap --id new-chat-send
+wait --id message-draft --timeout 20
+wait --contains "Plan the spring cleanup" --timeout 15
+wait --id t3-mode-menu --contains "Ask first" --timeout 15
+wait --id t3-mode-menu --contains "Ask first, Plan first" --timeout 10
+driver on
+assert --path t3wire.createdModes --equals '["approval-required plan"]' --timeout 10
+assert --path t3wire.dispatched --equals '["Plan the spring cleanup"]' --timeout 15
+assert --path route --equals '"conversation"'
+assert --path t3wire.chatRouteRequests --equals '[]'
+driver off
+shot t3-new-chat-sent

@@ -21,7 +21,7 @@ def run(*args):
     r = subprocess.run([str(CTL), '--device', a.device, *args], cwd=ROOT, env=env, capture_output=True, text=True)
     if r.returncode: raise RuntimeError(f'{args}: {r.stderr}\n{r.stdout}')
     return r.stdout.strip()
-base = ['subagent-fixture','chat-layout','chat-layout-unsaved','project-subagents','terminal-available','project-files-send','open-project-thread','rail-fixture']
+base = ['subagent-fixture','chat-layout','chat-layout-unsaved','project-subagents','project-files-send','open-project-thread','rail-fixture']
 states = ['chat','chat-hidden','chats','details','details-expanded','pull-requests','pull-requests-expanded','reply-changes','reply-changes-expanded','agent-task','agent-task-expanded','files','terminal','computer','settings','settings-voice']
 binary = Path(env.get('WONDER_CONTROL_DERIVED', ROOT / '.local/build/control-sim')) / 'Build/Products/Diagnostics-iphonesimulator/Wonder.app/Wonder'
 sha = hashlib.sha256(binary.read_bytes()).hexdigest()

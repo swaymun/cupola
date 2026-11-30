@@ -3,23 +3,27 @@ import SwiftUI
 import Foundation
 import UIKit
 import WonderPairing
+import os
 
 /// Demo mode: a local, made-up computer with two Projects and four threads, for
 /// someone who has no computer paired yet (an App Store reviewer, or anyone trying the
 /// app first). It ships in Release on purpose and holds only content: nothing here
 /// records, uploads or depends on Diagnostics tooling.
 ///
-/// The demo computer is served by `DemoURLProtocol` inside the app. It never opens
-/// a network connection, starts model work, registers for notifications or Live
-/// Activities, or writes the pairing Keychain. `ConnectionLibrary` keeps it out of
-/// its persisted computers and removes it when the demo is left or a real computer is
-/// paired. Entry points call `ConnectionLibrary.startDemo()`; see there.
+/// The demo computer is a current Cupola computer served inside the app. Its
+/// chats come over the same T3 protocol a real computer speaks, from
+/// `DemoT3Server` through an in-process pipe (`DemoT3Pipe`); the few host
+/// routes beside the chats (reachability) are answered by
+/// `DemoURLProtocol`. It never opens a network connection, starts model work,
+/// registers for notifications or Live Activities, or writes the pairing
+/// Keychain. `ConnectionLibrary` keeps it out of its persisted computers and
+/// removes it when the demo is left or a real computer is paired. Entry points
+/// call `ConnectionLibrary.startDemo()`; see there.
 enum DemoMode {
     static let hostID = "wonder-demo-computer"
     static let deviceID = "wonder-demo-device"
     static let origin = "https://demo.wonder.invalid"
     static let computerName = "Demo computer"
-    static let hostEpoch = "demo"
 
     static func isDemo(_ connection: SavedConnection) -> Bool { connection.credential.hostInstallationId == hostID }
     static func isDemo(host: String?) -> Bool { host == hostID }
@@ -34,11 +38,11 @@ enum DemoMode {
         return SavedConnection(origin: origin, credential: credential, hostName: computerName)
     }
 
-    /// A model for the demo computer. Its chats are stored in a temporary folder
-    /// (removed by `ConnectionLibrary.leaveDemo()`), its requests answered by
-    /// `DemoURLProtocol`, and its signing key exists only in memory.
+    /// A model for the demo computer. Its chats come from a new `DemoT3Server`,
+    /// its saved state lives in a temporary folder (removed by
+    /// `ConnectionLibrary.leaveDemo()`), and its signing key exists only in memory.
     @MainActor static func makeModel(storeRoot: URL) -> ConnectionModel {
-        DemoServer.shared.reset()
+        reset()
         let configuration = sessionConfiguration()
         let key = P256.Signing.PrivateKey()
         let signing = SigningIdentity(read: { key.rawRepresentation }, save: { _ in },
@@ -50,8 +54,8 @@ enum DemoMode {
                                api: PairingAPI(configuration: configuration), signingIdentity: signing)
     }
 
-    /// The demo's only transport: `DemoURLProtocol` takes every request, so none
-    /// reaches the network, and nothing is cached or stored in cookies.
+    /// The demo's only HTTP transport: `DemoURLProtocol` takes every request, so
+    /// none reaches the network, and nothing is cached or stored in cookies.
     static func sessionConfiguration() -> URLSessionConfiguration {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [DemoURLProtocol.self]
@@ -65,11 +69,53 @@ enum DemoMode {
         FileManager.default.temporaryDirectory.appendingPathComponent("wonder-demo-" + UUID().uuidString, isDirectory: true)
     }
 
+    // MARK: The demo's T3 server
+
+    private static let current = OSAllocatedUnfairLock(initialState: DemoT3Server())
+    /// The running demo's T3 server. A new demo gets a new one (`reset`).
+    static var server: DemoT3Server { current.withLock { $0 } }
+
+    /// The pipe the demo computer's chats travel: connections to `server`,
+    /// inside this process.
+    static func pipe() -> any T3Pipe { DemoT3Pipe() }
+
+    /// The bytes behind a URL the demo's T3 server minted (`assets.createUrl`),
+    /// answered as a computer's sealed fetch answers.
+    static func asset(_ path: String) async -> (status: Int, contentType: String?, sha256: String?, errorCode: String?, body: Data) {
+        guard let prefix = T3Assets.sealedPath(DemoT3Server.assetPrefix), path.hasPrefix(prefix),
+              let image = await server.image(String(path.dropFirst(prefix.count))) else {
+            return (404, "application/json", nil, "asset_not_found", Data(#"{"error":"asset_not_found"}"#.utf8))
+        }
+        return (200, image.mimeType, ConversationFile.digest(image.data), nil, image.data)
+    }
+
+    /// One chunk of an attachment sent to a link the demo's T3 server minted
+    /// (`attachments.createUploadUrl`); the bytes stay in this process.
+    static func upload(_ path: String, chunk: Data, offset: Int, total: Int, contentType: String) async -> T3Upload.Answer {
+        let prefix = "/api/v1/t3/attachments/upload/"
+        guard path.hasPrefix(prefix), let asset = path.dropFirst(prefix.count).split(separator: "?").first else {
+            return T3Upload.Answer(status: 404)
+        }
+        return await server.upload(String(asset), chunk: chunk, offset: offset, total: total, contentType: contentType)
+    }
+
+    /// Forgets everything the demo computer held in memory (sent messages,
+    /// answers, attached photos, automations).
+    static func reset() {
+        DemoServer.shared.reset()
+        let old = current.withLock { server -> DemoT3Server in
+            let old = server
+            server = DemoT3Server()
+            return old
+        }
+        Task { await old.stop() }
+    }
+
     /// Removes what an earlier demo could have left behind if Cupola was closed
     /// while it ran: its Project catalog, drafts and temporary chat folders, and
-    /// what the demo computer holds in memory (sent messages, attached files).
+    /// what the demo computer holds in memory.
     @MainActor static func removeLeftovers() {
-        DemoServer.shared.reset()
+        reset()
         let host = ProjectLibrary.cacheKeySuffix(connection())
         UserDefaults.standard.removeObject(forKey: "wonder.projects." + host)
         UserDefaults.standard.removeObject(forKey: "wonder.projects.recent." + host)
@@ -86,7 +132,7 @@ enum DemoMode {
     // MARK: Scripted replies
 
     /// A reply the demo streams: an optional tool step, then text in parts, and
-    /// in Plan mode a plan to implement.
+    /// in Plan mode a plan.
     struct Script: Sendable {
         let command: String?
         let parts: [String]
@@ -94,15 +140,16 @@ enum DemoMode {
         var text: String { parts.joined() }
     }
 
-    static func replyScript(family: AgentFamily, to body: String, planMode: Bool = false) -> Script {
-        let agent = family == .claude ? "Claude" : "Codex" // provider identity
+    static func replyScript(provider: String, planMode: Bool = false) -> Script {
+        let claude = provider == DemoContent.claude
+        let agent = claude ? "Claude" : "Codex" // provider identity
         if planMode {
             return Script(command: nil, parts: [
                 "Plan mode is on, so I wrote a plan instead of changing anything. ",
-                "Tap **Implement plan** to go ahead.\n\n", "This is a demo reply: on your computer, \(agent) would plan from your project.",
+                "Turn Plan off and ask me to go ahead.\n\n", "This is a demo reply: on your computer, \(agent) would plan from your project.",
             ], plan: "1. Read how the app refreshes its session after waking up\n2. Share one refresh between requests that arrive together\n3. Add a test with ten requests at once\n4. Run the full test suite")
         }
-        let command = family == .claude ? "npm test" : "swift test --filter TokenRefresherTests" // provider identity
+        let command = claude ? "npm test" : "swift test --filter TokenRefresherTests" // provider identity
         return Script(command: command, parts: [
             "This is a demo, so nothing ran ", "and your message stayed on this device. ",
             "On your own computer, \(agent) would read the project, ", "run commands like the one above ",
@@ -111,641 +158,1001 @@ enum DemoMode {
             "To try it for real, leave the demo and add your computer.",
         ])
     }
+
+    /// The answer to a queued message sent into a reply with Send now.
+    static func steeredScript(provider: String) -> Script {
+        let agent = provider == DemoContent.claude ? "Claude" : "Codex" // provider identity
+        return Script(command: nil, parts: [
+            "Got your message while I was writing. ", "On your computer, \(agent) would take it into account ",
+            "without starting over.\n\n", "This is a demo reply.",
+        ])
+    }
 }
 
-/// The demo computer's state: what was sent and answered during this demo. Requests
-/// arrive on URL loading threads, so every access takes the lock.
-final class DemoServer: @unchecked Sendable {
-    static let shared = DemoServer()
-    private let lock = NSLock()
+// MARK: The in-process T3 pipe
 
-    /// A turn started on the phone: a message sent, or a request answered.
-    struct LiveTurn {
-        let id: String
-        let conversation: String
-        /// The sent message, if the turn started with one.
-        var message: (client: String, body: String, createdAt: String, attachments: [String])?
-        var script: DemoMode.Script
-        /// The message moved the thread to another agent: (from, to model's name).
-        var switched: (from: AgentFamily, toModel: String)? = nil
-        /// The streamed reply finished.
-        var finished = false
-        var finishedAt = ""
-        /// Stopped from the phone before the reply finished.
-        var interrupted = false
+/// The demo's T3 pipe: each connection is a pair of in-memory queues to
+/// `DemoMode.server`. No socket, no network.
+struct DemoT3Pipe: T3Pipe {
+    func connect() async throws -> any T3PipeConnection {
+        let connection = DemoT3Connection()
+        await DemoMode.server.accept(connection)
+        return connection
     }
-    /// A thread's composer choices (model, speed, access, Plan), changed from the phone.
-    struct Choices {
-        var model: String
-        var effort: String?
-        var serviceTier: String?
-        var accessMode = "workspace"
-        var planMode = false
-        var claudeApproval: String?
-    }
-    private var turns: [LiveTurn] = []
-    private var resolved: [String: String] = [:]
-    private var read: Set<String> = []
-    private var choices: [String: Choices] = [:]
-    /// Renames, pins and read marks made from Chats.
-    private var titles: [String: String] = [:], pins: [String: Bool] = [:], unread: [String: Bool] = [:]
-    private var projectFlags: [String: [String: Bool]] = [:]
-    /// Chat detail per provider. Codex starts at Thinking so its summaries show.
-    private var chatDetail = DemoContent.initialChatDetail
-    private var chatDetailOverrides: [String: String] = [:]
-    private var goal: DemoContent.Goal? = DemoContent.initialGoal
-    private var automations = DemoContent.initialAutomations()
-    private var runs = DemoContent.initialRuns()
-    /// Files attached from the phone, kept in memory until the demo is left.
-    private var uploads: [(conversation: String, record: [String: Any], data: Data)] = []
-    /// Threads a message moved to the other agent.
-    private var families: [String: AgentFamily] = [:]
-    private(set) var sequence: UInt64 = 1
-    /// Every request path served, for tests: proves which routes the demo used.
-    private var served: [String] = []
-    private var started = Date()
-
-    func reset() {
-        lock.withLock {
-            turns = []; resolved = [:]; read = []; choices = [:]; chatDetail = DemoContent.initialChatDetail; chatDetailOverrides = [:]
-            titles = [:]; pins = [:]; unread = [:]; projectFlags = [:]; uploads = []; families = [:]
-            goal = DemoContent.initialGoal; automations = DemoContent.initialAutomations(); runs = DemoContent.initialRuns()
-            sequence = 1; served = []; started = Date()
-        }
-    }
-
-    /// The agent a thread runs on now: its own, or the one a message moved it to.
-    func family(_ thread: DemoContent.Thread) -> AgentFamily { lock.withLock { families[thread.id] ?? thread.family } }
-
-    /// Keeps an attached file for this demo and answers with its record.
-    fileprivate func upload(_ conversation: String, name: String, mimeType: String, data: Data) -> [String: Any] {
-        lock.withLock {
-            let stamp = DemoContent.iso(Date())
-            let record: [String: Any] = ["id": "demo-upload-\(uploads.count + 1)", "kind": "attachment", "name": name, "mimeType": mimeType,
-                                         "byteSize": data.count, "sha256": ConversationFile.digest(data), "state": "available",
-                                         "createdAt": stamp, "updatedAt": stamp]
-            uploads.append((conversation, record, data))
-            return record
-        }
-    }
-    fileprivate func uploads(_ conversation: String) -> [[String: Any]] {
-        lock.withLock { uploads.filter { $0.conversation == conversation }.map(\.record) }
-    }
-    fileprivate func uploadData(_ conversation: String, id: String) -> (data: Data, mimeType: String)? {
-        lock.withLock {
-            uploads.first { $0.conversation == conversation && $0.record["id"] as? String == id }
-                .map { ($0.data, $0.record["mimeType"] as? String ?? "application/octet-stream") }
-        }
-    }
-
-    func choices(_ thread: DemoContent.Thread) -> Choices {
-        lock.withLock { choices[thread.id] ?? DemoContent.initialChoices(families[thread.id] ?? thread.family) }
-    }
-
-    /// Saves what a PATCH sent: only the fields it names change.
-    fileprivate func update(_ thread: DemoContent.Thread, with fields: [String: Any]) {
-        lock.withLock {
-            var next = choices[thread.id] ?? DemoContent.initialChoices(families[thread.id] ?? thread.family)
-            if let model = fields["model"] as? String { next.model = model }
-            if fields.keys.contains("effort") { next.effort = fields["effort"] as? String }
-            if fields.keys.contains("serviceTier") { next.serviceTier = fields["serviceTier"] as? String }
-            if let access = fields["accessMode"] as? String { next.accessMode = access }
-            if let plan = fields["planMode"] as? Bool { next.planMode = plan }
-            if fields.keys.contains("claudeApproval") { next.claudeApproval = fields["claudeApproval"] as? String }
-            choices[thread.id] = next
-        }
-    }
-
-    func title(_ thread: DemoContent.Thread) -> String { lock.withLock { titles[thread.id] ?? thread.title } }
-    func isPinned(_ thread: DemoContent.Thread) -> Bool { lock.withLock { pins[thread.id] ?? thread.isPinned } }
-    /// A conversation's title, pin and read mark, as Chats changed them.
-    fileprivate func mark(_ conversation: String, with fields: [String: Any]) {
-        lock.withLock {
-            if let title = fields["title"] as? String, !title.isEmpty { titles[conversation] = title }
-            if let pinned = fields["isPinned"] as? Bool { pins[conversation] = pinned }
-            if let value = fields["hasUnread"] as? Bool { unread[conversation] = value; if !value { read.insert(conversation) } }
-        }
-    }
-    func projectFlag(_ project: String, _ name: String, default value: Bool) -> Bool { lock.withLock { projectFlags[project]?[name] ?? value } }
-    fileprivate func setProjectFlags(_ project: String, _ fields: [String: Any]) {
-        lock.withLock {
-            for name in ["isPinned", "isIncluded"] { if let value = fields[name] as? Bool { projectFlags[project, default: [:]][name] = value } }
-        }
-    }
-
-    var chatDetailLevels: [String: String] { lock.withLock { chatDetail } }
-    fileprivate func setChatDetail(_ family: String, _ level: String) { lock.withLock { chatDetail[family] = level } }
-    var chatDetailChats: [String: String] { lock.withLock { chatDetailOverrides } }
-    fileprivate func setChatDetail(chat: String, _ level: String?) { lock.withLock { chatDetailOverrides[chat] = level } }
-
-    var currentGoal: DemoContent.Goal? { lock.withLock { goal } }
-    fileprivate func setGoal(_ next: DemoContent.Goal?) { lock.withLock { goal = next } }
-
-    var automationList: [[String: Any]] { lock.withLock { automations } }
-
-    /// Creates (`id` nil) or changes an automation from the editor's fields; nil if it is gone.
-    fileprivate func saveAutomation(_ id: String?, _ fields: [String: Any]) -> [String: Any]? {
-        lock.withLock {
-            let editable = ["name", "prompt", "rrule", "timezone", "notificationPolicy", "status"]
-            var item: [String: Any]
-            if let id {
-                guard let index = automations.firstIndex(where: { $0["id"] as? String == id }) else { return nil }
-                item = automations[index]
-                item["revision"] = (item["revision"] as? Int ?? 0) + 1
-            } else {
-                guard let scope = fields["scopeId"] as? String, DemoContent.thread(scope) != nil else { return nil }
-                item = ["id": "demo-automation-" + UUID().uuidString.prefix(8).lowercased(), "revision": 1, "scopeType": "project_thread",
-                        "scopeId": scope, "lastRunAt": NSNull(), "lastAttemptAt": NSNull()]
-            }
-            for key in editable { if let value = fields[key] as? String { item[key] = value } }
-            item["nextRunAt"] = item["status"] as? String == "paused" ? NSNull() : DemoContent.iso(Date().addingTimeInterval(20 * 60 * 60))
-            if let index = automations.firstIndex(where: { $0["id"] as? String == item["id"] as? String }) { automations[index] = item }
-            else { automations.append(item) }
-            return item
-        }
-    }
-
-    fileprivate func deleteAutomation(_ id: String) -> Bool {
-        lock.withLock {
-            guard let index = automations.firstIndex(where: { $0["id"] as? String == id }) else { return false }
-            automations.remove(at: index)
-            runs[id] = nil
-            return true
-        }
-    }
-
-    /// Run now: the demo records a run that finishes at once.
-    fileprivate func runAutomation(_ id: String) -> [String: Any]? {
-        lock.withLock {
-            guard let index = automations.firstIndex(where: { $0["id"] as? String == id }) else { return nil }
-            let started = DemoContent.iso(Date())
-            automations[index]["lastRunAt"] = started
-            automations[index]["lastAttemptAt"] = started
-            let run = DemoContent.run(id: "\(id)-run-\((runs[id]?.count ?? 0) + 1)", automation: id, at: Date())
-            runs[id, default: []].insert(run, at: 0)
-            var running = run; running["status"] = "running"; running["finishedAt"] = NSNull()
-            return running
-        }
-    }
-
-    fileprivate func automationRuns(_ id: String) -> [[String: Any]] { lock.withLock { runs[id] ?? [] } }
-
-    var servedPaths: [String] { lock.withLock { served } }
-    var currentSequence: UInt64 { lock.withLock { sequence } }
-    func advance(to value: UInt64) { lock.withLock { sequence = max(sequence, value) } }
-
-    /// The reply still to stream in a turn the phone started, if any.
-    func pendingScript(conversation: String, turn: String) -> DemoMode.Script? {
-        lock.withLock { turns.first { $0.id == turn && $0.conversation == conversation && !$0.finished }?.script }
-    }
-
-    func finish(conversation: String, turn: String) {
-        lock.withLock {
-            guard let index = turns.firstIndex(where: { $0.id == turn && $0.conversation == conversation }) else { return }
-            turns[index].finished = true
-            turns[index].finishedAt = DemoContent.now()
-        }
-    }
-
-    /// Stop on the phone: the turn ends without its reply.
-    fileprivate func interrupt(conversation: String, turn: String) -> Bool {
-        lock.withLock {
-            guard let index = turns.firstIndex(where: { $0.id == turn && $0.conversation == conversation && !$0.finished }) else {
-                // A turn waiting on a request: stopping it dismisses the request.
-                // The goal thread's running turn just stops.
-                if let request = DemoContent.requests.first(where: { $0.turn == turn && $0.conversation == conversation }) {
-                    guard resolved[request.id] == nil else { return false }
-                    resolved[request.id] = "cancel"
-                } else {
-                    guard DemoContent.runningTurns[conversation] == turn,
-                          !turns.contains(where: { $0.id == turn && $0.conversation == conversation }) else { return false }
-                }
-                var stopped = LiveTurn(id: turn, conversation: conversation, message: nil, script: DemoMode.Script(command: nil, parts: []))
-                stopped.finished = true; stopped.interrupted = true; stopped.finishedAt = DemoContent.now()
-                turns.append(stopped)
-                return true
-            }
-            turns[index].finished = true
-            turns[index].interrupted = true
-            turns[index].finishedAt = DemoContent.now()
-            return true
-        }
-    }
-
-    fileprivate func record(_ path: String) { lock.withLock { served.append(path) } }
-
-    /// A message from the phone. A model of the other agent (the composer's
-    /// picker) moves the thread to that agent before it replies, as a computer does.
-    fileprivate func send(conversation: String, client: String, body: String, attachments: [String],
-                          model next: (family: AgentFamily, model: String, effort: String?)?) {
-        lock.withLock {
-            guard let thread = DemoContent.thread(conversation) else { return }
-            var family = families[thread.id] ?? thread.family
-            var switched: (from: AgentFamily, toModel: String)?
-            if let next, next.family != family, [.codex, .claude].contains(next.family) { // provider identity: the demo's two agents
-                switched = (family, DemoContent.modelName(next.model))
-                family = next.family
-                families[thread.id] = family
-                var moved = DemoContent.initialChoices(family)
-                moved.model = next.model; moved.effort = next.effort ?? moved.effort
-                moved.planMode = choices[thread.id]?.planMode ?? false
-                choices[thread.id] = moved
-            }
-            let planMode = choices[thread.id]?.planMode ?? false
-            turns.append(LiveTurn(id: "demo-sent-\(turns.count + 1)", conversation: conversation,
-                                  message: (client, body, DemoContent.now(), attachments),
-                                  script: DemoMode.replyScript(family: family, to: body, planMode: planMode), switched: switched))
-        }
-    }
-
-    fileprivate func resolve(_ approval: String, decision: String, answer: String?) -> Bool {
-        lock.withLock {
-            guard resolved[approval] == nil, let request = DemoContent.requests.first(where: { $0.id == approval }) else { return false }
-            resolved[approval] = decision
-            let script = DemoContent.continuation(for: request, decision: decision, answer: answer)
-            turns.append(LiveTurn(id: request.turn, conversation: request.conversation, message: nil, script: script))
-            return true
-        }
-    }
-
-    fileprivate func markRead(_ conversation: String) { lock.withLock { read.insert(conversation); unread[conversation] = false } }
-
-    fileprivate func pendingRequests() -> [DemoContent.Request] {
-        lock.withLock { DemoContent.requests.filter { resolved[$0.id] == nil } }
-    }
-
-    fileprivate func liveTurns(_ conversation: String) -> [LiveTurn] {
-        lock.withLock { turns.filter { $0.conversation == conversation } }
-    }
-
-    fileprivate func isWorking(_ conversation: String) -> Bool {
-        lock.withLock {
-            turns.contains { $0.conversation == conversation && !$0.finished }
-                || DemoContent.requests.contains { $0.conversation == conversation && resolved[$0.id] == nil }
-                || DemoContent.runningTurns[conversation].map { turn in
-                    !turns.contains { $0.id == turn && $0.conversation == conversation }
-                } == true
-        }
-    }
-
-    fileprivate func hasUnread(_ conversation: String) -> Bool {
-        lock.withLock { unread[conversation] ?? (!read.contains(conversation) && DemoContent.unreadAtStart.contains(conversation)) }
-    }
-
-    fileprivate var startedAt: Date { lock.withLock { started } }
 }
 
-/// The demo's Projects, threads and requests, shaped as a computer's Cupola answers.
-enum DemoContent {
-    struct Thread {
-        let id: String
-        let reference: String
-        let project: String
-        let title: String
-        let family: AgentFamily
-        let isPinned: Bool
-        let minutesAgo: Int
-    }
-    struct Request {
-        let id: String
-        let conversation: String
-        let turn: String
-        let isQuestion: Bool
+final class DemoT3Connection: T3PipeConnection, @unchecked Sendable {
+    let frames: AsyncThrowingStream<String, Error>
+    private let toClient: AsyncThrowingStream<String, Error>.Continuation
+    /// What the client sent, in order, for the server's reader.
+    let sent: AsyncStream<String>
+    private let toServer: AsyncStream<String>.Continuation
+
+    init() {
+        (frames, toClient) = AsyncThrowingStream.makeStream(of: String.self)
+        (sent, toServer) = AsyncStream.makeStream(of: String.self)
     }
 
-    static let weather = (id: "demo-weather", name: "Weather", folder: "/Users/demo/Code/Weather")
-    static let website = (id: "demo-website", name: "Website", folder: "/Users/demo/Code/Website")
-    static let signOut = Thread(id: "demo-codex-sign-out", reference: "codex:demo-sign-out", project: weather.id,
-                                title: "Fix sign-out after wake", family: .codex, isPinned: true, minutesAgo: 4)
-    static let release = Thread(id: "demo-codex-release", reference: "codex:demo-release", project: weather.id,
-                                title: "Push the beta branch", family: .codex, isPinned: false, minutesAgo: 9)
-    static let darkMode = Thread(id: "demo-claude-dark-mode", reference: "claude:demo-dark-mode", project: website.id,
-                                 title: "Add a dark mode toggle", family: .claude, isPinned: false, minutesAgo: 2)
-    /// A goal thread: Codex keeps working toward the goal, with two agent tasks.
-    static let speed = Thread(id: "demo-codex-speed", reference: "codex:demo-speed", project: weather.id,
-                              title: "Open the forecast in under a second", family: .codex, isPinned: false, minutesAgo: 1)
-    static let threads = [signOut, speed, release, darkMode]
-    static let unreadAtStart: Set<String> = [darkMode.id]
+    func send(_ frame: String) { toServer.yield(frame) }
+    func close() { toServer.finish(); toClient.finish() }
+    /// A server frame for the client.
+    func deliver(_ frame: String) { toClient.yield(frame) }
+}
 
-    static let requests = [
-        Request(id: "demo-push-approval", conversation: release.id, turn: "demo-release-turn-2", isQuestion: false),
-        Request(id: "demo-toggle-question", conversation: darkMode.id, turn: "demo-dark-turn-2", isQuestion: true),
-    ]
-    /// Turns still running when the demo opens, waiting on nothing but the agent.
-    static let runningTurns = [speed.id: "demo-speed-turn-2"]
+// MARK: The demo's T3 server
 
-    static func thread(_ id: String) -> Thread? { threads.first { $0.id == id } }
-    static func now() -> String { String(Int(Date().timeIntervalSince1970 * 1000)) }
+/// A small T3 server for the demo computer, speaking the part of T3's RPC
+/// protocol the phone uses (t3code v0.1.9): the chat list
+/// (`orchestration.subscribeShell`), open chats (`orchestration.subscribeThread`),
+/// commands (`orchestration.dispatchCommand`: a message and its streamed
+/// scripted reply, a message queued behind the reply in progress and T3's
+/// queue commands (edit, remove, reorder, Send now), Stop, an approval or a
+/// question answered, permission modes, read marks, rename and pin), the agents and their models
+/// (`subscribeServerConfig`), the Projects' files, each chat's diffs and
+/// Automations (`scheduledTasks.*`).
+/// Anything else is refused in T3's own failure shape with "Not available in
+/// the demo.", which the app shows as a computer's refusal.
+///
+/// The content is `DemoContent`; everything lives in memory until the demo is
+/// left. Not the Diagnostics scripted server: this one ships in Release and
+/// has no test controls.
+actor DemoT3Server {
+    static let shellTag = "orchestration.subscribeShell"
+    static let threadTag = "orchestration.subscribeThread"
+    static let dispatchTag = "orchestration.dispatchCommand"
+    static let assetPrefix = "/api/assets/demo/"
 
-    // MARK: Choices, chat detail and the goal
-
-    static let codexModel = "gpt-6.1-sol", claudeModel = "claude-opus-5-5" // provider identity
-    static func initialChoices(_ family: AgentFamily) -> DemoServer.Choices {
-        family == .claude // provider identity: each agent's own demo model
-            ? DemoServer.Choices(model: claudeModel, effort: "high", claudeApproval: "ask")
-            : DemoServer.Choices(model: codexModel, effort: "medium", serviceTier: "default")
+    private struct Client {
+        let connection: DemoT3Connection
+        /// Open stream request IDs and their tags.
+        var streams: [String: String] = [:]
+        /// Open thread streams: request ID to thread ID.
+        var threads: [String: String] = [:]
     }
-    static let initialChatDetail = ["codex": "thinking", "claude": "everything"]
+    private struct ThreadRecord {
+        var projection: T3ThreadProjection
+        let snapshotSequence: Int
+        var events: [(sequence: Int, item: Data)] = []
+    }
 
-    /// The models each agent offers, as `/api/v1/agent-options` lists them.
-    static func agentOptions() -> [String: Any] {
-        func efforts(_ ids: [String]) -> [[String: Any]] {
-            ids.map { ["id": $0, "label": $0 == "xhigh" ? "Extra high" : $0.prefix(1).uppercased() + $0.dropFirst()] }
+    private let started = Date()
+    private var shell: T3ShellSnapshot
+    private var sequence: Int
+    private var threads: [String: ThreadRecord] = [:]
+    private var clients: [ObjectIdentifier: Client] = [:]
+    private var replies: [String: Task<Void, Never>] = [:]
+    /// The slot each streaming run is writing (`stream`'s `ordinal`), and the
+    /// queued messages Send now put into it that it has not answered yet.
+    private var slots: [String: Int] = [:]
+    private var steers: [String: [String]] = [:]
+    /// `message.dispatch` commands already taken: a resend starts nothing.
+    private var receipts: Set<String> = []
+    private var sentCount = 0
+    private var images: [String: (mimeType: String, data: Data)] = [:]
+    private var stopped = false
+
+    init() {
+        let shell = DemoContent.shell(started: started)
+        self.shell = shell
+        sequence = shell.snapshotSequence
+    }
+
+    func accept(_ connection: DemoT3Connection) {
+        guard !stopped else { return connection.close() }
+        let key = ObjectIdentifier(connection)
+        clients[key] = Client(connection: connection)
+        Task {
+            for await frame in connection.sent { self.receive(frame, on: connection) }
+            self.clients[key] = nil
         }
-        let tiers: [[String: Any]] = [["id": "default", "label": "Standard", "description": "Standard speed"],
-                                      ["id": "fast", "label": "Fast", "description": "Faster replies, uses more of your plan"]]
-        return ["models": [
-            ["id": codexModel, "displayName": "GPT-6.1 Sol", "hidden": false, "agentFamily": "codex", "isDefault": true,
-             "defaultReasoningEffort": "medium", "reasoningEfforts": efforts(["low", "medium", "high", "xhigh"]),
-             "serviceTiers": tiers, "defaultServiceTier": "default"],
-            ["id": "gpt-6.1-mini", "displayName": "GPT-6.1 Mini", "hidden": false, "agentFamily": "codex", "isDefault": false,
-             "defaultReasoningEffort": "medium", "reasoningEfforts": efforts(["low", "medium", "high"])],
-            ["id": claudeModel, "displayName": "Claude Opus 5.5", "hidden": false, "agentFamily": "claude", "isDefault": true,
-             "defaultReasoningEffort": "high", "reasoningEfforts": efforts(["low", "medium", "high"])],
-            ["id": "claude-sonnet-5-5", "displayName": "Claude Sonnet 5.5", "hidden": false, "agentFamily": "claude", "isDefault": false,
-             "defaultReasoningEffort": "medium", "reasoningEfforts": efforts(["low", "medium", "high"])],
-        ] as [[String: Any]], "allowedApprovalPolicies": [Any](), "timezone": TimeZone.current.identifier]
     }
 
-    static func chatDetail() -> [String: Any] {
-        ["providers": DemoServer.shared.chatDetailLevels.sorted { $0.key < $1.key }.map { ["family": $0.key, "detail": $0.value] },
-         "chats": DemoServer.shared.chatDetailChats]
+    /// The demo was left: replies stop and every connection ends.
+    func stop() {
+        stopped = true
+        for reply in replies.values { reply.cancel() }
+        replies = [:]
+        for client in clients.values { client.connection.close() }
+        clients = [:]
     }
 
-    struct Goal {
-        var objective: String
-        var status: String
-        var tokenBudget: Int?
-        var timeBudgetSeconds: Int?
-    }
-    static let initialGoal: Goal? = Goal(objective: "Open the forecast screen in under one second on a cold start.",
-                                         status: "active", tokenBudget: 400_000, timeBudgetSeconds: 2 * 60 * 60)
-
-    static func goal() -> [String: Any] {
-        guard let goal = DemoServer.shared.currentGoal else { return ["goal": NSNull()] }
-        return ["goal": ["objective": goal.objective, "status": goal.status,
-                         "createdAt": Int(DemoServer.shared.startedAt.timeIntervalSince1970) - 24 * 60,
-                         "tokenBudget": goal.tokenBudget.map { $0 as Any } ?? NSNull(), "tokensUsed": 126_400,
-                         "timeBudgetSeconds": goal.timeBudgetSeconds.map { $0 as Any } ?? NSNull(), "timeUsedSeconds": 22 * 60]]
+    func image(_ id: String) -> (mimeType: String, data: Data)? {
+        if id == DemoContent.screenshotID { return ("image/png", DemoContent.screenshot) }
+        return images[id]
     }
 
-    /// What the context ring shows: how full each thread's context is.
-    static func activity(_ thread: Thread) -> [String: Any] {
-        let latest = (snapshot(thread.id)?["thread"] as? [String: Any])?["turns"] as? [[String: Any]]
-        let used = [signOut.id: 61_800, speed.id: 148_300, release.id: 23_900, darkMode.id: 92_400][thread.id] ?? 20_000
-        return ["latestTurnId": latest?.last?["id"] ?? NSNull(), "latestTurnStatus": latest?.last?["status"] as? String ?? "completed",
-                "latestTurnItems": (latest?.last?["items"] as? [Any])?.count ?? 0,
-                "runningElsewhere": false, "openElsewhere": false, "tasksOnMac": false,
-                "contextUsage": ["usedTokens": used, "windowTokens": DemoServer.shared.family(thread) == .claude ? 200_000 : 258_400]] // provider identity
-    }
+    // MARK: Frames
 
-    /// Plan limits behind the context ring.
-    static func usage(family: String) -> [String: Any] {
-        let start = DemoServer.shared.startedAt.timeIntervalSince1970
-        return ["agentFamily": family, "checkedAtMs": UInt64(start * 1000), "planType": family == "claude" ? "max" : "pro", // provider identity
-                "windows": [["id": "primary", "label": "5 hours", "usedPercent": 18, "remainingPercent": 82,
-                             "windowDurationMins": 300, "resetsAt": UInt64(start) + 3 * 60 * 60],
-                            ["id": "secondary", "label": "Week", "usedPercent": 41, "remainingPercent": 59,
-                             "windowDurationMins": 7 * 24 * 60, "resetsAt": UInt64(start) + 4 * 24 * 60 * 60]]]
-    }
-
-    /// Times relative to when the demo started, so the threads read as recent.
-    private static func time(_ minutesAgo: Int, plus seconds: Int = 0) -> String {
-        let start = DemoServer.shared.startedAt.timeIntervalSince1970
-        return String(Int((start - Double(minutesAgo * 60) + Double(seconds)) * 1000))
-    }
-
-    // MARK: Catalog
-
-    static func projects() -> [String: Any] {
-        func project(_ value: (id: String, name: String, folder: String)) -> [String: Any] {
-            let server = DemoServer.shared
-            return ["id": value.id, "name": value.name, "isIncluded": server.projectFlag(value.id, "isIncluded", default: true),
-             "isPinned": server.projectFlag(value.id, "isPinned", default: false), "rootsRevision": 1, "createdAt": "demo",
-             "folders": [["id": value.id + "-folder", "path": value.folder, "name": URL(fileURLWithPath: value.folder).lastPathComponent,
-                          "isPrimary": true, "isAvailable": true]]]
+    private func receive(_ frame: String, on connection: DemoT3Connection) {
+        guard let parsed = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) else { return }
+        for case let message as [String: Any] in (parsed as? [Any]) ?? [parsed] {
+            let key = ObjectIdentifier(connection)
+            switch message["_tag"] as? String {
+            case "Ping":
+                connection.deliver(#"{"_tag":"Pong"}"#)
+            case "Interrupt":
+                guard let id = message["requestId"] as? String, clients[key]?.streams.removeValue(forKey: id) != nil else { continue }
+                clients[key]?.threads[id] = nil
+                connection.deliver(Self.exit(id, #"{"_tag":"Failure","cause":[{"_tag":"Interrupt","fiberId":1}]}"#))
+            case "Request":
+                guard let id = message["id"] as? String, let tag = message["tag"] as? String else { continue }
+                answer(id: id, tag: tag, payload: message["payload"] as? [String: Any] ?? [:], on: connection)
+            default:
+                break // Ack: everything is sent at once, so there is no flow control.
+            }
         }
-        // No archiveVersion: archiving needs the computer's own history, so the demo leaves it out.
-        return ["skillsVersion": 1, "modesVersion": 1,
-                "projects": [project(weather), project(website)],
-                "families": [AgentFamily.codex, .claude].map { ["family": $0.rawValue, "available": true, "capabilities": capabilities($0)] },
-                "pinned": threads.filter { DemoServer.shared.isPinned($0) }.map { ["projectId": $0.project, "thread": summary($0)] }]
     }
 
-    /// What each agent offers on the demo computer: a computer's record, less
-    /// what the demo cannot answer (Send now, Fork, skills, connected apps,
-    /// sessions started on a computer), so those controls do not show.
-    static func capabilities(_ family: AgentFamily) -> Any {
-        var record = ProviderCapabilities.fixtureMac(family)
-        record.steer = false; record.agentSteer = false; record.nativeFork = false; record.rewind = false
-        record.nativeSessions = false; record.desktopProjectSync = false; record.threadTools = false
-        record.skills = false; record.slashCommands = false; record.fileMentions = false; record.promptSuggestions = false
-        record.imageGeneration = false; record.connectedApps = false; record.wonderSkills = false; record.accounts = false
-        return (try? JSONEncoder().encode(record)).flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? NSNull()
+    private static func quoted(_ value: String) -> String {
+        String(decoding: (try? JSONEncoder().encode(value)) ?? Data("\"\"".utf8), as: UTF8.self)
     }
-
-    static func modelName(_ id: String) -> String {
-        let models = agentOptions()["models"] as? [[String: Any]] ?? []
-        return models.first { $0["id"] as? String == id }?["displayName"] as? String ?? id
+    private static func chunk(_ id: String, _ values: [Data]) -> String {
+        #"{"_tag":"Chunk","requestId":\#(quoted(id)),"values":[\#(values.map { String(decoding: $0, as: UTF8.self) }.joined(separator: ","))]}"#
     }
-
-    /// Thread > Continue on computer: the command that resumes the thread in a terminal.
-    static func continuation(_ thread: Thread) -> [String: Any] {
-        let folder = (thread.project == website.id ? website : weather).folder
-        let session = thread.reference.split(separator: ":").last.map(String.init) ?? thread.id
-        let option: [String: Any] = DemoServer.shared.family(thread) == .claude // provider identity
-            ? ["id": "claude-code", "title": "Continue in Claude Code", "detail": "Resumes this exact session in Terminal.",
-               "command": "cd \(folder) && claude --resume \(session)"]
-            : ["id": "codex-cli", "title": "Continue in Codex CLI", "detail": "Resumes this exact thread in Terminal.",
-               "command": "cd \(folder) && codex resume \(session)"]
-        return ["options": [option], "notes": [String]()]
+    private static func exit(_ id: String, _ exit: String) -> String {
+        #"{"_tag":"Exit","requestId":\#(quoted(id)),"exit":\#(exit)}"#
     }
-
-    static func threads(project: String) -> [String: Any] {
-        ["threads": threads.filter { $0.project == project }.map(summary), "nextCursor": NSNull(), "partial": [Any]()]
+    private func succeed(_ id: String, _ value: Any, on connection: DemoT3Connection) {
+        let json = (try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed]))
+            .map { String(decoding: $0, as: UTF8.self) } ?? "null"
+        connection.deliver(Self.exit(id, #"{"_tag":"Success","value":\#(json)}"#))
     }
-
-    static func summary(_ thread: Thread) -> [String: Any] {
-        let server = DemoServer.shared
-        let latest = server.liveTurns(thread.id).count
-        return ["reference": thread.reference, "conversationId": thread.id, "title": server.title(thread), "family": server.family(thread).rawValue,
-                "updatedAt": Int(server.startedAt.timeIntervalSince1970) - thread.minutesAgo * 60 + latest,
-                "isPinned": server.isPinned(thread), "hasUnread": server.hasUnread(thread.id), "isWorking": server.isWorking(thread.id)]
+    private func succeed(_ id: String, encoding value: some Encodable, on connection: DemoT3Connection) {
+        let json = (try? JSONEncoder().encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? "null"
+        connection.deliver(Self.exit(id, #"{"_tag":"Success","value":\#(json)}"#))
     }
-
-    static func detail(_ thread: Thread) -> [String: Any] {
-        let project = thread.project == weather.id ? weather : website
-        let chosen = DemoServer.shared.choices(thread)
-        func value(_ text: String?) -> Any { text.map { $0 as Any } ?? NSNull() }
-        return ["conversationId": thread.id, "projectId": project.id, "projectName": project.name, "title": DemoServer.shared.title(thread),
-                "family": DemoServer.shared.family(thread).rawValue, "model": chosen.model, "effort": value(chosen.effort),
-                "serviceTier": value(chosen.serviceTier), "accessMode": chosen.accessMode,
-                "workingFolder": project.folder, "workingFolderName": URL(fileURLWithPath: project.folder).lastPathComponent,
-                "isPinned": DemoServer.shared.isPinned(thread), "hasUnread": DemoServer.shared.hasUnread(thread.id),
-                // No native session: the demo has no provider history to re-read before a send.
-                "hasNativeSession": false, "folderInProject": true, "claudeApproval": value(chosen.claudeApproval),
-                "planMode": chosen.planMode, "isArchived": false]
+    /// T3's typed failure. The app reads `message` as the computer's refusal.
+    private func refuse(_ id: String, tag: String = "DemoUnavailable", _ message: String = "Not available in the demo.",
+                        on connection: DemoT3Connection) {
+        let error = (try? JSONSerialization.data(withJSONObject: ["_tag": tag, "message": message]))
+            .map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        connection.deliver(Self.exit(id, #"{"_tag":"Failure","cause":[{"_tag":"Fail","error":\#(error)}]}"#))
     }
 
     // MARK: Requests
 
-    static func attention() -> [[String: Any]] {
-        DemoServer.shared.pendingRequests().map { request in
-            if request.isQuestion {
-                return ["approvalId": request.id, "conversationId": request.conversation, "method": "item/tool/requestUserInput",
-                        "actionNonce": request.id + "-nonce",
-                        "params": ["threadId": request.conversation + "-thread", "turnId": request.turn, "isBlocking": false,
-                                   "questions": [["id": "placement", "question": "Where should the dark mode toggle go?",
-                                                  "options": [["label": "Header"], ["label": "Settings page"]]]]]]
+    private func answer(id: String, tag: String, payload: [String: Any], on connection: DemoT3Connection) {
+        let key = ObjectIdentifier(connection)
+        switch tag {
+        case Self.shellTag:
+            clients[key]?.streams[id] = tag
+            var values: [Data] = []
+            if let snapshot = try? JSONEncoder().encode(T3ShellStreamItem.snapshot(.init(kind: "snapshot", snapshot: shell))) {
+                values.append(snapshot)
             }
-            return ["approvalId": request.id, "conversationId": request.conversation, "method": "item/commandExecution/requestApproval",
-                    "actionNonce": request.id + "-nonce",
-                    "params": ["threadId": request.conversation + "-thread", "turnId": request.turn,
-                               "command": "git push -u origin fix/token-refresh",
-                               "reason": "Push the branch so the beta build can start.",
-                               "availableDecisions": ["accept", "decline"]]]
+            if payload["requestCompletionMarker"] as? Bool == true { values.append(Data(#"{"kind":"synchronized"}"#.utf8)) }
+            connection.deliver(Self.chunk(id, values))
+        case Self.threadTag:
+            guard let threadId = payload["threadId"] as? String, let record = thread(threadId) else {
+                return refuse(id, tag: "OrchestrationGetSnapshotError", "This chat is not on the demo computer.", on: connection)
+            }
+            clients[key]?.streams[id] = tag
+            clients[key]?.threads[id] = threadId
+            var values: [Data] = []
+            if let after = payload["afterSequence"] as? Int, after >= record.snapshotSequence {
+                values += record.events.filter { $0.sequence > after }.map(\.item)
+            } else if let snapshot = try? JSONEncoder().encode(T3ThreadStreamItem.snapshot(.init(
+                kind: "snapshot", projection: record.projection, snapshotSequence: sequence))) {
+                values.append(snapshot)
+            }
+            if payload["requestCompletionMarker"] as? Bool == true { values.append(Data(#"{"kind":"synchronized"}"#.utf8)) }
+            connection.deliver(Self.chunk(id, values))
+        case Self.dispatchTag:
+            dispatch(id: id, payload: payload, on: connection)
+        case T3ProviderConfigEvent.tag:
+            clients[key]?.streams[id] = tag
+            connection.deliver(Self.chunk(id, [DemoContent.serverConfig(started: started)]))
+        case T3Files.listTag:
+            guard let files = DemoWorkspace.files(folder: payload["cwd"] as? String ?? "") else {
+                return refuse(id, tag: "ProjectListEntriesError", "This folder is not on the demo computer.", on: connection)
+            }
+            succeed(id, ["entries": DemoWorkspace.children(files, of: payload["directoryPath"] as? String ?? ""), "truncated": false], on: connection)
+        case T3Files.searchTag:
+            guard let files = DemoWorkspace.files(folder: payload["cwd"] as? String ?? "") else {
+                return refuse(id, tag: "ProjectSearchEntriesError", "This folder is not on the demo computer.", on: connection)
+            }
+            succeed(id, ["entries": DemoWorkspace.search(files, payload["query"] as? String ?? "", limit: payload["limit"] as? Int ?? 100),
+                         "truncated": false], on: connection)
+        case T3Files.readTag:
+            let path = payload["relativePath"] as? String ?? ""
+            guard let text = DemoWorkspace.files(folder: payload["cwd"] as? String ?? "")?.first(where: { $0.path == path })?.text else {
+                return refuse(id, tag: "ProjectReadFileError", "The demo computer has no file at '\(path)'.", on: connection)
+            }
+            succeed(id, ["relativePath": path, "contents": text, "byteLength": text.utf8.count, "truncated": false], on: connection)
+        case T3Diffs.turnDiffTag, T3Diffs.fullThreadDiffTag:
+            guard let threadId = payload["threadId"] as? String, let record = thread(threadId),
+                  let to = payload["toTurnCount"] as? Int else {
+                return refuse(id, tag: "CheckpointDiffError", "The demo computer has no saved diff for this reply.", on: connection)
+            }
+            let from = payload["fromTurnCount"] as? Int ?? 0
+            succeed(id, encoding: T3Diffs.DiffResult(threadId: threadId, fromTurnCount: from, toTurnCount: to,
+                                                     diff: DemoContent.diff(record.projection, after: from, through: to)), on: connection)
+        case T3PageAsset.mintTag:
+            guard let asset = (payload["resource"] as? [String: Any])?["attachmentId"] as? String, image(asset) != nil else {
+                return refuse(id, tag: "AssetAccessError", "The demo computer has no such file.", on: connection)
+            }
+            succeed(id, ["relativeUrl": Self.assetPrefix + asset, "expiresAt": 4_102_444_800_000], on: connection)
+        case T3Upload.mintTag:
+            mintUpload(id: id, payload: payload, on: connection)
+        case T3ThreadActions.archiveTag:
+            succeed(id, encoding: T3ShellSnapshot(archivedThreads: [], projects: shell.projects, schemaVersion: 2,
+                                                  snapshotSequence: sequence, threads: []), on: connection)
+        case T3ScheduledTasks.subscribeTag:
+            clients[key]?.streams[id] = tag
+            connection.deliver(Self.chunk(id, [taskBook.listJSON()]))
+        case T3ScheduledTasks.upsertTag, T3ScheduledTasks.setEnabledTag, T3ScheduledTasks.runNowTag, T3ScheduledTasks.deleteTag:
+            scheduledTask(id: id, tag: tag, payload: payload, on: connection)
+        default:
+            refuse(id, on: connection)
         }
     }
-
-    /// How the agent continues once a request is answered on the phone.
-    static func continuation(for request: Request, decision: String, answer: String?) -> DemoMode.Script {
-        let accepted = !["decline", "cancel", "skip"].contains(decision)
-        if request.isQuestion {
-            let place = answer.flatMap { $0.isEmpty ? nil : $0 } ?? "header"
-            return DemoMode.Script(command: accepted ? "npm run build" : nil, parts: accepted ? [
-                "Thanks. The toggle goes in the ", "\(place.lowercased()), ", "and it remembers the choice between visits. ",
-                "The build passes.\n\n", "This is a demo reply: on your computer, Claude would make the change now.",
-            ] : ["Skipped. I'll leave the toggle out for now. ", "This is a demo reply."])
-        }
-        return accepted
-            ? DemoMode.Script(command: "git push -u origin fix/token-refresh", parts: [
-                "Pushed `fix/token-refresh`. ", "The beta build starts from this branch.\n\n",
-                "This is a demo reply: nothing was pushed anywhere."])
-            : DemoMode.Script(command: nil, parts: ["OK, I won't push. ", "The branch stays on your computer. ", "This is a demo reply."])
-    }
-
-    // MARK: Conversations
 
     // MARK: Automations
 
+    /// The demo computer's scheduled tasks, kept as T3 keeps them. Nothing is
+    /// scheduled and nothing runs: Run now shows a run that ends by itself.
+    private var taskBook = T3ScheduledTaskBook(tasks: DemoContent.initialTasks(), timeZone: TimeZone.current.identifier)
+
+    private func pushTasks() {
+        let list = taskBook.listJSON()
+        for client in clients.values {
+            for (id, tag) in client.streams where tag == T3ScheduledTasks.subscribeTag { client.connection.deliver(Self.chunk(id, [list])) }
+        }
+    }
+
+    private func scheduledTask(id: String, tag: String, payload: [String: Any], on connection: DemoT3Connection) {
+        let data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{}".utf8)
+        do {
+            switch tag {
+            case T3ScheduledTasks.upsertTag:
+                succeed(id, encoding: T3ScheduledTasks.Changed(task: try taskBook.upsert(data, now: Date())), on: connection)
+            case T3ScheduledTasks.setEnabledTag:
+                succeed(id, encoding: T3ScheduledTasks.Changed(task: try taskBook.setEnabled(data, now: Date())), on: connection)
+            case T3ScheduledTasks.runNowTag:
+                let task = try taskBook.runNow(data, now: Date())
+                succeed(id, encoding: T3ScheduledTasks.Changed(task: task), on: connection)
+                Task {
+                    do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                    self.taskBook.finishRun(task.id)
+                    self.pushTasks()
+                }
+            default:
+                succeed(id, encoding: try taskBook.delete(data), on: connection)
+            }
+            pushTasks()
+        } catch let refusal as T3ScheduledTaskBook.Refusal {
+            refuse(id, tag: "ScheduledTaskError", refusal.message, on: connection)
+        } catch {
+            refuse(id, tag: "ScheduledTaskError", "Could not save schedule task.", on: connection)
+        }
+    }
+
+    /// A photo or file attached in the demo stays in this server's memory;
+    /// nothing leaves the phone. The link is minted as T3 mints one.
+    private var uploads: [String: (mimeType: String, size: Int, staged: Data)] = [:]
+    private func mintUpload(id: String, payload: [String: Any], on connection: DemoT3Connection) {
+        guard let mime = payload["mimeType"] as? String, let size = payload["sizeBytes"] as? Int, size > 0,
+              size <= T3Upload.maxFileBytes else {
+            return refuse(id, tag: "AssetAccessError", "The demo computer can’t take this file.", on: connection)
+        }
+        let asset = "demo-upload-\(images.count + uploads.count + 1)"
+        uploads[asset] = (mime, size, Data())
+        succeed(id, ["attachmentId": asset, "relativeUrl": "/api/attachments/upload/" + asset + "?demo=1",
+                     "expiresAt": 4_102_444_800_000], on: connection)
+    }
+
+    /// One chunk of a demo upload, answered as a computer answers `http.request` with `upload`.
+    func upload(_ asset: String, chunk: Data, offset: Int, total: Int, contentType: String) -> T3Upload.Answer {
+        guard var entry = uploads[asset], entry.size == total, entry.mimeType == contentType else { return T3Upload.Answer(status: 404) }
+        guard offset == entry.staged.count, offset + chunk.count <= total else {
+            return T3Upload.Answer(status: 409, staged: entry.staged.count, errorCode: "upload_offset")
+        }
+        entry.staged.append(chunk)
+        if entry.staged.count < total {
+            uploads[asset] = entry
+            return T3Upload.Answer(status: 202, staged: entry.staged.count)
+        }
+        uploads[asset] = nil
+        images[asset] = (entry.mimeType, entry.staged)
+        return T3Upload.Answer(status: 204)
+    }
+
+    // MARK: Threads
+
+    private func thread(_ id: String) -> ThreadRecord? {
+        if let record = threads[id] { return record }
+        guard let row = shell.threads.first(where: { $0.id == id }),
+              let projection = DemoContent.projection(row, started: started) else { return nil }
+        let record = ThreadRecord(projection: projection, snapshotSequence: sequence)
+        threads[id] = record
+        return record
+    }
+
+    private func now() -> String { DemoContent.iso(Date()) }
+
+    /// Applies `event` to the thread and sends it to the thread's open streams.
+    private func emit(_ threadId: String, _ event: T3DomainEvent) {
+        guard var record = thread(threadId) else { return }
+        sequence += 1
+        shell.snapshotSequence = sequence
+        var history = T3ThreadHistory()
+        _ = T3ThreadReducer.apply(&record.projection, event, history: &history)
+        guard let item = try? JSONEncoder().encode(T3ThreadStreamItem.event(.init(event: event, kind: "event", sequence: sequence))) else { return }
+        record.events.append((sequence, item))
+        threads[threadId] = record
+        for client in clients.values {
+            for (id, subscribed) in client.threads where subscribed == threadId {
+                client.connection.deliver(Self.chunk(id, [item]))
+            }
+        }
+    }
+
+    /// Changes the chat's row and tells every open chat list.
+    private func updateRow(_ threadId: String, _ change: (inout T3ThreadShell) -> Void) {
+        guard let index = shell.threads.firstIndex(where: { $0.id == threadId }) else { return }
+        change(&shell.threads[index])
+        sequence += 1
+        shell.snapshotSequence = sequence
+        guard let item = try? JSONEncoder().encode(T3ShellStreamItem.threadUpdated(.init(
+            kind: "thread.updated", location: .active, sequence: sequence, thread: shell.threads[index]))) else { return }
+        for client in clients.values {
+            for (id, tag) in client.streams where tag == Self.shellTag { client.connection.deliver(Self.chunk(id, [item])) }
+        }
+    }
+
+    // MARK: Commands
+
+    private func dispatch(id: String, payload: [String: Any], on connection: DemoT3Connection) {
+        func done() { succeed(id, ["sequence": sequence], on: connection) }
+        func unavailable() { refuse(id, tag: "OrchestratorDispatchError", on: connection) }
+        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+              let command = try? JSONDecoder().decode(T3Command.self, from: data) else { return unavailable() }
+        switch command {
+        case .messageDispatch(let message):
+            guard receipts.insert(message.commandId).inserted else { return done() }
+            guard let active = thread(message.threadId).map({ T3Queue.activeRun($0.projection) }) else { return unavailable() }
+            // Sent while the agent works: T3 queues it behind the reply in
+            // progress and starts it when that reply ends.
+            if active != nil, case .queueAfterActive = message.dispatchMode {
+                enqueue(message)
+                return done()
+            }
+            // Send now (T3's restart): the run in progress stops and this one
+            // takes over; the queue behind it waits for this run instead.
+            if let active {
+                replies.removeValue(forKey: message.threadId)?.cancel()
+                end(message.threadId, run: active.id, status: .interrupted, reply: nil, startNext: false)
+            }
+            guard let record = thread(message.threadId) else { return unavailable() }
+            let run = begin(message, in: record.projection)
+            done()
+            startReply(thread: message.threadId, run: run)
+        case .runInterrupt(let interrupt):
+            replies.removeValue(forKey: interrupt.threadId)?.cancel()
+            if interrupt.holdQueue == true { holdQueue(interrupt.threadId) }
+            end(interrupt.threadId, run: interrupt.runId, status: .interrupted, reply: nil)
+            done()
+        case .runtimeRequestRespond(let response):
+            respond(response) ? done() : refuse(id, tag: "OrchestrationV2DispatchCommandError", "Runtime request is not pending.", on: connection)
+        case .threadRuntimeModeSet(let set):
+            updateRow(set.threadId) { $0.runtimeMode = set.runtimeMode }
+            done()
+        case .threadInteractionModeSet(let set):
+            updateRow(set.threadId) { $0.interactionMode = set.interactionMode }
+            done()
+        case .threadModelSelectionSet(let set):
+            updateRow(set.threadId) { $0.modelSelection = set.modelSelection }
+            done()
+        case .providerSwitch(let move):
+            guard case .string(let instance) = move.modelSelection.instanceId else { return unavailable() }
+            updateRow(move.threadId) { $0.providerInstanceId = instance; $0.modelSelection = move.modelSelection }
+            done()
+        case .threadVisit(let visit):
+            updateRow(visit.threadId) { $0.lastVisitedAt = self.now() }
+            done()
+        case .threadMarkUnread(let mark):
+            updateRow(mark.threadId) { $0.lastVisitedAt = nil }
+            done()
+        case .threadPin(let pin):
+            updateRow(pin.threadId) { $0.pinnedAt = self.now() }
+            done()
+        case .threadUnpin(let unpin):
+            updateRow(unpin.threadId) { $0.pinnedAt = nil }
+            done()
+        case .threadMetadataUpdate(let update):
+            guard let title = update.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else { return unavailable() }
+            updateRow(update.threadId) { $0.title = title }
+            done()
+        case .subagentStop(let stop):
+            guard let task = thread(stop.threadId)?.projection.subagents.first(where: { $0.id == stop.subagentId }) else { return unavailable() }
+            done()
+            guard T3Workspace.canStop(task) else { return }
+            var stopped = task
+            let at = now()
+            stopped.status = .interrupted; stopped.completedAt = at; stopped.updatedAt = at
+            emit(stop.threadId, .subagentUpdated(.init(id: "event:\(task.id):stopped", occurredAt: at, payload: stopped,
+                                                       runId: stop.runId, threadId: stop.threadId, type: "subagent.updated")))
+            if let child = task.childThreadId, let run = thread(child)?.projection.runs.last(where: { $0.completedAt == nil })?.id {
+                end(child, run: run, status: .interrupted, reply: nil)
+            }
+        case .queuedRunEdit, .queuedRunCancel, .queuedRunReorder, .queuedMessagePromoteToSteer:
+            if let refusal = changeQueue(command) { return refuse(id, tag: "OrchestratorDispatchError", refusal, on: connection) }
+            done()
+        default:
+            // Archive, delete, fork, rewind, new chats: these need a real computer.
+            unavailable()
+        }
+    }
+
+    /// The owner's message and the run it starts. Returns the run's ID.
+    private func begin(_ message: T3CommandMessageDispatch, in projection: T3ThreadProjection) -> String {
+        sentCount += 1
+        let threadId = message.threadId, at = now()
+        let ordinal = (projection.runs.map(\.ordinal).max() ?? 0) + 1
+        let run = "demo-sent-\(sentCount)"
+        let thread = projection.thread
+        emit(threadId, .messageUpdated(.init(id: "event:\(run):message", occurredAt: at, payload: T3ConversationMessage(
+            attachments: message.attachments, createdAt: at, createdBy: .user, creationSource: message.creationSource,
+            id: message.messageId, role: .user, runId: run, streaming: false, text: message.text, threadId: threadId,
+            updatedAt: at), runId: run, threadId: threadId, type: "message.updated")))
+        emit(threadId, .runCreated(.init(id: "event:\(run):created", occurredAt: at, payload: T3Run(
+            id: run, modelSelection: thread.modelSelection, ordinal: ordinal, providerInstanceId: thread.providerInstanceId,
+            requestedAt: at, startedAt: at, status: .running, threadId: threadId, userMessageId: message.messageId),
+            runId: run, threadId: threadId, type: "run.created")))
+        emit(threadId, .turnItemUpdated(.init(id: "event:\(run):user-item", occurredAt: at, payload: .userMessage(T3TurnItemUserMessage(
+            attachments: message.attachments, completedAt: at, createdBy: .user, creationSource: message.creationSource,
+            id: "item:" + message.messageId, inputIntent: .turnStart, messageId: message.messageId, ordinal: ordinal * 100,
+            runId: run, startedAt: at, status: .completed, text: message.text, threadId: threadId, type: "user_message",
+            updatedAt: at)), runId: run, threadId: threadId, type: "turn-item.updated")))
+        working(threadId, run: run, at: at)
+        return run
+    }
+
+    /// The chat's row once `run` works: running, with the owner's message counted.
+    private func working(_ threadId: String, run: String, at: String) {
+        updateRow(threadId) { row in
+            row.status = .running
+            row.activeRunId = run; row.latestRunId = run
+            row.activityRunStatus = .running; row.activityRunStartedAt = at
+            row.latestRunRequestedAt = at; row.latestRunStartedAt = at; row.latestRunCompletedAt = nil
+            row.latestUserMessageAt = at; row.latestUserAuthoredMessageAt = at
+            row.itemCount += 1; row.visibleItemCount += 1
+            row.updatedAt = at
+        }
+    }
+
+    /// Streams the scripted reply to the owner's message into `run`.
+    private func startReply(thread threadId: String, run: String) {
+        guard let provider = thread(threadId)?.projection.thread.providerInstanceId else { return }
+        let plan = shell.threads.first { $0.id == threadId }?.interactionMode == .plan
+        let script = DemoMode.replyScript(provider: provider, planMode: plan)
+        replies[threadId]?.cancel()
+        slots[run] = 1 // Send now can join it before its stream starts.
+        replies[threadId] = Task { await self.stream(script, thread: threadId, run: run, ordinal: 1) }
+    }
+
+    // MARK: Queue
+
+    /// `queue_after_active`: the owner's message and a queued run behind the
+    /// one working, last in the queue.
+    private func enqueue(_ message: T3CommandMessageDispatch) {
+        let threadId = message.threadId
+        guard let projection = thread(threadId)?.projection else { return }
+        sentCount += 1
+        let at = now(), run = "demo-sent-\(sentCount)"
+        let ordinal = (projection.runs.map(\.ordinal).max() ?? 0) + 1
+        let position = (T3Queue.queuedRuns(projection).compactMap(\.queuePosition).max() ?? 0) + 1
+        emit(threadId, .messageUpdated(.init(id: "event:\(run):message", occurredAt: at, payload: T3ConversationMessage(
+            attachments: message.attachments, createdAt: at, createdBy: .user, creationSource: message.creationSource,
+            id: message.messageId, role: .user, runId: run, streaming: false, text: message.text, threadId: threadId,
+            updatedAt: at), runId: run, threadId: threadId, type: "message.updated")))
+        emit(threadId, .runCreated(.init(id: "event:\(run):created", occurredAt: at, payload: T3Run(
+            id: run, modelSelection: projection.thread.modelSelection, ordinal: ordinal,
+            providerInstanceId: projection.thread.providerInstanceId, queuePosition: position, requestedAt: at,
+            status: .queued, threadId: threadId, userMessageId: message.messageId),
+            runId: run, threadId: threadId, type: "run.created")))
+    }
+
+    /// A queue command as T3's orchestrator applies it
+    /// (apps/server/src/orchestration-v2/Orchestrator.ts at t3code@24e77473):
+    /// the refusal T3 would give, or nil once applied.
+    private func changeQueue(_ command: T3Command) -> String? {
+        let threadId: String, runId: String
+        switch command {
+        case .queuedRunEdit(let edit): (threadId, runId) = (edit.threadId, edit.runId)
+        case .queuedRunCancel(let cancel): (threadId, runId) = (cancel.threadId, cancel.runId)
+        case .queuedRunReorder(let reorder): (threadId, runId) = (reorder.threadId, reorder.runId)
+        case .queuedMessagePromoteToSteer(let promote): (threadId, runId) = (promote.threadId, promote.queuedRunId)
+        default: return "Unsupported command."
+        }
+        guard let projection = thread(threadId)?.projection,
+              let run = projection.runs.first(where: { $0.id == runId && $0.status == .queued }) else {
+            return "Run \(runId) is not queued."
+        }
+        let at = now()
+        func update(_ changed: T3Run, _ suffix: String) {
+            emit(threadId, .runUpdated(.init(id: "event:\(changed.id):\(suffix):\(sequence)", occurredAt: at,
+                                             payload: changed, runId: changed.id, threadId: threadId, type: "run.updated")))
+        }
+        func cancelled(_ suffix: String) {
+            var cancelled = run
+            cancelled.status = .cancelled; cancelled.queuePosition = nil; cancelled.completedAt = at
+            update(cancelled, suffix)
+        }
+        switch command {
+        case .queuedRunEdit(let edit):
+            guard !edit.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return "Queued run \(runId) cannot be edited to an empty message."
+            }
+            guard var message = projection.messages.first(where: { $0.id == run.userMessageId }) else {
+                return "Queued run \(runId) has no user message."
+            }
+            message.text = edit.text; message.updatedAt = at
+            emit(threadId, .messageUpdated(.init(id: "event:\(message.id):edited:\(sequence)", occurredAt: at,
+                                                 payload: message, runId: runId, threadId: threadId, type: "message.updated")))
+        case .queuedRunCancel:
+            cancelled("cancelled")
+        case .queuedRunReorder(let reorder):
+            var order = T3Queue.queuedRuns(projection).filter { $0.id != runId }
+            let index = reorder.beforeRunId.map { before in order.firstIndex { $0.id == before } ?? -1 } ?? order.count
+            guard index >= 0 else { return "Queue target \(reorder.beforeRunId ?? "") is not queued." }
+            order.insert(run, at: index)
+            for (position, var queued) in order.enumerated() where queued.queuePosition != position + 1 {
+                queued.queuePosition = position + 1
+                update(queued, "position-\(position + 1)")
+            }
+        case .queuedMessagePromoteToSteer(let promote):
+            guard let target = T3Queue.activeRun(projection), target.id == promote.targetRunId, target.status == .running,
+                  let slot = slots[target.id] else {
+                return "Run \(promote.targetRunId) is not running."
+            }
+            guard var message = projection.messages.first(where: { $0.id == run.userMessageId }) else {
+                return "Queued run \(runId) is missing message or execution state."
+            }
+            cancelled("promoted")
+            message.runId = target.id; message.updatedAt = at
+            emit(threadId, .messageUpdated(.init(id: "event:\(message.id):steer", occurredAt: at, payload: message,
+                                                 runId: target.id, threadId: threadId, type: "message.updated")))
+            // After the reply being written; the agent answers it once that part ends.
+            let waiting = steers[target.id, default: []]
+            steers[target.id] = waiting + [message.text]
+            emit(threadId, .turnItemUpdated(.init(id: "event:\(message.id):steer-item", occurredAt: at, payload: .userMessage(T3TurnItemUserMessage(
+                attachments: message.attachments, completedAt: at, createdBy: .user, creationSource: message.creationSource,
+                id: "item:" + message.id, inputIntent: .promotedQueuedToSteer, messageId: message.id,
+                ordinal: target.ordinal * 100 + slot * 10 + 5 + min(waiting.count, 4), runId: target.id, startedAt: at,
+                status: .completed, text: message.text, threadId: threadId, type: "user_message", updatedAt: at)),
+                runId: target.id, threadId: threadId, type: "turn-item.updated")))
+        default: break
+        }
+        return nil
+    }
+
+    /// Stop holds the queue (`holdQueue`): queued messages wait until the owner
+    /// starts them on a computer.
+    private func holdQueue(_ threadId: String) {
+        guard let projection = thread(threadId)?.projection else { return }
+        let at = now()
+        for var run in T3Queue.queuedRuns(projection) where run.queueHeld != true {
+            run.queueHeld = true
+            emit(threadId, .runUpdated(.init(id: "event:\(run.id):held", occurredAt: at, payload: run, runId: run.id,
+                                             threadId: threadId, type: "run.updated")))
+        }
+    }
+
+    /// The first queued message starts once nothing else works, unless held.
+    private func startNextQueued(_ threadId: String) {
+        guard let projection = thread(threadId)?.projection, T3Queue.activeRun(projection) == nil,
+              var next = T3Queue.queuedRuns(projection).first, next.queueHeld != true,
+              let message = projection.messages.first(where: { $0.id == next.userMessageId }) else { return }
+        let at = now()
+        next.status = .running; next.startedAt = at; next.queuePosition = nil
+        emit(threadId, .runUpdated(.init(id: "event:\(next.id):started", occurredAt: at, payload: next, runId: next.id,
+                                         threadId: threadId, type: "run.updated")))
+        emit(threadId, .turnItemUpdated(.init(id: "event:\(next.id):user-item", occurredAt: at, payload: .userMessage(T3TurnItemUserMessage(
+            attachments: message.attachments, completedAt: at, createdBy: .user, creationSource: message.creationSource,
+            id: "item:" + message.id, inputIntent: .queuedTurn, messageId: message.id, ordinal: next.ordinal * 100,
+            runId: next.id, startedAt: at, status: .completed, text: message.text, threadId: threadId, type: "user_message",
+            updatedAt: at)), runId: next.id, threadId: threadId, type: "turn-item.updated")))
+        working(threadId, run: next.id, at: at)
+        startReply(thread: threadId, run: next.id)
+    }
+
+    /// Streams `script` into `run` as a computer's provider does: a tool step
+    /// that starts and finishes, a plan in Plan mode, then the reply a part at
+    /// a time, then the finished run. `ordinal` places its items after the
+    /// run's earlier ones.
+    private func stream(_ script: DemoMode.Script, thread threadId: String, run: String, ordinal: Int) async {
+        guard let base = thread(threadId)?.projection.runs.first(where: { $0.id == run })?.ordinal else { return }
+        func item(_ offset: Int) -> Int { base * 100 + ordinal * 10 + offset }
+        slots[run] = ordinal
+        func pause(_ milliseconds: Int) async -> Bool {
+            (try? await Task.sleep(for: .milliseconds(milliseconds))) != nil && !Task.isCancelled
+        }
+        let began = now()
+        if let command = script.command {
+            guard await pause(500) else { return }
+            func step(_ status: T3TurnItemStatus) -> T3DomainEvent {
+                let at = now()
+                return .turnItemUpdated(.init(id: "event:\(run):command:\(status.rawValue)", occurredAt: at, payload: .commandExecution(
+                    T3TurnItemCommandExecution(completedAt: status == .completed ? at : nil, exitCode: status == .completed ? 0 : nil,
+                                               id: "\(run)-command-\(ordinal)", input: command, ordinal: item(0), runId: run, startedAt: began,
+                                               status: status, threadId: threadId, type: "command_execution", updatedAt: at)),
+                    runId: run, threadId: threadId, type: "turn-item.updated"))
+            }
+            emit(threadId, step(.running))
+            guard await pause(900) else { return }
+            emit(threadId, step(.completed))
+        }
+        if let plan = script.plan {
+            guard await pause(400) else { return }
+            let at = now()
+            emit(threadId, .turnItemUpdated(.init(id: "event:\(run):plan", occurredAt: at, payload: .proposedPlan(T3TurnItemProposedPlan(
+                completedAt: at, id: "\(run)-plan", markdown: plan, ordinal: item(1), planId: "\(run)-plan", runId: run, startedAt: at,
+                status: .completed, streaming: false, threadId: threadId, type: "proposed_plan", updatedAt: at)),
+                runId: run, threadId: threadId, type: "turn-item.updated")))
+        }
+        guard await pause(400) else { return }
+        var written = ""
+        for part in script.parts {
+            written += part
+            emit(threadId, reply(written, thread: threadId, run: run, ordinal: item(2), began: began, done: false))
+            guard await pause(260) else { return }
+        }
+        emit(threadId, reply(script.text, thread: threadId, run: run, ordinal: item(2), began: began, done: true))
+        // Messages sent into this reply with Send now get their answer before it ends.
+        if let steered = steers.removeValue(forKey: run), !steered.isEmpty {
+            let provider = thread(threadId)?.projection.thread.providerInstanceId ?? ""
+            return await stream(DemoMode.steeredScript(provider: provider), thread: threadId, run: run, ordinal: min(ordinal + 1, 9))
+        }
+        replies[threadId] = nil
+        end(threadId, run: run, status: .completed, reply: script.text)
+    }
+
+    private func reply(_ text: String, thread threadId: String, run: String, ordinal: Int, began: String, done: Bool) -> T3DomainEvent {
+        let at = now()
+        return .turnItemUpdated(.init(id: "event:\(run):reply:\(ordinal):\(text.count):\(done)", occurredAt: at, payload: .assistantMessage(
+            T3TurnItemAssistantMessage(completedAt: done ? at : nil, id: "\(run)-reply-\(ordinal)", messageId: "message:\(run):reply-\(ordinal)",
+                                       ordinal: ordinal, runId: run, startedAt: began, status: done ? .completed : .running,
+                                       streaming: !done, text: text, threadId: threadId, type: "assistant_message", updatedAt: at)),
+            runId: run, threadId: threadId, type: "turn-item.updated"))
+    }
+
+    /// Ends `run` and settles what was still going in it: a running step
+    /// stops, and a request nobody answered is closed. The next queued
+    /// message then starts unless `startNext` is false or the queue is held.
+    private func end(_ threadId: String, run: String, status: T3RunStatus, reply: String?, startNext: Bool = true) {
+        guard let record = thread(threadId), var ended = record.projection.runs.first(where: { $0.id == run }),
+              ended.completedAt == nil else { return }
+        let at = now()
+        slots[run] = nil; steers[run] = nil
+        if status == .interrupted {
+            for item in record.projection.turnItems where item.runId == run {
+                guard let stopped = DemoContent.interrupted(item, at: at) else { continue }
+                emit(threadId, .turnItemUpdated(.init(id: "event:\(run):stopped:\(stopped.key?.id ?? "")", occurredAt: at, payload: stopped,
+                                                      runId: run, threadId: threadId, type: "turn-item.updated")))
+            }
+            for var request in record.projection.runtimeRequests where request.status == .pending {
+                request.status = .cancelled; request.resolvedAt = at
+                emit(threadId, .runtimeRequestUpdated(.init(id: "event:\(request.id):cancelled", occurredAt: at, payload: request,
+                                                            runId: nil, threadId: threadId, type: "runtime-request.updated")))
+            }
+            for var task in record.projection.subagents where task.runId == run && T3Workspace.canStop(task) {
+                task.status = .interrupted; task.completedAt = at; task.updatedAt = at
+                emit(threadId, .subagentUpdated(.init(id: "event:\(task.id):stopped", occurredAt: at, payload: task,
+                                                      runId: run, threadId: threadId, type: "subagent.updated")))
+            }
+        }
+        ended.status = status
+        ended.completedAt = at
+        emit(threadId, .runUpdated(.init(id: "event:\(run):\(status.rawValue)", occurredAt: at, payload: ended, runId: run,
+                                         threadId: threadId, type: "run.updated")))
+        updateRow(threadId) { row in
+            row.status = status == .completed ? .completed : .interrupted
+            row.activeRunId = nil; row.activityRunStatus = nil; row.activityRunStartedAt = nil
+            row.pendingRuntimeRequest = nil
+            row.latestRunCompletedAt = at; row.updatedAt = at
+            if let reply {
+                row.itemCount += 1; row.visibleItemCount += 1
+                row.latestVisibleMessage = T3LatestVisibleMessageSummary(id: "message:\(run):reply", role: .assistant, text: reply, updatedAt: at)
+            }
+            // The owner is looking at this chat: its reply is read.
+            row.lastVisitedAt = at
+            if row.goal?.status == .active, status == .interrupted { row.goal?.status = .paused }
+        }
+        if startNext { startNextQueued(threadId) }
+    }
+
+    /// `runtime-request.respond`: the request resolves, its card's item
+    /// completes and the run goes on with the scripted continuation. False
+    /// when the request is not pending.
+    private func respond(_ command: T3CommandRuntimeRequestRespond) -> Bool {
+        let threadId = command.threadId
+        guard let record = thread(threadId),
+              var request = record.projection.runtimeRequests.first(where: { $0.id == command.requestId }),
+              request.status == .pending else { return false }
+        let at = now()
+        request.status = .resolved; request.resolvedAt = at
+        request.decision = command.decision; request.answers = command.answers
+        emit(threadId, .runtimeRequestUpdated(.init(id: "event:\(request.id):resolved", occurredAt: at, payload: request,
+                                                    runId: nil, threadId: threadId, type: "runtime-request.updated")))
+        var run: String?
+        for item in record.projection.turnItems {
+            switch item {
+            case .approvalRequest(var value) where value.requestId == command.requestId:
+                value.status = .completed; value.completedAt = at; value.updatedAt = at
+                run = value.runId
+                emit(threadId, .turnItemUpdated(.init(id: "event:\(value.id):completed", occurredAt: at, payload: .approvalRequest(value),
+                                                      runId: value.runId, threadId: threadId, type: "turn-item.updated")))
+            case .userInputRequest(var value) where value.requestId == command.requestId:
+                value.status = .completed; value.completedAt = at; value.updatedAt = at
+                run = value.runId
+                emit(threadId, .turnItemUpdated(.init(id: "event:\(value.id):completed", occurredAt: at, payload: .userInputRequest(value),
+                                                      runId: value.runId, threadId: threadId, type: "turn-item.updated")))
+            default: break
+            }
+        }
+        guard let run else { return true }
+        if command.decision == .cancel {
+            end(threadId, run: run, status: .interrupted, reply: nil)
+            return true
+        }
+        if var running = thread(threadId)?.projection.runs.first(where: { $0.id == run }) {
+            running.status = .running
+            emit(threadId, .runUpdated(.init(id: "event:\(run):resumed", occurredAt: at, payload: running, runId: run,
+                                             threadId: threadId, type: "run.updated")))
+        }
+        updateRow(threadId) { row in
+            row.pendingRuntimeRequest = nil
+            row.status = .running; row.activityRunStatus = .running
+        }
+        let script = DemoContent.continuation(request: command.requestId, decision: command.decision, answers: command.answers)
+        replies[threadId]?.cancel()
+        replies[threadId] = Task { await self.stream(script, thread: threadId, run: run, ordinal: 5) }
+        return true
+    }
+}
+
+/// The few host routes the demo computer answers beside its chats, and what
+/// they hold for this demo. Requests arrive on URL loading threads, so every
+/// access takes the lock.
+final class DemoServer: @unchecked Sendable {
+    static let shared = DemoServer()
+    private let lock = NSLock()
+    /// Every request path served, for tests: proves which routes the demo used.
+    private var served: [String] = []
+
+    func reset() { lock.withLock { served = [] } }
+
+    var servedPaths: [String] { lock.withLock { served } }
+    fileprivate func record(_ path: String) { lock.withLock { served.append(path) } }
+}
+
+/// The demo's Projects, threads and requests, as T3's own records.
+enum DemoContent {
+    struct Thread {
+        let id: String
+        let project: String
+        let title: String
+        /// T3's provider instance: `codex` or `claudeAgent`.
+        let provider: String
+        let model: String
+        let isPinned: Bool
+        let minutesAgo: Int
+        /// The last reply's words, for the chat list.
+        let preview: String
+        /// How full its context window is.
+        let usedTokens: Int
+    }
+
+    static let codex = "codex", claude = "claudeAgent" // provider identity: T3's instance IDs
+    static let codexModel = "gpt-6.1-sol", claudeModel = "claude-opus-5-5" // provider identity
+    static let weather = (id: "demo-weather", name: "Weather", folder: "/Users/demo/Code/Weather")
+    static let website = (id: "demo-website", name: "Website", folder: "/Users/demo/Code/Website")
+    static let signOut = Thread(id: "demo-sign-out", project: weather.id, title: "Fix sign-out after wake", provider: codex,
+                                model: codexModel, isPinned: true, minutesAgo: 4, preview: "Added testConcurrentRefreshesShareOneRequest. 42 tests passed.",
+                                usedTokens: 61_800)
+    static let release = Thread(id: "demo-release", project: weather.id, title: "Push the beta branch", provider: codex,
+                                model: codexModel, isPinned: false, minutesAgo: 9, preview: "Committed the fix on fix/token-refresh.",
+                                usedTokens: 23_900)
+    static let darkMode = Thread(id: "demo-dark-mode", project: website.id, title: "Add a dark mode toggle", provider: claude,
+                                 model: claudeModel, isPinned: false, minutesAgo: 2, preview: "The dark colors are in place and follow the system setting.",
+                                 usedTokens: 92_400)
+    /// A goal thread: Codex keeps working toward the goal, with two agent tasks.
+    static let speed = Thread(id: "demo-speed", project: weather.id, title: "Open the forecast in under a second", provider: codex,
+                              model: codexModel, isPinned: false, minutesAgo: 1, preview: "Cold start is 2.4 s today. I'll keep working toward the goal.",
+                              usedTokens: 148_300)
+    static let threads = [signOut, speed, release, darkMode]
+    static func thread(_ id: String) -> Thread? { threads.first { $0.id == id } }
+
+    static let pushApproval = "demo-push-approval", toggleQuestion = "demo-toggle-question"
+    /// The goal thread's agent tasks, each with a thread of its own.
+    static let scout = (id: "demo-speed-scout", name: "Scout", prompt: "Profile the forecast request and say where the time goes.")
+    static let builder = (id: "demo-speed-builder", name: "Builder", prompt: "Cache the last forecast so the screen can show it at once.")
+    static let goalObjective = "Open the forecast screen in under one second on a cold start."
+
     static func iso(_ date: Date) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter.string(from: date)
+        date.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
     }
-    static func run(id: String, automation: String, at date: Date) -> [String: Any] {
-        ["id": id, "automationId": automation, "scheduledFor": "manual", "status": "completed", "startedAt": iso(date),
-         "finishedAt": iso(date.addingTimeInterval(95)), "error": NSNull(), "messageId": NSNull(),
-         "conversationId": automation == "demo-automation-tests" ? signOut.id : darkMode.id]
+
+    // MARK: The chat list
+
+    private static func selection(_ thread: Thread) -> T3ModelSelection {
+        T3ModelSelection(instanceId: .string(thread.provider), model: .string(thread.model))
     }
-    /// Two automations: a daily test run (it ran this morning) and a paused weekly check.
-    static func initialAutomations() -> [[String: Any]] {
+
+    static func shell(started: Date) -> T3ShellSnapshot {
+        func time(_ minutesAgo: Int) -> String { iso(started.addingTimeInterval(Double(-minutesAgo * 60))) }
+        func project(_ value: (id: String, name: String, folder: String)) -> T3ProjectShell {
+            T3ProjectShell(createdAt: time(24 * 60), id: value.id, scripts: [], title: value.name, updatedAt: time(60), workspaceRoot: value.folder)
+        }
+        func row(_ thread: Thread, id: String? = nil, title: String? = nil, parent: String? = nil) -> T3ThreadShell {
+            let at = time(thread.minutesAgo)
+            return T3ThreadShell(
+                activeProviderThreadId: (id ?? thread.id) + "-provider", blockedOnThreadWait: false,
+                branch: thread.project == website.id ? "dark-mode" : "fix/token-refresh", createdAt: time(thread.minutesAgo + 30),
+                createdBy: .user, creationSource: .mobile, hasActionableProposedPlan: false, id: id ?? thread.id,
+                interactionMode: .default, itemCount: 8, lastVisitedAt: at, latestRunBackgroundWake: false,
+                latestRunCompletedAt: at, latestRunId: nil, latestRunRequestedAt: at, latestRunStartedAt: at,
+                latestRunStopRequested: false, latestUserAuthoredMessageAt: at, latestUserMessageAt: at,
+                latestVisibleMessage: T3LatestVisibleMessageSummary(id: (id ?? thread.id) + "-latest", role: .assistant,
+                                                                    text: thread.preview, updatedAt: at),
+                lineage: T3AppThreadLineage(parentThreadId: parent, relationshipToParent: parent == nil ? nil : .subagent,
+                                            rootThreadId: parent ?? thread.id),
+                modelSelection: selection(thread), pendingBackgroundTasks: [], pendingGuestMessageCount: 0,
+                pinnedAt: thread.isPinned ? at : nil, projectId: thread.project, providerInstanceHistory: [thread.provider],
+                providerInstanceId: thread.provider, pullRequests: [], runtimeMode: .approvalRequired, status: .completed,
+                title: title ?? thread.title, updatedAt: at, visibleItemCount: 8)
+        }
+        func working(_ row: inout T3ThreadShell, run: String, status: T3ShellThreadStatus, activity: T3ThreadShellActivityRunStatus) {
+            row.status = status
+            row.activeRunId = run; row.latestRunId = run
+            row.activityRunStatus = activity; row.activityRunStartedAt = row.latestRunStartedAt
+            row.latestRunCompletedAt = nil
+        }
+        var speedRow = row(speed)
+        working(&speedRow, run: "demo-speed-turn-2", status: .running, activity: .running)
+        speedRow.goal = T3ProviderGoal(objective: goalObjective, status: .active, timeUsedSeconds: 22 * 60, tokenBudget: 400_000, tokensUsed: 126_400)
+        var releaseRow = row(release)
+        working(&releaseRow, run: "demo-release-turn-2", status: .waiting, activity: .waiting)
+        releaseRow.pendingRuntimeRequest = T3PendingRuntimeRequestSummary(blocking: true, createdAt: time(release.minutesAgo), id: pushApproval, kind: .command)
+        var darkRow = row(darkMode)
+        working(&darkRow, run: "demo-dark-turn-2", status: .waiting, activity: .waiting)
+        darkRow.pendingRuntimeRequest = T3PendingRuntimeRequestSummary(blocking: true, createdAt: time(darkMode.minutesAgo), id: toggleQuestion, kind: .userInput)
+        // Unread when the demo opens.
+        darkRow.lastVisitedAt = time(darkMode.minutesAgo + 6)
+        var scoutRow = row(speed, id: scout.id, title: scout.name, parent: speed.id)
+        working(&scoutRow, run: scout.id + "-turn", status: .running, activity: .running)
+        let builderRow = row(speed, id: builder.id, title: builder.name, parent: speed.id)
+        return T3ShellSnapshot(archivedThreads: [], projects: [project(weather), project(website)], schemaVersion: 2, snapshotSequence: 1,
+                               threads: [row(signOut), speedRow, releaseRow, darkRow, scoutRow, builderRow])
+    }
+
+    // MARK: Agents
+
+    /// The first `subscribeServerConfig` item: Codex and Claude, signed in,
+    /// with two models each and their plan limits.
+    static func serverConfig(started: Date) -> Data {
+        func effort(_ id: String, _ levels: [String], current: String) -> T3ProviderOptionDescriptor {
+            .select(T3SelectProviderOptionDescriptor(currentValue: current, id: id, label: "Reasoning", options: levels.map {
+                T3ProviderOptionChoice(id: $0, label: $0 == "xhigh" ? "Extra high" : $0.prefix(1).uppercased() + $0.dropFirst())
+            }, type: "select"))
+        }
+        func model(_ slug: String, _ name: String, isDefault: Bool = false, _ option: T3ProviderOptionDescriptor) -> T3ServerProviderModel {
+            T3ServerProviderModel(capabilities: T3ModelCapabilities(optionDescriptors: [option]), isCustom: false,
+                                  isDefault: isDefault ? true : nil, name: name, slug: slug)
+        }
+        func window(_ id: String, _ kind: T3ServerProviderUsageWindowKind, _ label: String, used: Double, minutes: Int, resets: TimeInterval) -> T3ServerProviderUsageWindow {
+            T3ServerProviderUsageWindow(id: id, kind: kind, label: label, resetsAt: iso(started.addingTimeInterval(resets)),
+                                        usedPercent: .double(used), windowDurationMins: minutes)
+        }
+        func provider(_ instance: String, account: String, version: String, models: [T3ServerProviderModel]) -> T3ServerProvider {
+            T3ServerProvider(auth: T3ServerProviderAuth(email: account, status: .authenticated), checkedAt: iso(started), driver: instance,
+                             enabled: true, installed: true, instanceId: instance, models: models, status: .ready,
+                             usageLimits: T3ServerProviderUsageLimits(checkedAt: iso(started), windows: [
+                                window("primary", .session, "5 hours", used: 18, minutes: 300, resets: 3 * 60 * 60),
+                                window("secondary", .weekly, "Week", used: 41, minutes: 7 * 24 * 60, resets: 4 * 24 * 60 * 60)]),
+                             version: version)
+        }
+        let providers = [
+            provider(codex, account: "demo@example.com", version: "0.163.0", models: [
+                model(codexModel, "GPT-6.1 Sol", isDefault: true, effort("reasoningEffort", ["low", "medium", "high", "xhigh"], current: "medium")),
+                model("gpt-6.1-mini", "GPT-6.1 Mini", effort("reasoningEffort", ["low", "medium", "high"], current: "medium"))]),
+            provider(claude, account: "demo@example.com", version: "2.4.1", models: [
+                model(claudeModel, "Claude Opus 5.5", isDefault: true, effort("effort", ["low", "medium", "high"], current: "high")),
+                model("claude-sonnet-5-5", "Claude Sonnet 5.5", effort("effort", ["low", "medium", "high"], current: "medium"))]),
+        ]
+        let list = (try? JSONEncoder().encode(providers)).flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? [Any]()
+        let event: [String: Any] = ["version": 1, "type": "snapshot", "config": ["providers": list]]
+        return (try? JSONSerialization.data(withJSONObject: event)) ?? Data("{}".utf8)
+    }
+
+    // MARK: Requests
+
+    /// How the agent continues once a request is answered on the phone.
+    static func continuation(request: String, decision: T3ProviderApprovalDecision?, answers: [String: T3JSON]?) -> DemoMode.Script {
+        if request == toggleQuestion {
+            var place = "header"
+            if case .string(let chosen)? = answers?["placement"], !chosen.isEmpty { place = chosen }
+            if case .array(let chosen)? = answers?["placement"], case .string(let first)? = chosen.first { place = first }
+            return DemoMode.Script(command: "npm run build", parts: [
+                "Thanks. The toggle goes in the ", "\(place.lowercased()), ", "and it remembers the choice between visits. ",
+                "The build passes.\n\n", "This is a demo reply: on your computer, Claude would make the change now.",
+            ])
+        }
+        return decision == .decline
+            ? DemoMode.Script(command: nil, parts: ["OK, I won't push. ", "The branch stays on your computer. ", "This is a demo reply."])
+            : DemoMode.Script(command: "git push -u origin fix/token-refresh", parts: [
+                "Pushed `fix/token-refresh`. ", "The beta build starts from this branch.\n\n",
+                "This is a demo reply: nothing was pushed anywhere."])
+    }
+
+    /// `item` as Stop leaves it, or nil when it had already ended.
+    static func interrupted(_ item: T3TurnItem, at: String) -> T3TurnItem? {
+        switch item {
+        case .reasoning(var value) where value.completedAt == nil:
+            value.status = .interrupted; value.streaming = false; value.completedAt = at; value.updatedAt = at
+            return .reasoning(value)
+        case .commandExecution(var value) where value.completedAt == nil:
+            value.status = .interrupted; value.completedAt = at; value.updatedAt = at
+            return .commandExecution(value)
+        case .assistantMessage(var value) where value.completedAt == nil:
+            value.status = .interrupted; value.streaming = false; value.completedAt = at; value.updatedAt = at
+            return .assistantMessage(value)
+        case .approvalRequest(var value) where value.completedAt == nil:
+            value.status = .cancelled; value.completedAt = at; value.updatedAt = at
+            return .approvalRequest(value)
+        case .userInputRequest(var value) where value.completedAt == nil:
+            value.status = .cancelled; value.completedAt = at; value.updatedAt = at
+            return .userInputRequest(value)
+        default:
+            return nil
+        }
+    }
+
+    // MARK: Automations
+
+    /// Two scheduled tasks: a daily test run in a chat (it ran this morning) and a paused weekly check.
+    static func initialTasks() -> [T3ScheduledTasks.Task] {
         let morning = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: Date()) ?? Date()
         let lastRun = morning > Date() ? morning.addingTimeInterval(-24 * 60 * 60) : morning
         return [
-            ["id": "demo-automation-tests", "revision": 1, "name": "Morning test run", "scopeType": "project_thread",
-             "scopeId": signOut.id, "prompt": "Run the full test suite and tell me about anything that fails.",
-             "rrule": "FREQ=DAILY;BYHOUR=9;BYMINUTE=0", "timezone": TimeZone.current.identifier, "notificationPolicy": "failed_runs_only",
-             "status": "active", "nextRunAt": iso(lastRun.addingTimeInterval(24 * 60 * 60)), "lastRunAt": iso(lastRun),
-             "lastAttemptAt": iso(lastRun)],
-            ["id": "demo-automation-packages", "revision": 1, "name": "Weekly package check", "scopeType": "project_thread",
-             "scopeId": darkMode.id, "prompt": "Check for outdated npm packages and list the updates that are safe to take.",
-             "rrule": "FREQ=WEEKLY;BYDAY=MO;BYHOUR=8;BYMINUTE=30", "timezone": TimeZone.current.identifier,
-             "notificationPolicy": "all_runs", "status": "paused", "nextRunAt": NSNull(), "lastRunAt": NSNull(), "lastAttemptAt": NSNull()],
+            T3ScheduledTasks.Task(
+                id: "demo-automation-tests", title: "Morning test run",
+                prompt: "Run the full test suite and tell me about anything that fails.", enabled: true,
+                schedule: .fixedTime(timeOfDay: "09:00", weekdays: []), projectId: signOut.project, threadId: signOut.id,
+                threadMode: "continue", modelSelection: selection(signOut), runtimeMode: .approvalRequired, creationSource: .mobile,
+                createdAt: iso(lastRun.addingTimeInterval(-7 * 24 * 60 * 60)), updatedAt: iso(lastRun),
+                nextRunAt: iso(lastRun.addingTimeInterval(24 * 60 * 60)), lastRunAt: iso(lastRun), lastRunStatus: "succeeded", runCount: 7),
+            T3ScheduledTasks.Task(
+                id: "demo-automation-packages", title: "Weekly package check",
+                prompt: "Check for outdated npm packages and list the updates that are safe to take.", enabled: false,
+                schedule: .fixedTime(timeOfDay: "08:30", weekdays: [1]), projectId: darkMode.project, threadId: darkMode.id,
+                threadMode: "continue", modelSelection: selection(darkMode), runtimeMode: .approvalRequired, creationSource: .mobile,
+                createdAt: iso(lastRun.addingTimeInterval(-7 * 24 * 60 * 60)), updatedAt: iso(lastRun)),
         ]
     }
-    static func initialRuns() -> [String: [[String: Any]]] {
-        let morning = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: Date()) ?? Date()
-        let lastRun = morning > Date() ? morning.addingTimeInterval(-24 * 60 * 60) : morning
-        return ["demo-automation-tests": [run(id: "demo-automation-tests-run-1", automation: "demo-automation-tests", at: lastRun)]]
-    }
 
-    // MARK: Search
-
-    /// `text` around its first match of `query`, the match marked as search snippets mark it.
-    private static func snippet(_ text: String, _ query: String) -> String? {
-        let flat = text.replacingOccurrences(of: "\n", with: " ")
-        guard let match = flat.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) else { return nil }
-        let start = flat.index(match.lowerBound, offsetBy: -40, limitedBy: flat.startIndex) ?? flat.startIndex
-        let end = flat.index(match.upperBound, offsetBy: 60, limitedBy: flat.endIndex) ?? flat.endIndex
-        func clean(_ part: Substring) -> String { part.replacingOccurrences(of: "<", with: "‹").replacingOccurrences(of: ">", with: "›") }
-        return (start > flat.startIndex ? "…" : "") + clean(flat[start..<match.lowerBound]) + "<mark>" + clean(flat[match])
-            + "</mark>" + clean(flat[match.upperBound..<end]) + (end < flat.endIndex ? "…" : "")
-    }
-
-    /// Sidebar search: the demo threads' messages and replies that contain the words.
-    static func search(_ query: String) -> [String: Any] {
-        let words = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard words.count >= 2 else { return ["results": [Any](), "nextCursor": NSNull(), "partial": false] }
-        var results: [[String: Any]] = []
-        for thread in threads {
-            guard let snapshot = snapshot(thread.id) else { continue }
-            for message in snapshot["messages"] as? [[String: Any]] ?? [] {
-                guard let body = message["body"] as? String, let found = snippet(body, words) else { continue }
-                results.append(["kind": "message", "id": message["messageId"] ?? "", "title": DemoServer.shared.title(thread), "snippet": found,
-                                "conversationId": thread.id, "updatedAt": message["createdAt"] ?? now()])
-            }
-            let turns = (snapshot["thread"] as? [String: Any])?["turns"] as? [[String: Any]] ?? []
-            for item in turns.flatMap({ $0["items"] as? [[String: Any]] ?? [] }) where item["type"] as? String == "agentMessage" {
-                guard let text = item["text"] as? String, let found = snippet(text, words) else { continue }
-                results.append(["kind": "native_message", "id": item["id"] ?? "", "title": DemoServer.shared.title(thread), "snippet": found,
-                                "conversationId": thread.id, "updatedAt": item["createdAt"] ?? now(), "projectId": thread.project,
-                                "reference": thread.reference, "family": DemoServer.shared.family(thread).rawValue, "itemId": item["id"] ?? ""])
-            }
-        }
-        return ["results": Array(results.prefix(20)), "nextCursor": NSNull(), "partial": false]
-    }
-
-    static func occurrences(_ conversation: String, _ query: String) -> [String: Any] {
-        let turns = (snapshot(conversation)?["thread"] as? [String: Any])?["turns"] as? [[String: Any]] ?? []
-        let found: [[String: Any]] = turns.flatMap { turn in
-            (turn["items"] as? [[String: Any]] ?? []).compactMap { item in
-                guard let text = item["text"] as? String, let match = snippet(text, query) else { return nil }
-                return ["itemId": item["id"] ?? "", "turnId": turn["id"] ?? "", "snippet": match]
-            }
-        }
-        return ["supported": true, "occurrences": found]
-    }
-
-    // MARK: Agent tasks
-
-    static let scout = (thread: "demo-speed-scout", name: "Scout", role: "research")
-    static let builder = (thread: "demo-speed-builder", name: "Builder", role: "implementation")
-
-    static func subagent(_ task: (thread: String, name: String, role: String)) -> [String: Any] {
-        let running = task.thread == scout.thread && DemoServer.shared.isWorking(speed.id)
-        var row: [String: Any] = ["parentConversationId": speed.id, "threadId": task.thread, "title": task.name,
-                                  "agentNickname": task.name, "agentRole": task.role, "status": running ? "running" : "completed",
-                                  "isArchived": false, "canAcceptDirectInput": false, "namedSubagents": true,
-                                  "updatedAt": time(task.thread == scout.thread ? 0 : 10)]
-        if running { row["progressSummary"] = "Profiling the forecast request" }
-        return row
-    }
-
-    static func subagents(_ conversation: String) -> [String: Any] {
-        ["available": true, "detail": NSNull(), "subagents": conversation == speed.id ? [subagent(scout), subagent(builder)] : [],
-         "nextCurrentCursor": NSNull(), "nextArchivedCursor": NSNull()]
-    }
-
-    static func transcript(_ conversation: String, task id: String) -> [String: Any]? {
-        guard conversation == speed.id, let task = [scout, builder].first(where: { $0.thread == id }) else { return nil }
-        let ago = speed.minutesAgo + 23
-        let items: [[String: Any]] = task.thread == scout.thread ? [
-            command("demo-scout-c1", "rg -n \"forecast(for:\" Sources", at: time(ago, plus: 10),
-                    output: "Sources/Forecast/ForecastAPI.swift:31:    func forecast(for location: Location) async throws -> Forecast"),
-            reply("demo-scout-r1", "The forecast request waits for a fresh location fix first. Starting with the last known location saves about 600 ms.", at: time(ago, plus: 400)),
-        ] : [
-            command("demo-builder-c1", "swift test --filter ForecastStoreTests", at: time(ago, plus: 700),
-                    output: "Executed 12 tests, with 0 failures (0 unexpected) in 0.9 seconds"),
-            reply("demo-builder-r1", "`ForecastStore` now keeps the last forecast on disk and shows it while a fresh one loads. 12 tests pass.", at: time(ago, plus: 820)),
-        ]
-        let running = task.thread == scout.thread && DemoServer.shared.isWorking(speed.id)
-        return ["subagent": subagent(task), "snapshot": [
-            "conversationId": "project-agent:\(speed.id):\(task.thread)", "hostEpoch": DemoMode.hostEpoch, "lastSequence": 0,
-            "messages": [Any](), "assistantMessages": [Any](),
-            "thread": ["threadId": task.thread, "nextCursor": NSNull(), "hydrated": true, "turns": [[
-                "id": task.thread + "-turn", "status": running ? "inProgress" : "completed", "createdAt": time(ago), "items": items]]]]]
-    }
+    // MARK: The sign-out screenshot
 
     static let screenshotID = "demo-sign-in-screenshot"
     /// An iPhone screen showing the sign-out bug, drawn once per launch.
@@ -768,365 +1175,344 @@ enum DemoContent {
                                                                                   .foregroundColor: UIColor(red: 0.09, green: 0.32, blue: 0.62, alpha: 1)])
     }
 
-    /// The thread's files: the sign-out screenshot, then anything attached during the demo.
-    static func files(_ conversation: String) -> [[String: Any]] {
-        let attached = DemoServer.shared.uploads(conversation)
-        guard conversation == signOut.id else { return attached }
-        return [["id": screenshotID, "kind": "attachment", "name": "Signed out.png", "mimeType": "image/png",
-                 "byteSize": screenshot.count, "sha256": ConversationFile.digest(screenshot), "state": "available",
-                 "createdAt": "2026-10-15T09:00:00Z", "updatedAt": "2026-10-15T09:00:00Z"]] + attached
-    }
+    // MARK: Conversations
 
-    private static func command(_ id: String, _ command: String, at time: String, output: String = "") -> [String: Any] {
-        ["id": id, "type": "commandExecution", "state": "completed", "createdAt": time,
-         "payload": ["command": command, "exitCode": 0, "output": output]]
-    }
-    private static func reply(_ id: String, _ text: String, at time: String) -> [String: Any] {
-        ["id": id, "type": "agentMessage", "state": "completed", "createdAt": time, "text": text, "payload": ["phase": "final_answer"]]
-    }
-    /// A thinking summary. Finished ones read "Thought for Ns"; a running one
-    /// (`seconds` nil) counts up live.
-    private static func thinking(_ id: String, _ text: String, at time: String, seconds: Int?) -> [String: Any] {
-        let start = Int(time) ?? 0
-        var timing: [String: Any] = ["startedAtMs": start, "hostEpoch": DemoMode.hostEpoch]
-        if let seconds { timing["finished"] = true; timing["completedAtMs"] = start + seconds * 1000 }
-        return ["id": id, "type": "reasoning", "state": seconds == nil ? "started" : "completed", "createdAt": time, "text": text,
-                "payload": ["thinkingTiming": timing]]
-    }
-    private static func search(_ id: String, _ query: String, results: Int, at time: String) -> [String: Any] {
-        ["id": id, "type": "webSearch", "state": "completed", "createdAt": time, "payload": ["query": query, "resultCount": results]]
-    }
-    private static func agentTask(_ id: String, _ task: (thread: String, name: String, role: String), kind: String, at time: String) -> [String: Any] {
-        ["id": id, "type": "subAgentActivity", "state": kind == "started" ? "started" : "completed", "createdAt": time,
-         "payload": ["agentThreadId": task.thread, "agentNickname": task.name, "agentRole": task.role, "kind": kind,
-                     "status": kind == "started" ? "running" : "completed"]]
-    }
-    private static func diff(_ path: String, _ hunk: String) -> [String: Any] {
-        let lines = hunk.split(separator: "\n")
-        return ["path": path, "kind": "update", "diff": hunk,
-                "additions": lines.filter { $0.hasPrefix("+") }.count, "deletions": lines.filter { $0.hasPrefix("-") }.count]
-    }
-    private static func message(_ id: String, _ body: String, turn: String, conversation: String, at time: String,
-                                attachments: [String] = []) -> [String: Any] {
-        ["messageId": id, "body": body, "state": "completed", "codexTurnId": turn, "codexThreadId": conversation + "-thread",
-         "createdAt": time, "attachmentIds": attachments]
-    }
+    /// One thread's history under construction: runs, the owner's messages and
+    /// the items between them, in order.
+    private struct Draft {
+        let id: String
+        let provider: String
+        let model: T3ModelSelection
+        let started: Date
+        var runs: [T3Run] = [], messages: [T3ConversationMessage] = [], items: [T3TurnItem] = []
+        var checkpoints: [T3Checkpoint] = [], requests: [T3RuntimeRequest] = [], subagents: [T3Subagent] = []
+        private var run = "", ordinal = 0, position = 0
 
-    static func snapshot(_ conversation: String) -> [String: Any]? {
-        guard let thread = thread(conversation) else { return nil }
-        var (messages, turns) = history(thread)
-        let assistant: [[String: Any]] = []
-        for live in DemoServer.shared.liveTurns(conversation) {
-            if let sent = live.message {
-                messages.append(["messageId": "message-" + live.id, "clientMessageId": sent.client, "body": sent.body,
-                                 "state": live.finished ? "completed" : "streaming", "codexTurnId": live.id,
-                                 "codexThreadId": conversation + "-thread", "createdAt": sent.createdAt, "attachmentIds": sent.attachments])
-            }
-            if let switched = live.switched, let sent = live.message {
-                // The move to the other agent, as its own row before the reply.
-                let id = "demo-switch-" + live.id
-                turns.append(["id": id, "status": "completed", "createdAt": sent.createdAt, "items": [[
-                    "id": id, "type": "providerSwitch", "state": "completed", "createdAt": sent.createdAt,
-                    "text": "Switched to \(switched.toModel) · \(switched.from.title) history was handed over",
-                    "payload": ["fromFamily": switched.from.rawValue, "toFamily": DemoServer.shared.family(thread).rawValue]]]])
-            }
-            let existing = turns.first { ($0["id"] as? String) == live.id }
-            var items = existing?["items"] as? [[String: Any]] ?? []
-            if live.interrupted {
-                // Stopped: what was still running (a thinking timer) stops too.
-                items = items.map { item in
-                    guard item["state"] as? String == "started" else { return item }
-                    var stopped = item; stopped["state"] = "interrupted"
-                    return stopped
-                }
-            }
-            if live.finished && !live.interrupted {
-                if let command = live.script.command {
-                    items.append(Self.command(live.id + "-command", command, at: live.finishedAt))
-                }
-                if let plan = live.script.plan {
-                    items.append(["id": live.id + "-plan", "type": "plan", "state": "completed", "createdAt": live.finishedAt, "text": plan])
-                }
-                items.append(reply(live.id + "-reply", live.script.text, at: live.finishedAt))
-            }
-            let turn: [String: Any] = ["id": live.id, "status": live.interrupted ? "interrupted" : live.finished ? "completed" : "inProgress",
-                                       "createdAt": existing?["createdAt"] ?? live.message?.createdAt ?? now(), "items": items]
-            if let index = turns.firstIndex(where: { ($0["id"] as? String) == live.id }) { turns[index] = turn }
-            else { turns.append(turn) }
+        init(id: String, provider: String, model: T3ModelSelection, started: Date) {
+            self.id = id; self.provider = provider; self.model = model; self.started = started
         }
-        return ["conversationId": conversation, "hostEpoch": DemoMode.hostEpoch, "lastSequence": DemoServer.shared.currentSequence,
-                "messages": messages, "assistantMessages": assistant,
-                "thread": ["threadId": conversation + "-thread", "hydrated": true, "turns": turns]]
+
+        /// Seconds after the demo's start (negative: before it) as T3's time.
+        func time(_ minutesAgo: Int, plus seconds: Int = 0) -> String {
+            DemoContent.iso(started.addingTimeInterval(Double(seconds - minutesAgo * 60)))
+        }
+        private mutating func next() -> Int { position += 1; return ordinal * 100 + position }
+
+        /// The owner's message and the run it started. `done` nil: still going.
+        mutating func turn(_ run: String, message: String, _ text: String, at: String, done: String?, status: T3RunStatus = .completed,
+                           attachments: [T3ChatAttachment] = []) {
+            self.run = run; ordinal += 1; position = 0
+            runs.append(T3Run(completedAt: done, id: run, modelSelection: model, ordinal: ordinal, providerInstanceId: provider,
+                              providerThreadId: id + "-provider", requestedAt: at, startedAt: at, status: status, threadId: id,
+                              userMessageId: message))
+            messages.append(T3ConversationMessage(attachments: attachments, createdAt: at, createdBy: .user, creationSource: .mobile,
+                                                  id: message, role: .user, runId: run, streaming: false, text: text, threadId: id,
+                                                  updatedAt: at))
+            items.append(.userMessage(T3TurnItemUserMessage(
+                attachments: attachments, completedAt: at, createdBy: .user, creationSource: .mobile, id: "item:" + message,
+                inputIntent: .turnStart, messageId: message, ordinal: ordinal * 100, runId: run, startedAt: at, status: .completed,
+                text: text, threadId: id, type: "user_message", updatedAt: at)))
+        }
+        mutating func command(_ item: String, _ input: String, at: String, output: String? = nil) {
+            items.append(.commandExecution(T3TurnItemCommandExecution(
+                completedAt: at, exitCode: 0, id: item, input: input, ordinal: next(), output: output, runId: run, startedAt: at,
+                status: .completed, threadId: id, type: "command_execution", updatedAt: at)))
+        }
+        mutating func reply(_ item: String, _ text: String, at: String) {
+            items.append(.assistantMessage(T3TurnItemAssistantMessage(
+                completedAt: at, id: item, messageId: "message:" + item, ordinal: next(), runId: run, startedAt: at,
+                status: .completed, streaming: false, text: text, threadId: id, type: "assistant_message", updatedAt: at)))
+        }
+        /// A thinking summary. A finished one reads "Thought for Ns"; a running
+        /// one (`done` nil) counts up live.
+        mutating func thinking(_ item: String, _ text: String, at: String, done: String?) {
+            items.append(.reasoning(T3TurnItemReasoning(
+                completedAt: done, id: item, ordinal: next(), runId: run, startedAt: at, status: done == nil ? .running : .completed,
+                streaming: done == nil, text: text, threadId: id, type: "reasoning", updatedAt: done ?? at)))
+        }
+        mutating func search(_ item: String, _ query: String, results: Int, at: String) {
+            items.append(.webSearch(T3TurnItemWebSearch(
+                completedAt: at, id: item, ordinal: next(), patterns: [query],
+                results: (1...results).map { T3WebSearchResult(title: "Result \($0)") }, runId: run, startedAt: at, status: .completed,
+                threadId: id, type: "web_search", updatedAt: at)))
+        }
+        /// One file's edit, with its hunk.
+        mutating func edit(_ item: String, _ path: String, _ hunk: String, at: String) {
+            let lines = hunk.split(separator: "\n")
+            items.append(.fileChange(T3TurnItemFileChange(
+                additions: lines.filter { $0.hasPrefix("+") }.count, completedAt: at, deletions: lines.filter { $0.hasPrefix("-") }.count,
+                diffStr: hunk, fileName: path, id: item, ordinal: next(), runId: run, startedAt: at, status: .completed, threadId: id,
+                type: "file_change", updatedAt: at)))
+        }
+        mutating func checklist(_ item: String, _ steps: [(String, T3PlanStepStatus)], at: String) {
+            items.append(.todoList(T3TurnItemTodoList(
+                completedAt: at, id: item, ordinal: next(), planId: item + "-plan", runId: run, startedAt: at, status: .completed,
+                steps: steps.enumerated().map { T3PlanStep(id: "\(item)-\($0.offset)", status: $0.element.1, text: $0.element.0) },
+                threadId: id, type: "todo_list", updatedAt: at)))
+        }
+        /// An agent task the run started, with its own thread.
+        mutating func task(_ item: String, _ task: (id: String, name: String, prompt: String), at: String, done: String?,
+                           progress: String? = nil, result: String? = nil) {
+            let status: T3TurnItemStatus = done == nil ? .running : .completed
+            items.append(.subagent(T3TurnItemSubagent(
+                childThreadId: task.id, completedAt: done, driver: provider, id: item, ordinal: next(), origin: .appOwned,
+                progress: progress, prompt: task.prompt, providerInstanceId: provider, result: result, runId: run, startedAt: at,
+                status: status, subagentId: task.id + "-task", threadId: id, title: task.name, type: "subagent", updatedAt: done ?? at)))
+            subagents.append(T3Subagent(
+                childThreadId: task.id, completedAt: done, createdBy: .agent, driver: provider, id: task.id + "-task", origin: .appOwned,
+                parentNodeId: "node:" + run, progress: progress, prompt: task.prompt, providerInstanceId: provider, result: result,
+                runId: run, startedAt: at, status: status, threadId: id, title: task.name,
+                updatedAt: done ?? at))
+        }
+        /// The run finished with these files changed: T3's restore point, which
+        /// names the reply's edited files and lets a diff be asked for.
+        mutating func checkpoint(at: String) {
+            let files = items.compactMap { item -> T3CheckpointFileSummary? in
+                guard case .fileChange(let change) = item, change.runId == run else { return nil }
+                return T3CheckpointFileSummary(additions: change.additions ?? 0, deletions: change.deletions ?? 0,
+                                               kind: change.diffStr?.hasPrefix("@@ -0,0") == true ? "added" : "modified", path: change.fileName)
+            }
+            let checkpoint = "checkpoint:\(id):\(ordinal)", scope = "scope:" + id
+            checkpoints.append(T3Checkpoint(appRunOrdinal: ordinal, capturedAt: at, files: files, id: checkpoint, nodeId: "node:" + run,
+                                            ordinalWithinScope: ordinal, ref: "refs/demo/\(id)/\(ordinal)", runId: run, scopeId: scope,
+                                            status: .ready, threadId: id))
+            guard !files.isEmpty else { return }
+            items.append(.checkpoint(T3TurnItemCheckpoint(
+                checkpointId: checkpoint, completedAt: at, files: files, id: "item:" + checkpoint, ordinal: next(), runId: run,
+                scopeId: scope, startedAt: at, status: .completed, threadId: id, type: "checkpoint", updatedAt: at)))
+        }
+        /// The run waits on the owner: an approval, or a question.
+        mutating func ask(_ request: String, at: String, _ item: (Int, String) -> T3TurnItem, kind: T3PendingRuntimeRequestSummaryKind) {
+            items.append(item(next(), run))
+            requests.append(T3RuntimeRequest(createdAt: at, id: request, kind: kind, nodeId: "node:" + request,
+                                             responseCapability: .live(.init(providerSessionId: "session:demo", type: "live")),
+                                             status: .pending))
+        }
+
+        func projection(_ row: T3ThreadShell, usedTokens: Int?) -> T3ThreadProjection {
+            let app = T3AppThread(activeProviderThreadId: id + "-provider", branch: row.branch, createdAt: row.createdAt, createdBy: .user,
+                                  creationSource: .mobile, id: id, interactionMode: row.interactionMode, lastVisitedAt: row.lastVisitedAt,
+                                  lineage: row.lineage, modelSelection: row.modelSelection, pinnedAt: row.pinnedAt, projectId: row.projectId,
+                                  providerInstanceId: provider, runtimeMode: row.runtimeMode, title: row.title, updatedAt: row.updatedAt)
+            let visible = items.enumerated().map { position, item in
+                T3ThreadProjectionVisibleTurnItemsItem(item: item, position: position, sourceItemId: item.key?.id ?? "",
+                                                       sourceThreadId: id, visibility: .local)
+            }
+            // The context ring: what the provider last reported for this thread.
+            let window = provider == DemoContent.claude ? 200_000 : 258_400
+            let providerThread = T3ProviderThread(
+                appThreadId: id, contextUsage: usedTokens.map { T3ThreadTokenUsageSnapshot(maxTokens: window, usedTokens: $0) },
+                createdAt: row.createdAt, driver: provider, goal: row.goal, handoffIds: [], id: id + "-provider",
+                providerInstanceId: provider, status: row.activeRunId == nil ? .idle : .active, updatedAt: row.updatedAt)
+            let first = T3Checkpoint(capturedAt: row.createdAt, files: [], id: "checkpoint:\(id):0", nodeId: "node:\(id):0",
+                                     ordinalWithinScope: 0, ref: "refs/demo/\(id)/0", scopeId: "scope:" + id, status: .ready, threadId: id)
+            return T3ThreadProjection(attempts: [], checkpointScopes: [], checkpoints: [first] + checkpoints, contextHandoffs: [],
+                                      contextTransfers: [], messages: messages, nodes: [], plans: [], providerSessions: [],
+                                      providerThreads: [providerThread], providerTurns: [], runs: runs, runtimeRequests: requests,
+                                      subagents: subagents, thread: app, turnItems: items, updatedAt: row.updatedAt, visibleTurnItems: visible)
+        }
     }
 
-    /// The thread as it stood when the demo opened.
-    private static func history(_ thread: Thread) -> ([[String: Any]], [[String: Any]]) {
-        let id = thread.id
-        switch id {
+    /// The thread as it stood when the demo opened; nil for a thread the demo does not have.
+    static func projection(_ row: T3ThreadShell, started: Date) -> T3ThreadProjection? {
+        var draft = Draft(id: row.id, provider: row.providerInstanceId, model: row.modelSelection, started: started)
+        let t = draft.time
+        switch row.id {
         case signOut.id:
             let ago = signOut.minutesAgo + 20
-            let first = message("demo-sign-out-1", "Users get signed out at random after the app wakes up. This is what they see. Can you find out why?",
-                                turn: "demo-sign-out-turn-1", conversation: id, at: time(ago), attachments: [screenshotID])
-            let second = message("demo-sign-out-2", "Nice. Add a test for it and make sure the suite passes.",
-                                 turn: "demo-sign-out-turn-2", conversation: id, at: time(ago, plus: 600))
-            let fix: [String: Any] = ["id": "demo-sign-out-edit-1", "type": "fileChange", "state": "completed", "createdAt": time(ago, plus: 90),
-                "payload": ["diffs": [
-                    diff("Sources/Networking/TokenRefresher.swift", "@@ -18,9 +18,17 @@ actor TokenRefresher {\n     private let session: AuthSession\n+    private var refreshTask: Task<Token, Error>?\n \n     func validToken() async throws -> Token {\n-        if session.token.isExpired {\n-            return try await session.refresh()\n-        }\n-        return session.token\n+        guard session.token.isExpired else { return session.token }\n+        if let running = refreshTask {\n+            return try await running.value\n+        }\n+        let task = Task { try await session.refresh() }\n+        refreshTask = task\n+        defer { refreshTask = nil }\n+        return try await task.value\n     }"),
-                    diff("Sources/Networking/APIClient.swift", "@@ -41,7 +41,7 @@ final class APIClient {\n     func send<T: Decodable>(_ request: Request<T>) async throws -> T {\n-        let token = try await session.refreshIfNeeded()\n+        let token = try await refresher.validToken()\n         var urlRequest = request.urlRequest"),
-                ]]]
-            let test: [String: Any] = ["id": "demo-sign-out-edit-2", "type": "fileChange", "state": "completed", "createdAt": time(ago, plus: 660),
-                "payload": ["diffs": [
-                    diff("Tests/NetworkingTests/TokenRefresherTests.swift", "@@ -0,0 +1,14 @@\n+import XCTest\n+@testable import Networking\n+\n+final class TokenRefresherTests: XCTestCase {\n+    func testConcurrentRefreshesShareOneRequest() async throws {\n+        let server = MockAuthServer(token: .expired)\n+        let refresher = TokenRefresher(session: server.session)\n+        try await withThrowingTaskGroup(of: Token.self) { group in\n+            for _ in 0..<10 { group.addTask { try await refresher.validToken() } }\n+            for try await token in group { XCTAssertFalse(token.isExpired) }\n+        }\n+        XCTAssertEqual(server.refreshCount, 1)\n+    }\n+}"),
-                ]]]
-            let turns: [[String: Any]] = [
-                ["id": "demo-sign-out-turn-1", "status": "completed", "createdAt": time(ago), "items": [
-                    thinking("demo-sign-out-t1", "**Tracing the sign-out**\n\nThe screenshot shows a session that expired right after the app woke. If two requests refresh the token at once, the second one uses a token the first already replaced. I'll check how `TokenRefresher` handles callers that arrive together.",
-                             at: time(ago, plus: 5), seconds: 9),
-                    search("demo-sign-out-s1", "OAuth refresh token rotation concurrent requests", results: 6, at: time(ago, plus: 15)),
-                    command("demo-sign-out-c1", "rg -n \"refresh\" Sources/Networking", at: time(ago, plus: 20),
-                            output: "Sources/Networking/TokenRefresher.swift:21:    func validToken() async throws -> Token {\nSources/Networking/APIClient.swift:44:        let token = try await session.refreshIfNeeded()"),
-                    command("demo-sign-out-c2", "git log -5 --oneline -- Sources/Networking", at: time(ago, plus: 40)),
-                    fix,
-                    reply("demo-sign-out-r1", "Found it. When the app wakes up, two requests can both see an expired token and refresh it at the same time. The second refresh uses a token the first one already replaced, so the server signs the user out.\n\nThe fix lets one refresh run at a time; every other request waits for its result:\n\n```swift\nif let running = refreshTask {\n  return try await running.value\n}\nlet task = Task { try await session.refresh() }\nrefreshTask = task\ndefer { refreshTask = nil }\nreturn try await task.value\n```\n\n**Changed:** `TokenRefresher.swift` and `APIClient.swift`.", at: time(ago, plus: 120)),
-                ]],
-                ["id": "demo-sign-out-turn-2", "status": "completed", "createdAt": time(ago, plus: 600), "items": [
-                    thinking("demo-sign-out-t2", "**Planning the test**\n\nTen requests with an expired token, started together, should cause exactly one refresh.",
-                             at: time(ago, plus: 605), seconds: 4),
-                    test,
-                    command("demo-sign-out-c3", "swift test", at: time(ago, plus: 700), output: "Executed 42 tests, with 0 failures (0 unexpected) in 3.8 seconds"),
-                    reply("demo-sign-out-r2", "Added `testConcurrentRefreshesShareOneRequest`, which starts ten requests with an expired token and checks the server sees a single refresh.\n\n- **42 tests passed** in 3.8 s\n- No other test changed\n\nReady for review on `fix/token-refresh`.\n\n[Swift book: actors](https://docs.swift.org/swift-book/documentation/the-swift-programming-language/concurrency/) explains why a shared task is needed: an actor can take a second call while the first is waiting.", at: time(ago, plus: 720)),
-                ]],
-            ]
-            return ([first, second], turns)
+            draft.turn("demo-sign-out-turn-1", message: "demo-sign-out-1",
+                       "Users get signed out at random after the app wakes up. This is what they see. Can you find out why?",
+                       at: t(ago, 0), done: t(ago, 120), attachments: [.image(T3ChatImageAttachment(
+                        id: screenshotID, mimeType: "image/png", name: "Signed out.png", sizeBytes: screenshot.count, type: "image"))])
+            draft.thinking("demo-sign-out-t1", "**Tracing the sign-out**\n\nThe screenshot shows a session that expired right after the app woke. If two requests refresh the token at once, the second one uses a token the first already replaced. I'll check how `TokenRefresher` handles callers that arrive together.",
+                           at: t(ago, 5), done: t(ago, 14))
+            draft.search("demo-sign-out-s1", "OAuth refresh token rotation concurrent requests", results: 6, at: t(ago, 15))
+            draft.command("demo-sign-out-c1", "rg -n \"refresh\" Sources/Networking", at: t(ago, 20),
+                          output: "Sources/Networking/TokenRefresher.swift:21:    func validToken() async throws -> Token {\nSources/Networking/APIClient.swift:44:        let token = try await session.refreshIfNeeded()")
+            draft.command("demo-sign-out-c2", "git log -5 --oneline -- Sources/Networking", at: t(ago, 40))
+            draft.edit("demo-sign-out-edit-1a", "Sources/Networking/TokenRefresher.swift", "@@ -18,9 +18,17 @@ actor TokenRefresher {\n     private let session: AuthSession\n+    private var refreshTask: Task<Token, Error>?\n \n     func validToken() async throws -> Token {\n-        if session.token.isExpired {\n-            return try await session.refresh()\n-        }\n-        return session.token\n+        guard session.token.isExpired else { return session.token }\n+        if let running = refreshTask {\n+            return try await running.value\n+        }\n+        let task = Task { try await session.refresh() }\n+        refreshTask = task\n+        defer { refreshTask = nil }\n+        return try await task.value\n     }", at: t(ago, 90))
+            draft.edit("demo-sign-out-edit-1b", "Sources/Networking/APIClient.swift", "@@ -41,7 +41,7 @@ final class APIClient {\n     func send<T: Decodable>(_ request: Request<T>) async throws -> T {\n-        let token = try await session.refreshIfNeeded()\n+        let token = try await refresher.validToken()\n         var urlRequest = request.urlRequest", at: t(ago, 92))
+            draft.reply("demo-sign-out-r1", "Found it. When the app wakes up, two requests can both see an expired token and refresh it at the same time. The second refresh uses a token the first one already replaced, so the server signs the user out.\n\nThe fix lets one refresh run at a time; every other request waits for its result:\n\n```swift\nif let running = refreshTask {\n  return try await running.value\n}\nlet task = Task { try await session.refresh() }\nrefreshTask = task\ndefer { refreshTask = nil }\nreturn try await task.value\n```\n\n**Changed:** `TokenRefresher.swift` and `APIClient.swift`.", at: t(ago, 120))
+            draft.checkpoint(at: t(ago, 120))
+            draft.turn("demo-sign-out-turn-2", message: "demo-sign-out-2", "Nice. Add a test for it and make sure the suite passes.",
+                       at: t(ago, 600), done: t(ago, 720))
+            draft.thinking("demo-sign-out-t2", "**Planning the test**\n\nTen requests with an expired token, started together, should cause exactly one refresh.",
+                           at: t(ago, 605), done: t(ago, 609))
+            draft.edit("demo-sign-out-edit-2", "Tests/NetworkingTests/TokenRefresherTests.swift", "@@ -0,0 +1,14 @@\n+import XCTest\n+@testable import Networking\n+\n+final class TokenRefresherTests: XCTestCase {\n+    func testConcurrentRefreshesShareOneRequest() async throws {\n+        let server = MockAuthServer(token: .expired)\n+        let refresher = TokenRefresher(session: server.session)\n+        try await withThrowingTaskGroup(of: Token.self) { group in\n+            for _ in 0..<10 { group.addTask { try await refresher.validToken() } }\n+            for try await token in group { XCTAssertFalse(token.isExpired) }\n+        }\n+        XCTAssertEqual(server.refreshCount, 1)\n+    }\n+}", at: t(ago, 660))
+            draft.command("demo-sign-out-c3", "swift test", at: t(ago, 700), output: "Executed 42 tests, with 0 failures (0 unexpected) in 3.8 seconds")
+            draft.reply("demo-sign-out-r2", "Added `testConcurrentRefreshesShareOneRequest`, which starts ten requests with an expired token and checks the server sees a single refresh.\n\n- **42 tests passed** in 3.8 s\n- No other test changed\n\nReady for review on `fix/token-refresh`.\n\n[Swift book: actors](https://docs.swift.org/swift-book/documentation/the-swift-programming-language/concurrency/) explains why a shared task is needed: an actor can take a second call while the first is waiting.", at: t(ago, 720))
+            draft.checkpoint(at: t(ago, 720))
+            return draft.projection(row, usedTokens: signOut.usedTokens)
         case release.id:
             let ago = release.minutesAgo
-            let first = message("demo-release-1", "Get the token fix ready for the beta.", turn: "demo-release-turn-1", conversation: id, at: time(ago + 3))
-            let second = message("demo-release-2", "Looks good. Push it.", turn: "demo-release-turn-2", conversation: id, at: time(ago))
-            let turns: [[String: Any]] = [
-                ["id": "demo-release-turn-1", "status": "completed", "createdAt": time(ago + 3), "items": [
-                    command("demo-release-c1", "git switch -c fix/token-refresh", at: time(ago + 3, plus: 10)),
-                    command("demo-release-c2", "git commit -am \"Share one token refresh between requests\"", at: time(ago + 3, plus: 20),
-                            output: "[fix/token-refresh 4f2a9c1] Share one token refresh between requests\n 3 files changed, 31 insertions(+), 5 deletions(-)"),
-                    reply("demo-release-r1", "Committed the fix on `fix/token-refresh`. Say the word and I'll push it so the beta build can start.", at: time(ago + 3, plus: 30)),
-                ]],
-                ["id": "demo-release-turn-2", "status": "inProgress", "createdAt": time(ago), "items": [
-                    command("demo-release-c3", "git status --short --branch", at: time(ago, plus: 5), output: "## fix/token-refresh"),
-                ]],
-            ]
-            return ([first, second], turns)
+            draft.turn("demo-release-turn-1", message: "demo-release-1", "Get the token fix ready for the beta.", at: t(ago + 3, 0), done: t(ago + 3, 30))
+            draft.command("demo-release-c1", "git switch -c fix/token-refresh", at: t(ago + 3, 10))
+            draft.command("demo-release-c2", "git commit -am \"Share one token refresh between requests\"", at: t(ago + 3, 20),
+                          output: "[fix/token-refresh 4f2a9c1] Share one token refresh between requests\n 3 files changed, 31 insertions(+), 5 deletions(-)")
+            draft.reply("demo-release-r1", "Committed the fix on `fix/token-refresh`. Say the word and I'll push it so the beta build can start.", at: t(ago + 3, 30))
+            draft.checkpoint(at: t(ago + 3, 30))
+            draft.turn("demo-release-turn-2", message: "demo-release-2", "Looks good. Push it.", at: t(ago, 0), done: nil, status: .waiting)
+            draft.command("demo-release-c3", "git status --short --branch", at: t(ago, 5), output: "## fix/token-refresh")
+            let id = draft.id, at = t(ago, 8)
+            draft.ask(pushApproval, at: at, { ordinal, run in
+                .approvalRequest(T3TurnItemApprovalRequest(
+                    id: "item:" + pushApproval, options: [T3ProviderApprovalOption(decision: .decline, label: "Decline"),
+                                                         T3ProviderApprovalOption(decision: .accept, label: "Approve")],
+                    ordinal: ordinal, prompt: "git push -u origin fix/token-refresh", reason: "Push the branch so the beta build can start.",
+                    requestId: pushApproval, requestKind: .command, runId: run, startedAt: at, status: .waiting, threadId: id,
+                    type: "approval_request", updatedAt: at))
+            }, kind: .command)
+            return draft.projection(row, usedTokens: release.usedTokens)
         case speed.id:
             let ago = speed.minutesAgo + 24
-            let first = message("demo-speed-1", "Set a goal: open the forecast screen in under one second on a cold start. Use agent tasks for the research and the caching.",
-                                turn: "demo-speed-turn-1", conversation: id, at: time(ago))
-            let second = message("demo-speed-2", "Good. Keep going until it's under a second.", turn: "demo-speed-turn-2", conversation: id, at: time(ago, plus: 1200))
-            let cache: [String: Any] = ["id": "demo-speed-edit", "type": "fileChange", "state": "completed", "createdAt": time(ago, plus: 900),
-                "payload": ["diffs": [diff("Sources/Forecast/ForecastStore.swift", "@@ -12,6 +12,12 @@ final class ForecastStore {\n     func load() async throws -> Forecast {\n+        if let cached = try? cache.read(), !cached.isStale {\n+            Task { try? await refresh() }\n+            return cached\n+        }\n         let forecast = try await api.forecast(for: location)\n+        try? cache.write(forecast)\n         return forecast\n     }")]]]
-            let turns: [[String: Any]] = [
-                ["id": "demo-speed-turn-1", "status": "completed", "createdAt": time(ago), "items": [
-                    thinking("demo-speed-t1", "**Splitting the work**\n\nFirst measure where the time goes, then cache the last forecast so the screen can show it at once.",
-                             at: time(ago, plus: 4), seconds: 6),
-                    command("demo-speed-c1", "xcrun xctrace record --template 'App Launch' --launch Weather.app", at: time(ago, plus: 30),
-                            output: "Cold start: 2.4 s\nFirst forecast on screen: 1.7 s after launch"),
-                    agentTask("demo-speed-a1", scout, kind: "started", at: time(ago, plus: 60)),
-                    agentTask("demo-speed-a2", builder, kind: "started", at: time(ago, plus: 62)),
-                    agentTask("demo-speed-a3", builder, kind: "completed", at: time(ago, plus: 880)),
-                    cache,
-                    reply("demo-speed-r1", "Cold start is **2.4 s** today; the forecast request alone takes 1.7 s.\n\n- **Builder** cached the last forecast, so the screen shows it at once and refreshes behind it.\n- **Scout** is still profiling the forecast request.\n\nI'll keep working toward the goal.", at: time(ago, plus: 960)),
-                ]],
-                ["id": "demo-speed-turn-2", "status": "inProgress", "createdAt": time(ago, plus: 1200), "items": [
-                    command("demo-speed-c2", "xcrun xctrace record --template 'App Launch' --launch Weather.app", at: time(ago, plus: 1210),
-                            output: "Cold start: 1.3 s\nFirst forecast on screen: 0.4 s after launch"),
-                    thinking("demo-speed-t2", "**Finding the last 300 ms**\n\nThe cached forecast shows at 0.4 s now. What is left is the app's own startup: fonts and the map view load before the first screen.",
-                             at: time(ago, plus: 1220), seconds: nil),
-                ]],
-            ]
-            return ([first, second], turns)
-        default:
+            draft.turn("demo-speed-turn-1", message: "demo-speed-1",
+                       "Set a goal: open the forecast screen in under one second on a cold start. Use agent tasks for the research and the caching.",
+                       at: t(ago, 0), done: t(ago, 960))
+            draft.thinking("demo-speed-t1", "**Splitting the work**\n\nFirst measure where the time goes, then cache the last forecast so the screen can show it at once.",
+                           at: t(ago, 4), done: t(ago, 10))
+            draft.command("demo-speed-c1", "xcrun xctrace record --template 'App Launch' --launch Weather.app", at: t(ago, 30),
+                          output: "Cold start: 2.4 s\nFirst forecast on screen: 1.7 s after launch")
+            draft.task("demo-speed-a1", scout, at: t(ago, 60), done: nil, progress: "Profiling the forecast request")
+            draft.task("demo-speed-a2", builder, at: t(ago, 62), done: t(ago, 880),
+                       result: "ForecastStore keeps the last forecast on disk and shows it while a fresh one loads. 12 tests pass.")
+            draft.edit("demo-speed-edit", "Sources/Forecast/ForecastStore.swift", "@@ -12,6 +12,12 @@ final class ForecastStore {\n     func load() async throws -> Forecast {\n+        if let cached = try? cache.read(), !cached.isStale {\n+            Task { try? await refresh() }\n+            return cached\n+        }\n         let forecast = try await api.forecast(for: location)\n+        try? cache.write(forecast)\n         return forecast\n     }", at: t(ago, 900))
+            draft.reply("demo-speed-r1", "Cold start is **2.4 s** today; the forecast request alone takes 1.7 s.\n\n- **Builder** cached the last forecast, so the screen shows it at once and refreshes behind it.\n- **Scout** is still profiling the forecast request.\n\nI'll keep working toward the goal.", at: t(ago, 960))
+            draft.checkpoint(at: t(ago, 960))
+            draft.turn("demo-speed-turn-2", message: "demo-speed-2", "Good. Keep going until it's under a second.", at: t(ago, 1200), done: nil, status: .running)
+            draft.command("demo-speed-c2", "xcrun xctrace record --template 'App Launch' --launch Weather.app", at: t(ago, 1210),
+                          output: "Cold start: 1.3 s\nFirst forecast on screen: 0.4 s after launch")
+            draft.thinking("demo-speed-t2", "**Finding the last 300 ms**\n\nThe cached forecast shows at 0.4 s now. What is left is the app's own startup: fonts and the map view load before the first screen.",
+                           at: t(ago, 1220), done: nil)
+            return draft.projection(row, usedTokens: speed.usedTokens)
+        case scout.id:
+            let ago = speed.minutesAgo + 23
+            draft.turn(scout.id + "-turn", message: scout.id + "-brief", scout.prompt, at: t(ago, 0), done: nil, status: .running)
+            draft.command("demo-scout-c1", "rg -n \"forecast(for:\" Sources", at: t(ago, 10),
+                          output: "Sources/Forecast/ForecastAPI.swift:31:    func forecast(for location: Location) async throws -> Forecast")
+            draft.reply("demo-scout-r1", "The forecast request waits for a fresh location fix first. Starting with the last known location saves about 600 ms.", at: t(ago, 400))
+            return draft.projection(row, usedTokens: nil)
+        case builder.id:
+            let ago = speed.minutesAgo + 23
+            draft.turn(builder.id + "-turn", message: builder.id + "-brief", builder.prompt, at: t(ago, 2), done: t(ago, 820))
+            draft.command("demo-builder-c1", "swift test --filter ForecastStoreTests", at: t(ago, 700),
+                          output: "Executed 12 tests, with 0 failures (0 unexpected) in 0.9 seconds")
+            draft.reply("demo-builder-r1", "`ForecastStore` now keeps the last forecast on disk and shows it while a fresh one loads. 12 tests pass.", at: t(ago, 820))
+            return draft.projection(row, usedTokens: nil)
+        case darkMode.id:
             let ago = darkMode.minutesAgo
-            let first = message("demo-dark-1", "Add a dark mode toggle to the website.", turn: "demo-dark-turn-1", conversation: id, at: time(ago + 6))
-            let second = message("demo-dark-2", "Go ahead with the toggle.", turn: "demo-dark-turn-2", conversation: id, at: time(ago))
-            func checklist(_ states: [String]) -> [String: Any] {
-                let texts = ["Add dark color tokens", "Build the toggle", "Remember the choice", "Run the tests"]
-                return ["entries": zip(texts, states).map { ["text": $0.0, "status": $0.1] },
-                        "total": states.count, "completed": states.filter { $0 == "completed" }.count]
-            }
-            let before = checklist(["pending", "pending", "pending", "pending"])
-            var current = checklist(["completed", "inProgress", "pending", "pending"])
-            current["history"] = [before, current]
-            let todos = [["content": "Add dark color tokens", "status": "completed", "activeForm": "Adding dark color tokens"],
-                         ["content": "Build the toggle", "status": "in_progress", "activeForm": "Building the toggle"],
-                         ["content": "Remember the choice", "status": "pending", "activeForm": "Remembering the choice"],
-                         ["content": "Run the tests", "status": "pending", "activeForm": "Running the tests"]]
-            let tasks: [String: Any] = ["id": "demo-dark-tasks", "type": "mcpToolCall", "state": "completed", "createdAt": time(ago + 6, plus: 10),
-                "payload": ["server": "Claude", "tool": "TodoWrite", "arguments": ["todos": todos], "toolAction": ["kind": "updateTasks"],
-                            "status": "completed", "success": true, "taskChecklist": current,
-                            "result": ["content": "Todos have been modified successfully."]]]
-            let tokens: [String: Any] = ["id": "demo-dark-edit", "type": "fileChange", "state": "completed", "createdAt": time(ago + 6, plus: 40),
-                "payload": ["diffs": [diff("src/styles/colors.css", "@@ -1,6 +1,14 @@\n :root {\n   --background: #ffffff;\n   --text: #1d1d1f;\n }\n+\n+@media (prefers-color-scheme: dark) {\n+  :root {\n+    --background: #111114;\n+    --text: #f5f5f7;\n+  }\n+}")]]]
-            let turns: [[String: Any]] = [
-                ["id": "demo-dark-turn-1", "status": "completed", "createdAt": time(ago + 6), "items": [
-                    tasks,
-                    command("demo-dark-c1", "rg -n \"--background\" src", at: time(ago + 6, plus: 20), output: "src/styles/colors.css:2:  --background: #ffffff;"),
-                    tokens,
-                    reply("demo-dark-r1", "The dark colors are in place and follow the system setting. Next is the toggle itself, so visitors can choose.", at: time(ago + 6, plus: 60)),
-                ]],
-                ["id": "demo-dark-turn-2", "status": "inProgress", "createdAt": time(ago), "items": [
-                    command("demo-dark-c2", "ls src/components", at: time(ago, plus: 5), output: "Footer.tsx\nHeader.tsx\nSettings.tsx"),
-                ]],
-            ]
-            return ([first, second], turns)
+            draft.turn("demo-dark-turn-1", message: "demo-dark-1", "Add a dark mode toggle to the website.", at: t(ago + 6, 0), done: t(ago + 6, 60))
+            draft.checklist("demo-dark-tasks", [("Add dark color tokens", .completed), ("Build the toggle", .running),
+                                                ("Remember the choice", .pending), ("Run the tests", .pending)], at: t(ago + 6, 10))
+            draft.command("demo-dark-c1", "rg -n \"--background\" src", at: t(ago + 6, 20), output: "src/styles/colors.css:2:  --background: #ffffff;")
+            draft.edit("demo-dark-edit", "src/styles/colors.css", "@@ -1,6 +1,14 @@\n :root {\n   --background: #ffffff;\n   --text: #1d1d1f;\n }\n+\n+@media (prefers-color-scheme: dark) {\n+  :root {\n+    --background: #111114;\n+    --text: #f5f5f7;\n+  }\n+}", at: t(ago + 6, 40))
+            draft.reply("demo-dark-r1", "The dark colors are in place and follow the system setting. Next is the toggle itself, so visitors can choose.", at: t(ago + 6, 60))
+            draft.checkpoint(at: t(ago + 6, 60))
+            draft.turn("demo-dark-turn-2", message: "demo-dark-2", "Go ahead with the toggle.", at: t(ago, 0), done: nil, status: .waiting)
+            draft.command("demo-dark-c2", "ls src/components", at: t(ago, 5), output: "Footer.tsx\nHeader.tsx\nSettings.tsx")
+            let id = draft.id, at = t(ago, 8)
+            draft.ask(toggleQuestion, at: at, { ordinal, run in
+                .userInputRequest(T3TurnItemUserInputRequest(
+                    id: "item:" + toggleQuestion, ordinal: ordinal, questions: [
+                        T3UserInputQuestion(header: "Placement", id: "placement", options: [
+                            T3UserInputQuestionOptionsItem(description: "", label: "Header"),
+                            T3UserInputQuestionOptionsItem(description: "", label: "Settings page"),
+                        ], question: "Where should the dark mode toggle go?")],
+                    requestId: toggleQuestion, runId: run, startedAt: at, status: .waiting, threadId: id,
+                    type: "user_input_request", updatedAt: at))
+            }, kind: .userInput)
+            return draft.projection(row, usedTokens: darkMode.usedTokens)
+        default:
+            return nil
         }
+    }
+
+    /// The unified diff of what the chat's runs after `after` and through
+    /// `through` changed, from their file edits.
+    static func diff(_ projection: T3ThreadProjection, after: Int, through: Int) -> String {
+        let runs = Set(projection.runs.filter { $0.ordinal > after && $0.ordinal <= through }.map(\.id))
+        var order: [String] = [], hunks: [String: [String]] = [:]
+        for case .fileChange(let change) in projection.turnItems where change.runId.map(runs.contains) == true {
+            guard let hunk = change.diffStr else { continue }
+            if hunks[change.fileName] == nil { order.append(change.fileName) }
+            hunks[change.fileName, default: []].append(hunk)
+        }
+        return order.map { path in
+            let added = hunks[path]?.first?.hasPrefix("@@ -0,0") == true
+            return "diff --git a/\(path) b/\(path)\n" + (added ? "new file mode 100644\n--- /dev/null\n" : "--- a/\(path)\n")
+                + "+++ b/\(path)\n" + (hunks[path] ?? []).joined(separator: "\n")
+        }.joined(separator: "\n")
     }
 }
 
-/// The demo Projects' folders: a few files each, their Git state and what
-/// each thread changed, for Code changes and Files. Read-only.
+/// The demo Projects' folders: a few files each, for Files. Read-only.
 enum DemoWorkspace {
-    struct File { let path: String; let text: String; var status: String? = nil; var committed = false }
+    struct File { let path: String; let text: String }
 
-    static func files(project: String) -> [File] { project == DemoContent.website.id ? website : weather }
+    /// The files of the demo Project whose folder is `folder`; nil for any other folder.
+    static func files(folder: String) -> [File]? {
+        switch folder {
+        case DemoContent.weather.folder: weather
+        case DemoContent.website.folder: website
+        default: nil
+        }
+    }
 
     private static let weather: [File] = [
         File(path: "README.md", text: "# Weather\n\nA forecast app for iPhone and iPad.\n\nRun the tests with `swift test`.\n"),
         File(path: "Package.swift", text: "// swift-tools-version: 6.0\nimport PackageDescription\n\nlet package = Package(\n    name: \"Weather\",\n    targets: [\n        .target(name: \"Networking\"),\n        .target(name: \"Forecast\", dependencies: [\"Networking\"]),\n        .testTarget(name: \"NetworkingTests\", dependencies: [\"Networking\"]),\n    ]\n)\n"),
-        File(path: "Sources/Networking/TokenRefresher.swift", text: "actor TokenRefresher {\n    private let session: AuthSession\n    private var refreshTask: Task<Token, Error>?\n\n    init(session: AuthSession) { self.session = session }\n\n    func validToken() async throws -> Token {\n        guard session.token.isExpired else { return session.token }\n        if let running = refreshTask {\n            return try await running.value\n        }\n        let task = Task { try await session.refresh() }\n        refreshTask = task\n        defer { refreshTask = nil }\n        return try await task.value\n    }\n}\n", status: "modified", committed: true),
-        File(path: "Sources/Networking/APIClient.swift", text: "final class APIClient {\n    private let refresher: TokenRefresher\n\n    init(refresher: TokenRefresher) { self.refresher = refresher }\n\n    func send<T: Decodable>(_ request: Request<T>) async throws -> T {\n        let token = try await refresher.validToken()\n        var urlRequest = request.urlRequest\n        urlRequest.setValue(\"Bearer \\(token.value)\", forHTTPHeaderField: \"Authorization\")\n        let (data, _) = try await URLSession.shared.data(for: urlRequest)\n        return try JSONDecoder().decode(T.self, from: data)\n    }\n}\n", status: "modified", committed: true),
-        File(path: "Sources/Forecast/ForecastStore.swift", text: "final class ForecastStore {\n    private let api: ForecastAPI\n    private let cache: ForecastCache\n    var location: Location\n\n    func load() async throws -> Forecast {\n        if let cached = try? cache.read(), !cached.isStale {\n            Task { try? await refresh() }\n            return cached\n        }\n        let forecast = try await api.forecast(for: location)\n        try? cache.write(forecast)\n        return forecast\n    }\n}\n", status: "modified"),
-        File(path: "Tests/NetworkingTests/TokenRefresherTests.swift", text: "import XCTest\n@testable import Networking\n\nfinal class TokenRefresherTests: XCTestCase {\n    func testConcurrentRefreshesShareOneRequest() async throws {\n        let server = MockAuthServer(token: .expired)\n        let refresher = TokenRefresher(session: server.session)\n        try await withThrowingTaskGroup(of: Token.self) { group in\n            for _ in 0..<10 { group.addTask { try await refresher.validToken() } }\n            for try await token in group { XCTAssertFalse(token.isExpired) }\n        }\n        XCTAssertEqual(server.refreshCount, 1)\n    }\n}\n", status: "added", committed: true),
+        File(path: "Sources/Networking/TokenRefresher.swift", text: "actor TokenRefresher {\n    private let session: AuthSession\n    private var refreshTask: Task<Token, Error>?\n\n    init(session: AuthSession) { self.session = session }\n\n    func validToken() async throws -> Token {\n        guard session.token.isExpired else { return session.token }\n        if let running = refreshTask {\n            return try await running.value\n        }\n        let task = Task { try await session.refresh() }\n        refreshTask = task\n        defer { refreshTask = nil }\n        return try await task.value\n    }\n}\n"),
+        File(path: "Sources/Networking/APIClient.swift", text: "final class APIClient {\n    private let refresher: TokenRefresher\n\n    init(refresher: TokenRefresher) { self.refresher = refresher }\n\n    func send<T: Decodable>(_ request: Request<T>) async throws -> T {\n        let token = try await refresher.validToken()\n        var urlRequest = request.urlRequest\n        urlRequest.setValue(\"Bearer \\(token.value)\", forHTTPHeaderField: \"Authorization\")\n        let (data, _) = try await URLSession.shared.data(for: urlRequest)\n        return try JSONDecoder().decode(T.self, from: data)\n    }\n}\n"),
+        File(path: "Sources/Forecast/ForecastStore.swift", text: "final class ForecastStore {\n    private let api: ForecastAPI\n    private let cache: ForecastCache\n    var location: Location\n\n    func load() async throws -> Forecast {\n        if let cached = try? cache.read(), !cached.isStale {\n            Task { try? await refresh() }\n            return cached\n        }\n        let forecast = try await api.forecast(for: location)\n        try? cache.write(forecast)\n        return forecast\n    }\n}\n"),
+        File(path: "Tests/NetworkingTests/TokenRefresherTests.swift", text: "import XCTest\n@testable import Networking\n\nfinal class TokenRefresherTests: XCTestCase {\n    func testConcurrentRefreshesShareOneRequest() async throws {\n        let server = MockAuthServer(token: .expired)\n        let refresher = TokenRefresher(session: server.session)\n        try await withThrowingTaskGroup(of: Token.self) { group in\n            for _ in 0..<10 { group.addTask { try await refresher.validToken() } }\n            for try await token in group { XCTAssertFalse(token.isExpired) }\n        }\n        XCTAssertEqual(server.refreshCount, 1)\n    }\n}\n"),
     ]
 
     private static let website: [File] = [
         File(path: "README.md", text: "# Website\n\nThe marketing site. `npm run dev` starts it on port 3000.\n"),
         File(path: "package.json", text: "{\n  \"name\": \"website\",\n  \"private\": true,\n  \"scripts\": { \"dev\": \"next dev\", \"build\": \"next build\", \"test\": \"vitest run\" }\n}\n"),
-        File(path: "src/styles/colors.css", text: ":root {\n  --background: #ffffff;\n  --text: #1d1d1f;\n}\n\n@media (prefers-color-scheme: dark) {\n  :root {\n    --background: #111114;\n    --text: #f5f5f7;\n  }\n}\n", status: "modified"),
+        File(path: "src/styles/colors.css", text: ":root {\n  --background: #ffffff;\n  --text: #1d1d1f;\n}\n\n@media (prefers-color-scheme: dark) {\n  :root {\n    --background: #111114;\n    --text: #f5f5f7;\n  }\n}\n"),
         File(path: "src/components/Header.tsx", text: "export function Header() {\n  return (\n    <header className=\"header\">\n      <a href=\"/\">Home</a>\n    </header>\n  );\n}\n"),
         File(path: "src/components/Footer.tsx", text: "export function Footer() {\n  return <footer className=\"footer\">© 2026</footer>;\n}\n"),
         File(path: "src/components/Settings.tsx", text: "export function Settings() {\n  return <section className=\"settings\"><h1>Settings</h1></section>;\n}\n"),
     ]
 
-    /// Each thread's own edits, from its turns' file changes.
-    static func threadDiffs(_ conversation: String) -> [(path: String, diff: String, additions: Int, deletions: Int)] {
-        guard let turns = (DemoContent.snapshot(conversation)?["thread"] as? [String: Any])?["turns"] as? [[String: Any]] else { return [] }
-        return turns.flatMap { $0["items"] as? [[String: Any]] ?? [] }
-            .filter { $0["type"] as? String == "fileChange" }
-            .flatMap { (($0["payload"] as? [String: Any])?["diffs"] as? [[String: Any]]) ?? [] }
-            .compactMap { diff in
-                guard let path = diff["path"] as? String, let text = diff["diff"] as? String else { return nil }
-                return (path, text, diff["additions"] as? Int ?? 0, diff["deletions"] as? Int ?? 0)
-            }
-    }
-
-    private static func project(_ conversation: String) -> (id: String, name: String, folder: String) {
-        DemoContent.thread(conversation)?.project == DemoContent.website.id ? DemoContent.website : DemoContent.weather
-    }
-    private static func branch(_ conversation: String) -> String {
-        project(conversation).id == DemoContent.website.id ? "dark-mode" : "fix/token-refresh"
-    }
-    /// A file's whole text as one added hunk, for a scope with no recorded edit.
-    private static func hunk(_ file: File) -> String {
-        let lines = file.text.split(separator: "\n", omittingEmptySubsequences: false).dropLast()
-        return "@@ -0,0 +1,\(lines.count) @@\n" + lines.map { "+" + $0 }.joined(separator: "\n")
-    }
-    private static func counts(_ diff: String) -> (Int, Int) {
-        let lines = diff.split(separator: "\n")
-        return (lines.filter { $0.hasPrefix("+") }.count, lines.filter { $0.hasPrefix("-") }.count)
-    }
-    /// The edit a scope shows for a file: the thread's own hunk when it made one.
-    private static func diff(_ file: File, project: String) -> String {
-        let recorded = DemoContent.threads.filter { $0.project == project }.flatMap { threadDiffs($0.id) }
-        return recorded.first { $0.path == file.path }?.diff ?? hunk(file)
-    }
-    private static func changed(_ conversation: String, scope: String) -> [File] {
-        files(project: project(conversation).id).filter { $0.status != nil && (scope == "branch" || !$0.committed) }
-    }
-
-    static func summary(_ conversation: String) -> [String: Any] {
-        func totals(_ list: [File]) -> [String: Any] {
-            let all = list.map { counts(diff($0, project: project(conversation).id)) }
-            return ["files": list.count, "additions": all.map(\.0).reduce(0, +), "deletions": all.map(\.1).reduce(0, +)]
-        }
-        return ["available": true, "detail": NSNull(), "repository": true, "branch": branch(conversation), "detached": false,
-                "head": "4f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39", "worktree": false, "baseRef": "origin/main",
-                "mergeBase": "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b", "ahead": 1, "behind": 0,
-                "uncommitted": totals(changed(conversation, scope: "uncommitted")), "branchChanges": totals(changed(conversation, scope: "branch"))]
-    }
-
-    /// `thread` lists the thread's own edits with their hunks; `uncommitted` and `branch` the folder's.
-    static func changes(_ conversation: String, scope: String) -> [String: Any] {
-        var rows: [[String: Any]]
-        if scope == "thread" {
-            var merged: [String: (diff: String, additions: Int, deletions: Int)] = [:], order: [String] = []
-            for edit in threadDiffs(conversation) {
-                if let earlier = merged[edit.path] {
-                    merged[edit.path] = (earlier.diff + "\n" + edit.diff, earlier.additions + edit.additions, earlier.deletions + edit.deletions)
-                } else { merged[edit.path] = (edit.diff, edit.additions, edit.deletions); order.append(edit.path) }
-            }
-            rows = order.map { path in
-                let edit = merged[path]!
-                return ["path": path, "originalPath": NSNull(), "status": edit.deletions == 0 && edit.diff.hasPrefix("@@ -0,0") ? "added" : "modified",
-                        "binary": false, "additions": edit.additions, "deletions": edit.deletions, "diff": edit.diff]
-            }
-        } else {
-            rows = changed(conversation, scope: scope).map { file in
-                let (additions, deletions) = counts(diff(file, project: project(conversation).id))
-                return ["path": file.path, "originalPath": NSNull(), "status": file.status ?? "modified", "binary": false,
-                        "additions": additions, "deletions": deletions]
-            }
-        }
-        return ["scope": scope, "available": true, "detail": NSNull(), "branch": branch(conversation), "baseRef": "origin/main",
-                "files": rows, "truncated": false,
-                "totals": ["files": rows.count, "additions": rows.compactMap { $0["additions"] as? Int }.reduce(0, +),
-                           "deletions": rows.compactMap { $0["deletions"] as? Int }.reduce(0, +)]]
-    }
-
-    static func fileDiff(_ conversation: String, path: String) -> [String: Any]? {
-        guard let file = files(project: project(conversation).id).first(where: { $0.path == path }) else { return nil }
-        return ["path": path, "staged": false, "diff": diff(file, project: project(conversation).id)]
-    }
-
-    // MARK: Files
-
-    static func roots(_ conversation: String) -> [String: Any] {
-        let folder = project(conversation)
-        return ["available": true, "detail": NSNull(),
-                "roots": [["id": "workspace", "label": folder.name, "path": folder.folder, "isDirectory": true,
-                           "kind": "workingDirectory", "readOnly": true]],
-                "attachments": DemoContent.files(conversation)]
-    }
-
-    static func directory(_ conversation: String, path: String) -> [String: Any] {
-        let prefix = path.isEmpty ? "" : path + "/"
+    /// `directory`'s own files and folders, as T3's `ProjectEntry` rows.
+    static func children(_ files: [File], of directory: String) -> [[String: Any]] {
+        let prefix = directory.isEmpty ? "" : directory + "/"
         var names: [String: Bool] = [:]
-        for file in files(project: project(conversation).id) where file.path.hasPrefix(prefix) {
+        for file in files where file.path.hasPrefix(prefix) {
             let rest = file.path.dropFirst(prefix.count)
-            if let slash = rest.firstIndex(of: "/") { names[String(rest[..<slash]), default: true] = true }
-            else { names[String(rest)] = false }
+            if let slash = rest.firstIndex(of: "/") { names[String(rest[..<slash])] = true } else { names[String(rest)] = false }
         }
-        let entries: [[String: Any]] = names.sorted { ($0.value ? 0 : 1, $0.key) < ($1.value ? 0 : 1, $1.key) }.map { name, isDirectory in
-            let full = prefix + name
-            let text = files(project: project(conversation).id).first { $0.path == full }?.text
-            return ["name": name, "path": full, "isDirectory": isDirectory,
-                    "byteSize": text.map { $0.utf8.count as Any } ?? NSNull(), "mimeType": isDirectory ? NSNull() : "text/plain"]
+        return names.sorted { ($0.value ? 0 : 1, $0.key) < ($1.value ? 0 : 1, $1.key) }.map { name, isDirectory in
+            entry(prefix + name, directory: isDirectory)
         }
-        let parent = path.isEmpty ? nil : (path.contains("/") ? String(path[..<path.lastIndex(of: "/")!]) : "")
-        return ["rootId": "workspace", "path": path, "parentPath": parent.map { $0 as Any } ?? NSNull(), "entries": entries, "nextOffset": NSNull()]
     }
 
-    static func text(_ conversation: String, path: String) -> Data? {
-        files(project: project(conversation).id).first { $0.path == path }.map { Data($0.text.utf8) }
+    /// Files and folders whose path contains `query`.
+    static func search(_ files: [File], _ query: String, limit: Int) -> [[String: Any]] {
+        let words = query.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !words.isEmpty else { return [] }
+        var folders: Set<String> = []
+        for file in files {
+            var parts = file.path.split(separator: "/").dropLast()
+            while !parts.isEmpty { folders.insert(parts.joined(separator: "/")); parts = parts.dropLast() }
+        }
+        let found = folders.sorted().filter { $0.lowercased().contains(words) }.map { entry($0, directory: true) }
+            + files.filter { $0.path.lowercased().contains(words) }.map { entry($0.path, directory: false) }
+        return Array(found.prefix(limit))
     }
 
-    static func status(_ conversation: String) -> [String: Any] {
-        ["available": true, "detail": NSNull(), "repositoryPath": project(conversation).folder,
-         "changes": changed(conversation, scope: "uncommitted").map { file in
-             ["path": file.path, "originalPath": NSNull(), "state": file.status == "added" ? "untracked" : "modified",
-              "indexStatus": file.status == "added" ? "?" : " ", "worktreeStatus": file.status == "added" ? "?" : "M"]
-         }]
+    private static func entry(_ path: String, directory: Bool) -> [String: Any] {
+        var entry: [String: Any] = ["path": path, "kind": directory ? "directory" : "file"]
+        if let slash = path.lastIndex(of: "/") { entry["parentPath"] = String(path[..<slash]) }
+        return entry
     }
 }
 
-/// Answers the demo computer's requests inside the app. Any request that is not for
-/// the demo computer fails as if offline, so a demo session can never reach the network.
+/// Answers the demo computer's host routes inside the app: reachability.
+/// Its chats and automations do not come this way (`DemoT3Server`). Any request
+/// that is not for the demo computer fails as if offline, so a demo session
+/// can never reach the network.
 final class DemoURLProtocol: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -1140,199 +1526,12 @@ final class DemoURLProtocol: URLProtocol, @unchecked Sendable {
         let method = request.httpMethod ?? "GET"
         let path = url.path
         DemoServer.shared.record(path)
-        let body = Self.body(of: request)
-        let fields = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        func value(_ name: String) -> String? { query.first { $0.name == name }?.value }
-        let server = DemoServer.shared
-        let conversations = "/api/v1/conversations/"
-        let projectConversations = "/api/v1/project-conversations/"
         switch path {
         case "/api/v1/devices":
             return finish(json: [["id": DemoMode.deviceID, "revokedAt": NSNull()]])
         case "/api/v1/host/status":
             return finish(json: ["hostInstallationId": DemoMode.hostID, "hostName": DemoMode.computerName, "platform": "macos"])
-        case "/api/v1/projects" where method == "GET":
-            return finish(json: DemoContent.projects())
-        case "/api/v1/conversations" where method == "GET":
-            return finish(json: [Any]())
-        case "/api/v1/automations" where method == "GET":
-            return finish(json: server.automationList)
-        case "/api/v1/automations" where method == "POST":
-            return server.saveAutomation(nil, fields).map { finish(status: 201, json: $0) } ?? finish(status: 400)
-        case "/api/v1/approvals":
-            return finish(json: DemoContent.attention())
-        case "/api/v1/agent-options":
-            return finish(json: DemoContent.agentOptions())
-        case ChatDetailSettings.path:
-            return finish(json: DemoContent.chatDetail())
-        case "/api/v1/providers":
-            return finish(json: ["providers": [
-                ["id": "codex", "running": true, "starting": false, "incompatible": false, "updatePending": false, "detail": NSNull(),
-                 "state": "signedIn", "version": "0.163.0", "account": "ChatGPT Pro", "working": false],
-                ["id": "claude", "running": true, "starting": false, "incompatible": false, "updatePending": false, "detail": NSNull(),
-                 "state": "signedIn", "version": "2.4.1", "account": "Claude Max", "working": false]]])
-        case "/api/v1/search":
-            return finish(json: DemoContent.search(value("q") ?? ""))
-        case "/api/v1/account/usage":
-            return finish(json: DemoContent.usage(family: value("agentFamily") ?? "codex"))
         default: break
-        }
-        if path.hasPrefix("/api/v1/automations/") {
-            let rest = path.dropFirst("/api/v1/automations/".count).split(separator: "/").map(String.init)
-            switch (method, rest.count > 1 ? rest[1] : "") {
-            case ("PATCH", ""):
-                return server.saveAutomation(rest[0], fields).map { finish(json: $0) } ?? finish(status: 404)
-            case ("DELETE", ""):
-                return server.deleteAutomation(rest[0]) ? finish(status: 204) : finish(status: 404)
-            case ("POST", "run"):
-                return server.runAutomation(rest[0]).map { finish(status: 202, json: $0) } ?? finish(status: 404)
-            case ("GET", "runs"):
-                return finish(json: server.automationRuns(rest[0]))
-            default:
-                return unavailable(method)
-            }
-        }
-        if path.hasPrefix("/api/v1/conversations/"), path.hasSuffix("/chat-detail"), method == "PUT" {
-            let chat = String(path.dropFirst("/api/v1/conversations/".count).dropLast("/chat-detail".count))
-            let level = fields["detail"] as? String
-            guard fields["detail"] is NSNull || level.flatMap({ ChatDetailLevel(rawValue: $0) }) != nil else { return finish(status: 400) }
-            server.setChatDetail(chat: chat, level)
-            return finish(json: DemoContent.chatDetail())
-        }
-        if path.hasPrefix(ChatDetailSettings.path + "/"), method == "PUT" {
-            let family = String(path.dropFirst(ChatDetailSettings.path.count + 1))
-            guard let level = fields["detail"] as? String, ChatDetailLevel(rawValue: level) != nil,
-                  AgentFamily(rawValue: family) != nil else { return finish(status: 400) }
-            server.setChatDetail(family, level)
-            return finish(json: DemoContent.chatDetail())
-        }
-        if path.hasPrefix("/api/v1/projects/"), method == "PATCH" {
-            let id = String(path.dropFirst("/api/v1/projects/".count))
-            guard let project = (DemoContent.projects()["projects"] as? [[String: Any]])?.first(where: { $0["id"] as? String == id }) else {
-                return finish(status: 404)
-            }
-            server.setProjectFlags(id, fields)
-            var updated = project
-            for name in ["isPinned", "isIncluded"] { updated[name] = server.projectFlag(id, name, default: project[name] as? Bool ?? false) }
-            return finish(json: updated)
-        }
-        if path.hasPrefix("/api/v1/projects/"), path.hasSuffix("/threads/archived") {
-            return finish(json: ["threads": [Any](), "partial": [Any]()])
-        }
-        if path.hasPrefix("/api/v1/projects/"), path.hasSuffix("/threads") {
-            let project = path.dropFirst("/api/v1/projects/".count).dropLast("/threads".count)
-            return finish(json: DemoContent.threads(project: String(project)))
-        }
-        if path.hasPrefix("/api/v1/approvals/"), path.hasSuffix("/resolve"), method == "POST" {
-            let id = String(path.dropFirst("/api/v1/approvals/".count).dropLast("/resolve".count))
-            let decision = fields["decision"] as? String ?? "accept"
-            let answer = (fields["responseJson"] as? String).flatMap(Self.firstAnswer)
-            return server.resolve(id, decision: decision, answer: answer) ? finish(json: [String: Any]()) : finish(status: 409)
-        }
-        if path.hasPrefix(projectConversations) {
-            let rest = path.dropFirst(projectConversations.count).split(separator: "/").map(String.init)
-            guard let id = rest.first, let thread = DemoContent.thread(id) else { return finish(status: 404) }
-            switch (method, Array(rest.dropFirst())) {
-            case ("GET", ["subagents"]):
-                return finish(json: DemoContent.subagents(id))
-            case ("GET", let task) where task.count == 3 && task[0] == "subagents" && task[2] == "transcript":
-                return DemoContent.transcript(id, task: task[1]).map { finish(json: $0) } ?? finish(status: 404)
-            case ("PATCH", []):
-                server.mark(id, with: fields)
-                // Model, speed, access and Plan choices hold for the rest of the demo.
-                server.update(thread, with: fields)
-                return finish(json: DemoContent.detail(thread))
-            case ("GET", []):
-                return finish(json: DemoContent.detail(thread))
-            default:
-                return unavailable(method)
-            }
-        }
-        if path.hasPrefix(conversations) {
-            let rest = path.dropFirst(conversations.count).split(separator: "/", maxSplits: 1).map(String.init)
-            let id = rest.first ?? ""
-            let suffix = rest.count > 1 ? rest[1] : ""
-            guard DemoContent.thread(id) != nil else { return finish(status: 404) }
-            switch (method, suffix) {
-            case ("GET", ""):
-                return finish(json: DemoContent.snapshot(id) ?? [:])
-            case ("PATCH", ""):
-                server.markRead(id)
-                return finish(status: 204)
-            case ("GET", "files"):
-                return finish(json: DemoContent.files(id))
-            case ("POST", "files"):
-                // An attachment stays in memory for this demo; nothing is uploaded anywhere.
-                guard let name = fields["name"] as? String, let mime = fields["mimeType"] as? String,
-                      let data = (fields["contentBase64"] as? String).flatMap({ Data(base64Encoded: $0) }) else { return finish(status: 400) }
-                return finish(status: 201, json: server.upload(id, name: name, mimeType: mime, data: data))
-            case ("GET", "files/" + DemoContent.screenshotID) where id == DemoContent.signOut.id:
-                return finish(status: 200, body: DemoContent.screenshot, contentType: "image/png")
-            case ("GET", let file) where file.hasPrefix("files/"):
-                return server.uploadData(id, id: String(file.dropFirst("files/".count)))
-                    .map { finish(status: 200, body: $0.data, contentType: $0.mimeType) } ?? finish(status: 404)
-            case ("GET", "desktop-continuation"):
-                return finish(json: DemoContent.continuation(DemoContent.thread(id)!))
-            case ("POST", let stop) where stop.hasPrefix("turns/") && stop.hasSuffix("/interrupt"):
-                let turn = String(stop.dropFirst("turns/".count).dropLast("/interrupt".count))
-                return server.interrupt(conversation: id, turn: turn)
-                    ? finish(json: ["stopConfirmed": true]) : finish(status: 204)
-            case ("GET", "queue"), ("GET", "questions"):
-                return finish(json: [Any]())
-            case ("GET", "search/occurrences"):
-                return finish(json: DemoContent.occurrences(id, value("q") ?? ""))
-            case ("GET", "workspace/git/summary"):
-                return finish(json: DemoWorkspace.summary(id))
-            case ("GET", "workspace/git/thread-changes"):
-                return finish(json: DemoWorkspace.changes(id, scope: "thread"))
-            case ("GET", "workspace/git/changes"):
-                return finish(json: DemoWorkspace.changes(id, scope: value("scope") ?? "uncommitted"))
-            case ("GET", "workspace/git/diff"):
-                return DemoWorkspace.fileDiff(id, path: value("path") ?? "").map { finish(json: $0) } ?? finish(status: 404)
-            case ("GET", "workspace/git/status"):
-                return finish(json: DemoWorkspace.status(id))
-            case ("GET", "workspace/roots"):
-                return finish(json: DemoWorkspace.roots(id))
-            case ("GET", "workspace/directory"):
-                return finish(json: DemoWorkspace.directory(id, path: value("path") ?? ""))
-            case ("GET", "workspace/file"):
-                return DemoWorkspace.text(id, path: value("path") ?? "").map { finish(status: 200, body: $0, contentType: "text/plain") }
-                    ?? finish(status: 404)
-            case ("GET", "history/activity"):
-                return finish(json: DemoContent.activity(DemoContent.thread(id)!))
-            case ("GET", "goal"):
-                let none: [String: Any] = ["goal": NSNull()]
-                return finish(json: id == DemoContent.speed.id ? DemoContent.goal() : none)
-            case ("PUT", "goal") where id == DemoContent.speed.id:
-                var goal = server.currentGoal ?? DemoContent.Goal(objective: "", status: "active")
-                if let status = fields["status"] as? String { goal.status = status }
-                if let objective = fields["objective"] as? String, !objective.isEmpty {
-                    goal.objective = objective
-                    goal.tokenBudget = fields["tokenBudget"] as? Int
-                    goal.timeBudgetSeconds = fields["timeBudgetSeconds"] as? Int
-                }
-                server.setGoal(goal)
-                return finish(json: DemoContent.goal())
-            case ("DELETE", "goal") where id == DemoContent.speed.id:
-                server.setGoal(nil)
-                return finish(json: [String: Any]())
-            case ("POST", "messages"):
-                guard let body, let request = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
-                      let client = request["clientMessageId"] as? String, let text = request["body"] as? String else {
-                    return finish(status: 400)
-                }
-                let next = (request["projectModel"] as? [String: Any]).flatMap { picked -> (family: AgentFamily, model: String, effort: String?)? in
-                    guard let family = (picked["family"] as? String).flatMap(AgentFamily.init(rawValue:)), let model = picked["model"] as? String else { return nil }
-                    return (family, model, picked["effort"] as? String)
-                }
-                server.send(conversation: id, client: client, body: text, attachments: request["attachmentIds"] as? [String] ?? [], model: next)
-                return finish(status: 202, json: ["clientMessageId": client, "wonderMessageId": "demo-" + client, "conversationId": id,
-                                                  "bodySha256": ConversationFile.digest(Data(text.utf8)),
-                                                  "deliveryState": "accepted_by_wonder", "queued": false])
-            default:
-                break
-            }
         }
         unavailable(method)
     }
@@ -1341,26 +1540,6 @@ final class DemoURLProtocol: URLProtocol, @unchecked Sendable {
     /// one this computer does not offer.
     private func unavailable(_ method: String) {
         finish(status: method == "GET" ? 404 : 501, body: Data("Not available in the demo.".utf8), contentType: "text/plain")
-    }
-
-    private static func body(of request: URLRequest) -> Data? {
-        if let data = request.httpBody { return data }
-        guard let stream = request.httpBodyStream else { return nil }
-        stream.open(); defer { stream.close() }
-        var data = Data(), buffer = [UInt8](repeating: 0, count: 4096)
-        while stream.hasBytesAvailable {
-            let count = stream.read(&buffer, maxLength: buffer.count)
-            guard count > 0 else { break }
-            data.append(contentsOf: buffer.prefix(count))
-        }
-        return data
-    }
-
-    /// The first chosen option of a question reply (`{"answers":{"id":{"answers":[…]}}}`).
-    private static func firstAnswer(_ response: String) -> String? {
-        guard let data = response.data(using: .utf8),
-              let answers = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["answers"] as? [String: Any] else { return nil }
-        return answers.values.compactMap { ($0 as? [String: Any])?["answers"] as? [String] }.first?.first
     }
 
     private func finish(status: Int = 200, json value: Any) {
@@ -1526,7 +1705,7 @@ struct DemoComputerView: View {
 }
 
 /// Settings > Demo computer: what a computer's page holds, for the demo. The
-/// provider pages work (status, usage, chat detail); the rest needs a real computer.
+/// agents' pages show their account, usage and models; the rest needs a real computer.
 struct DemoComputerSettings: View {
     @ObservedObject var model: ConnectionModel
     let addComputer: () -> Void
@@ -1552,7 +1731,7 @@ struct DemoComputerSettings: View {
             } header: {
                 Text("Providers")
             } footer: {
-                Text("Choose how much of each agent's work its chats show. On your own computer this page also has its Projects, connected apps and connection.")
+                Text("Each agent's account, plan usage and models. With your own computer, this page holds its connection and Agents holds its providers.")
             }
             Section {
                 Button("Add your computer", systemImage: "plus", action: addComputer)
@@ -1597,6 +1776,8 @@ extension ProviderCapabilities {
     /// and Cursor, without thread tools. A fixture that serves one turns it on.
     static func fixtureMac(_ family: AgentFamily) -> Self {
         switch family {
+        case .other: // an agent the app does not know offers nothing
+            .unoffered
         case .codex: // provider identity: the fixture Mac's own record
             Self(interrupt: true, steer: true, agentSteer: true, queue: true, modelSwitch: true,
                  terminalStatus: .strong, nativeFork: true, rewind: false, nativeSessions: true,

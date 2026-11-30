@@ -116,17 +116,17 @@ enum ShellPage: Hashable {
     case automations
     case addProject(host: String)
     case projectSettings(host: String, project: String)
-    case archivedThreads(host: String, project: String)
     /// Every computer's Projects, hidden ones included, to show them again.
     case manageProjects
     /// What the Project's agents produced, across its chats.
 }
 
-/// The one-step Undo Chats offers after archiving a thread or hiding a Project
-/// from the sidebar. It says what Undo also changes outside Cupola.
+/// The one-step Undo Chats offers after settling a chat or hiding a Project
+/// from the sidebar.
 struct SidebarUndo: Identifiable, Equatable {
     enum Action: Equatable {
-        case restoreThread(conversation: String, reference: String)
+        /// A chat put on the Settled shelf; Undo brings it back (T3's `thread.unsettle`).
+        case unsettle(conversation: String)
         case showProject(id: String)
     }
     let id = UUID()
@@ -135,11 +135,8 @@ struct SidebarUndo: Identifiable, Equatable {
     let message: String
     let detail: String?
 
-    /// `alsoIn` names the provider app that archived it too (Codex).
-    static func archived(host: String, title: String, conversation: String, reference: String, alsoIn: String?) -> SidebarUndo {
-        SidebarUndo(host: host, action: .restoreThread(conversation: conversation, reference: reference),
-                    message: "Archived “\(title)”",
-                    detail: alsoIn.map { "If the \($0) app archived it too, Undo restores it there as well." })
+    static func settled(host: String, title: String, conversation: String) -> SidebarUndo {
+        SidebarUndo(host: host, action: .unsettle(conversation: conversation), message: "Settled “\(title)”", detail: nil)
     }
     static func hidden(host: String, project: ProjectSummary) -> SidebarUndo {
         SidebarUndo(host: host, action: .showProject(id: project.id), message: "Hid “\(project.name)” from the sidebar",
@@ -148,7 +145,7 @@ struct SidebarUndo: Identifiable, Equatable {
     /// What the owner is told when Undo fails; the notice stays so they can retry.
     var failureMessage: String {
         switch action {
-        case .restoreThread: "The chat couldn’t be restored. "
+        case .unsettle: "The chat couldn’t be brought back. "
         case .showProject: "The Project couldn’t be shown again. "
         }
     }
@@ -181,7 +178,7 @@ struct SidebarUndo: Identifiable, Equatable {
         show(.hidden(host: host, project: project))
     }
 
-    /// Reverses the notice's archive or hide. Returns what to tell the owner
+    /// Reverses the notice's settle or hide. Returns what to tell the owner
     /// when it fails; the notice then stays so they can try again.
     func undo(in library: ProjectLibrary) async -> String? {
         guard !undoing, let notice else { return nil }
@@ -189,8 +186,8 @@ struct SidebarUndo: Identifiable, Equatable {
         defer { undoing = false }
         do {
             switch notice.action {
-            case .restoreThread(let conversation, let reference):
-                try await library.unarchive(conversation: conversation, reference: reference)
+            case .unsettle(let conversation):
+                try await library.updateConversation(conversation, fields: ["isSettled": false])
             case .showProject(let id):
                 _ = try await library.update(id, fields: ["isIncluded": true])
             }
@@ -277,7 +274,13 @@ struct SidebarUndo: Identifiable, Equatable {
         self.viewStates = viewStates
         route = viewStates.lastRoute
     }
-    @Published var sidebarOpen = false
+    @Published var sidebarOpen = false {
+        didSet {
+            #if WONDER_DIAGNOSTICS
+            if sidebarOpen, !oldValue { LatencyHops.begin("sidebar"); Diagnostics.shared.interaction("sidebar.open") }
+            #endif
+        }
+    }
     @Published var attentionPresented = false
     @Published var newChatRequest: NewChatRequest?
     /// A tool pane asked for by voice: the open conversation applies it, then clears it.
@@ -291,6 +294,15 @@ struct SidebarUndo: Identifiable, Equatable {
     }
     /// The management screen over the chat, if any.
     @Published var page: ShellPage?
+    /// The layout has room for two-column Settings (iPad beside Chats, unfolded Duo):
+    /// the root takes Chats' column and the selected page fills the rest.
+    @Published var settingsSplit = false
+    /// The page beside two-column Settings' root; nil shows the first row's page.
+    @Published var settingsSelection: SettingsPage?
+    /// Bumped by ⌘F while Settings shows; its search field takes focus.
+    @Published var settingsSearchFocus = 0
+    /// Two-column Settings is showing, in place of the pushed one-column page.
+    var settingsBeside: Bool { settingsSplit && page == .settings }
     var settingsOpen: Bool {
         get { page == .settings }
         set { if newValue { page = .settings } else if page == .settings { page = nil } }
@@ -346,13 +358,21 @@ struct SidebarUndo: Identifiable, Equatable {
 
     /// The demo just started: its first thread, with Chats open beside or over it.
     func showDemo(defaults: UserDefaults = .standard) {
-        open(host: DemoMode.hostID, conversation: DemoContent.signOut.id)
+        var chat = DemoContent.signOut.id
+        #if WONDER_DIAGNOSTICS
+        // `-diagnostics-demo <chat>` (captures where a tap cannot reach, the unfolded Duo) opens that chat.
+        let arguments = ProcessInfo.processInfo.arguments
+        if let named = arguments.firstIndex(of: "-diagnostics-demo").map({ arguments.index(after: $0) }), named < arguments.endIndex,
+           DemoContent.thread(arguments[named]) != nil { chat = arguments[named] }
+        #endif
+        open(host: DemoMode.hostID, conversation: chat)
         showChats(defaults: defaults)
     }
     func open(host: String, conversation: String) {
         #if WONDER_DIAGNOSTICS
         DiagnosticPerformanceRun.threadRequested(conversation)
         LatencyHops.mark("open.tap", conversation)
+        LatencyHops.begin("open", conversation)
         LatencyHops.sendArmed.insert(conversation)
         #endif
         route = .conversation(host: host, id: conversation)
@@ -374,6 +394,9 @@ struct SidebarUndo: Identifiable, Equatable {
     }
     /// Opens a management screen in the chat column; a phone's drawer closes over it.
     func show(_ page: ShellPage) {
+        #if WONDER_DIAGNOSTICS
+        if page == .settings, self.page != .settings { Diagnostics.shared.interaction("settings.open") }
+        #endif
         self.page = page
         sidebarOpen = false
     }
@@ -393,6 +416,19 @@ extension EnvironmentValues {
         get { self[VoiceSceneKey.self] }
         set { self[VoiceSceneKey.self] = newValue }
     }
+}
+
+/// Where the Chats sidebar sits beside the conversation, so the title pill stays in
+/// the conversation's column. Nil when no sidebar is beside it.
+enum ShellSidebarBeside: Equatable {
+    /// The phone shell (an unfolded Duo, a large iPhone in landscape): one navigation
+    /// bar spans the window, sidebar included, so the bar's centre is not the column's.
+    case sharedBar
+    /// iPad: the conversation's own navigation bar starts at the sidebar's edge.
+    case ownBar
+}
+extension EnvironmentValues {
+    @Entry var shellSidebarBeside: ShellSidebarBeside? = nil
 }
 
 /// Root of the signed-in app: one chat surface with a navigation tree.
@@ -460,7 +496,12 @@ struct ChatShell: View {
                                 }
                             }
                             .environment(\.shellWindowSize, window.size)
+                            .environment(\.shellSidebarBeside, !compact && !wideHidden ? .ownBar : nil)
                         }
+                        .accessibilityHidden(shell.settingsBeside)
+                        // UIKit content (the composer, bar items) can stay in the accessibility tree under an
+                        // ancestor's accessibilityHidden: park it beyond the window under two-column Settings.
+                        .offset(x: shell.settingsBeside ? -2 * window.size.width : 0)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                     .overlay(alignment: .leading) {
@@ -487,8 +528,18 @@ struct ChatShell: View {
                         .background(theme.sidebar)
                         .offset(x: sidebarVisible ? 0 : -sidebarWidth)
                         .allowsHitTesting(sidebarVisible)
-                        .accessibilityHidden(!sidebarVisible)
+                        .accessibilityHidden(!sidebarVisible || shell.settingsBeside)
+                        .offset(x: shell.settingsBeside ? -2 * window.size.width : 0)
                     }
+                    .overlay {
+                        // Settings' root takes Chats' column and its page the conversation's.
+                        if shell.settingsBeside {
+                            SettingsSplitOverlay(library: library, shell: shell,
+                                                 root: CGRect(x: 0, y: 0, width: sidebarWidth, height: window.size.height),
+                                                 page: CGRect(x: sidebarWidth, y: 0, width: max(0, window.size.width - sidebarWidth), height: window.size.height))
+                        }
+                    }
+                    .onChange(of: !compact && !wideHidden, initial: true) { _, roomy in shell.settingsSplit = roomy }
                     .background {
                         ShellShortcuts(shell: shell, canStartChat: !library.saved.connections.isEmpty,
                                        animation: SidebarPresentation.animation(reduceMotion: reduceMotion)) {
@@ -563,8 +614,7 @@ struct ChatShell: View {
                 NavigationStack { // theme-exempt: ComputerSessionView draws theme.computerBackground
                     ComputerSessionView(model: model, chat: ChatSummary(conversationId: "wonder-host-view", title: "Computer",
                         lastMessagePreview: nil, lastMessageAt: nil, messageCount: 0, deliveryState: nil,
-                        hasUnread: false, isArchived: false, isPinned: false),
-                        onDialogGone: { Task { await push.refreshMacDialogs() } })
+                        hasUnread: false, isArchived: false, isPinned: false))
                 }
             }
         }
@@ -638,17 +688,23 @@ struct ChatShell: View {
             }
             // Select the real shell's list state without relying on Duo HID
             // delivery. Native AX/captures still verify the rendered layout.
-            if DiagnosticSubagentFixture.chatLayoutFixture && ProcessInfo.processInfo.arguments.contains("-diagnostics-sidebar-open") {
+            // `-diagnostics-t3-open THREAD`: a T3 wire chat opened as a tap
+            // would, for the Duo, whose taps do not select (#387).
+            if DiagnosticT3Fixture.wire, let index = ProcessInfo.processInfo.arguments.firstIndex(of: "-diagnostics-t3-open"),
+               ProcessInfo.processInfo.arguments.indices.contains(index + 1) {
+                shell.open(host: DiagnosticSubagentFixture.hostID, conversation: ProcessInfo.processInfo.arguments[index + 1])
+            }
+            if (DiagnosticSubagentFixture.chatLayoutFixture || DiagnosticT3Fixture.wire) && ProcessInfo.processInfo.arguments.contains("-diagnostics-sidebar-open") {
                 shell.sidebarOpen = true
                 shell.sidebarOverPane = true
             }
-            if DiagnosticSubagentFixture.chatLayoutFixture && (ProcessInfo.processInfo.arguments.contains("-diagnostics-settings-open") || ProcessInfo.processInfo.arguments.contains("-diagnostics-vault-settings")) {
+            if (DiagnosticSubagentFixture.chatLayoutFixture || DiagnosticT3Fixture.wire) && (ProcessInfo.processInfo.arguments.contains("-diagnostics-settings-open") || ProcessInfo.processInfo.arguments.contains("-diagnostics-vault-settings")) {
                 shell.show(.settings)
             }
             if DiagnosticSubagentFixture.chatLayoutFixture && ProcessInfo.processInfo.arguments.contains("-diagnostics-usage-open") {
                 shell.show(.usage)
             }
-            if DiagnosticSubagentFixture.chatLayoutFixture && ProcessInfo.processInfo.arguments.contains("-diagnostics-automations-open") {
+            if (DiagnosticSubagentFixture.chatLayoutFixture || DiagnosticT3Fixture.wire) && ProcessInfo.processInfo.arguments.contains("-diagnostics-automations-open") {
                 shell.show(.automations)
             }
             if DiagnosticSubagentFixture.chatLayoutFixture && ProcessInfo.processInfo.arguments.contains("-diagnostics-manage-projects-open") {
@@ -662,6 +718,8 @@ struct ChatShell: View {
             // Separate tasks raced: the default A could overwrite a requested B.
             let arguments = ProcessInfo.processInfo.arguments
             if arguments.contains("-diagnostics-needs-attention-open") { shell.showAttention() }
+            // Starts the demo at launch, as Try the demo does, for captures on layouts taps cannot drive.
+            if arguments.contains("-diagnostics-demo"), library.paired.isEmpty { library.startDemo() }
             if let index = arguments.firstIndex(of: "-diagnostics-deep-link"), arguments.indices.contains(index + 1),
                let url = URL(string: arguments[index + 1]) { openLink(url) }
         }
@@ -923,7 +981,10 @@ private struct ShellShortcuts: View {
             Button("New Chat") { shell.newChat() }
                 .keyboardShortcut("n", modifiers: .command)
                 .disabled(!canStartChat)
-            Button("Search Chats") { withAnimation(animation) { shell.searchChats() } }
+            Button(shell.page == .settings ? "Search Settings" : "Search Chats") {
+                if shell.page == .settings { shell.settingsSearchFocus += 1 }
+                else { withAnimation(animation) { shell.searchChats() } }
+            }
                 .keyboardShortcut("f", modifiers: .command)
             Button("Settings") { shell.show(.settings) }
                 .keyboardShortcut(",", modifiers: .command)
@@ -1050,20 +1111,43 @@ struct PhoneDrawerLayout: View {
                         .environment(\.shellChatsReplaceTool, hasFold && sidebarShown)
                         .environment(\.shellDisplayFold, hasFold)
                         .environment(\.shellChatsCoverConversation, coverDrawer && drawerOpen)
+                        .environment(\.shellSidebarBeside, wide && sidebarShown && !verticalBar ? .sharedBar : nil)
                     }
                 }
                 #if WONDER_DIAGNOSTICS
                 .background { DuoGeometryEvidence(geometry: geometry) }
-                .onChange(of: "wide=\(wide) bar=\(verticalBar) open=\(shell.sidebarOpen) hidden=\(wideSidebarHidden) tucked=\(tucked) pane=\(shell.companionPaneOpen) size=\(Int(geometry.size.width))x\(Int(geometry.size.height)) toolbarHidden=\(drawerOpen && !coverDrawer)", initial: true) { _, line in
+                .onChange(of: "wide=\(wide) bar=\(verticalBar) open=\(shell.sidebarOpen) hidden=\(wideSidebarHidden) tucked=\(tucked) pane=\(shell.companionPaneOpen) size=\(Int(geometry.size.width))x\(Int(geometry.size.height)) toolbarHidden=\(drawerOpen && !coverDrawer) barEpoch=\(barEpoch)", initial: true) { _, line in
                     DuoShellTrail.record(line)
                 }
                 #endif
                 .animation(wideAnimation, value: wideHidden)
+                .accessibilityHidden(shell.settingsBeside)
+                // Parked beyond the window under two-column Settings (UIKit content can outlive accessibilityHidden).
+                .offset(x: shell.settingsBeside ? -2 * geometry.size.width : 0)
                 .onChange(of: geometry.size.height < 1) { collapsed, nowCollapsed in
                     // Unfolding with the keyboard up takes the shell's height to 0 for a few frames, and the
                     // vertical bar can return from it with its items' hosts empty (measured, about half the
                     // runs). Items under a new id are hosted afresh.
                     if collapsed, !nowCollapsed { barEpoch += 1 }
+                }
+                // A rail item that UIKit moved into the bar's overflow button (the keyboard shortened the bar
+                // under it) stays there; hosted afresh under a new id, it is placed at its shortened size.
+                .onReceive(DuoRailRehost.shared.$requests.dropFirst()) { _ in if verticalBar { barEpoch += 1 } }
+                // Unfolding the Duo while the app is in the background resizes the shell before its scene is
+                // active again, and the bar can return with its items' hosts off any window: an empty rail that
+                // stayed until relaunch (measured, RAIL-STUCK-REPRO: 10 of 10). Their ids never change, so check
+                // the hosts once the scene is active and host stranded items afresh under a new id.
+                .onReceive(NotificationCenter.default.publisher(for: UIScene.didActivateNotification)) { note in
+                    let scene = note.object as? UIWindowScene
+                    for delay in [0.3, 1.2] {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                            guard verticalBar, BarItemHosts.stranded(in: scene) > 0 else { return }
+                            #if WONDER_DIAGNOSTICS
+                            DuoShellTrail.note("rehost stranded bar items after activate barEpoch=\(barEpoch + 1)")
+                            #endif
+                            barEpoch += 1
+                        }
+                    }
                 }
                 .toolbar {
                     // The one site that adds the Chats button on a phone, each form under its own id
@@ -1086,6 +1170,29 @@ struct PhoneDrawerLayout: View {
                 .toolbar(drawerOpen && !coverDrawer ? .hidden : .automatic, for: .navigationBar)
             }
         }
+        .overlay {
+            // Settings' root on the leading display and its page on the trailing one. Measured here, outside the
+            // stack: with a page pushed, the stack's root (and its geometry) reads 0×0.
+            GeometryReader { geometry in
+                let panels = CompanionPaneLayout.displayPanels(size: geometry.size, fold: DuoFold.region(in: geometry))
+                let wide = horizontalSizeClass == .regular
+                let width = SidebarCard.regularWidth(for: geometry.size, accessibilityText: typeSize.isAccessibilitySize,
+                                                     hasDisplayFold: panels != nil)
+                let tucked = wide && shell.sidebarTucked(window: geometry.size, sidebarWidth: width, hasFold: panels != nil)
+                // Two-column Settings needs Chats beside the chat and the hinge down the middle.
+                let roomy = wide && !(wideSidebarHidden || tucked) && panels?.direction == .sideBySide
+                ZStack(alignment: .topLeading) {
+                    if shell.settingsBeside, let panels {
+                        SettingsSplitOverlay(library: library, shell: shell, root: panels.chat, page: panels.pane, inlineTitles: true)
+                    }
+                }
+                .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
+                .onChange(of: roomy, initial: true) { _, roomy in
+                    if geometry.size.width > 1 { shell.settingsSplit = roomy }
+                }
+            }
+            .allowsHitTesting(shell.settingsBeside)
+        }
         .readsVerticalBar($verticalBar)
         // Pushed destinations inherit from the owning stack, not from the
         // Settings root that initiated the push.
@@ -1104,6 +1211,29 @@ struct PhoneDrawerLayout: View {
     }
 }
 
+/// Bar items whose custom-view host is in no window while their navigation bar is on screen. UIKit can leave
+/// them there after the window is resized while the scene is inactive, and does not place them again.
+@MainActor enum BarItemHosts {
+    static func stranded(in scene: UIWindowScene?) -> Int {
+        guard let scene, scene.activationState == .foregroundActive else { return 0 }
+        var count = 0
+        var queue = scene.windows.compactMap(\.rootViewController)
+        var visited = Set<ObjectIdentifier>()
+        while !queue.isEmpty, visited.count < 200 {
+            let owner = queue.removeFirst()
+            guard visited.insert(ObjectIdentifier(owner)).inserted else { continue }
+            queue += owner.children
+            if let presented = owner.presentedViewController { queue.append(presented) }
+            // Only an owner on screen whose bar is showing: a hidden bar takes its items off the window too.
+            guard owner.viewIfLoaded?.window != nil, owner.navigationController?.isNavigationBarHidden != true else { continue }
+            let navigation = owner.navigationItem
+            let groups = navigation.leadingItemGroups + navigation.centerItemGroups + navigation.trailingItemGroups
+            count += groups.flatMap(\.barButtonItems).compactMap(\.customView).filter { $0.window == nil }.count
+        }
+        return count
+    }
+}
+
 #if WONDER_DIAGNOSTICS
 /// Diagnostics builds only: `duo-shell-state.log` in the app's tmp trails the shell's posture state per change,
 /// and 1.5 s after the last change the navigation bar's views (class, frame, hidden, alpha), so a rail that went
@@ -1113,12 +1243,75 @@ struct PhoneDrawerLayout: View {
     private static var pending: Task<Void, Never>?
 
     static func record(_ line: String) {
+        installSceneObservers()
         append("\(Date().timeIntervalSince1970) \(line)\n")
         pending?.cancel()
         pending = Task { @MainActor in
             do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
             append("\(Date().timeIntervalSince1970) bars:\n" + barViews().joined(separator: "\n") + "\n")
         }
+    }
+
+    /// A line with no bar dump of its own (frequent sources: readers, rail sizing, keyboard).
+    static func note(_ line: String) {
+        installSceneObservers()
+        append("\(Date().timeIntervalSince1970) \(line)\n")
+    }
+
+    private static var observers: [NSObjectProtocol] = []
+    private static var activateDump: Task<Void, Never>?
+
+    /// Scene phase changes, and 1.5 s after each activation a bar dump with counts of empty item hosts and
+    /// overflow buttons, so a rail that comes back empty from Home names its mechanism (RAIL-STUCK-REPRO).
+    private static func installSceneObservers() {
+        guard observers.isEmpty else { return }
+        let center = NotificationCenter.default
+        let phases: [(Notification.Name, String)] = [
+            (UIScene.willDeactivateNotification, "willDeactivate"), (UIScene.didEnterBackgroundNotification, "didEnterBackground"),
+            (UIScene.willEnterForegroundNotification, "willEnterForeground"), (UIScene.didActivateNotification, "didActivate")]
+        for (name, label) in phases {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated {
+                    append("\(Date().timeIntervalSince1970) scenePhase=\(label) app=\(UIApplication.shared.applicationState.rawValue)\n")
+                    guard label == "didActivate" else { return }
+                    activateDump?.cancel()
+                    activateDump = Task { @MainActor in
+                        do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
+                        append("\(Date().timeIntervalSince1970) afterActivate \(barSummary())\nbars:\n" + barViews().joined(separator: "\n") + "\n")
+                    }
+                }
+            })
+        }
+    }
+
+    /// Per navigation item with bar items: how many items, how many custom-view hosts are empty (no subviews or a
+    /// zero frame), how many sit off any window, and any overflow item or view UIKit added.
+    static func barSummary() -> String {
+        guard let root = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+            .flatMap(\.windows).first(where: \.isKeyWindow)?.rootViewController else { return "summary: no key window" }
+        var parts: [String] = []
+        var queue = [root], visited = Set<ObjectIdentifier>()
+        while !queue.isEmpty, visited.count < 200 {
+            let owner = queue.removeFirst()
+            guard visited.insert(ObjectIdentifier(owner)).inserted else { continue }
+            queue += owner.children
+            if let presented = owner.presentedViewController { queue.append(presented) }
+            let navigation = owner.navigationItem
+            let items = (navigation.leadingItemGroups + navigation.centerItemGroups + navigation.trailingItemGroups).flatMap(\.barButtonItems)
+            guard !items.isEmpty else { continue }
+            let custom = items.compactMap(\.customView)
+            let empty = custom.filter { $0.subviews.isEmpty || $0.bounds.width < 1 || $0.bounds.height < 1 }.count
+            let offWindow = custom.filter { $0.window == nil }.count
+            let overflow = items.filter { String(describing: type(of: $0)).contains("Overflow") }.count
+            parts.append("\(String(describing: type(of: owner)).prefix(40)) items=\(items.count) custom=\(custom.count) emptyHosts=\(empty) offWindow=\(offWindow) overflowItems=\(overflow) visible=\(owner.viewIfLoaded?.window != nil)")
+        }
+        var overflowViews = 0
+        func walk(_ view: UIView) {
+            if String(describing: type(of: view)).contains("Overflow") { overflowViews += 1 }
+            for child in view.subviews { walk(child) }
+        }
+        for window in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap(\.windows) { walk(window) }
+        return "summary: overflowViews=\(overflowViews) " + parts.joined(separator: " | ")
     }
 
     private static func append(_ text: String) {
@@ -1161,12 +1354,12 @@ private struct PhoneSidebarButton: View {
         let icon = inBar || wide ? "sidebar.left" : "line.3.horizontal"
         Group {
             if inBar {
+                // The same round glass button as the horizontal bar's (HeaderGlassButton).
                 Button(action: action) {
                     Label("Chats", systemImage: icon).labelStyle(.iconOnly)
-                        .modifier(RailButtonSurface(inBar: true, selected: shown))
+                        .modifier(HeaderGlassButton())
                 }
                 .buttonStyle(.plain)
-                .environment(\.composerPillsInBar, true)
                 .accessibilityValue(shown ? "Open" : "Closed")
                 .accessibilityAddTraits(shown ? .isSelected : [])
             } else {
@@ -1483,7 +1676,7 @@ struct ConnectionLifecycle: View {
                 model.releaseUnderMemoryPressure()
                 model.imagePreviews.removeCachedImages()
                 GrowingReplies.removeAll()
-                Task { await NativeReplyCache.shared.removeAll(); await HTMLVisualCache.shared.removeAll() }
+                Task { await HTMLPageCache.shared.removeAll() }
             }
             // Inactive (Control Center, Notification Center, the app switcher)
             // keeps this running; only the background stops it. A return from
@@ -1499,8 +1692,6 @@ struct ConnectionLifecycle: View {
                 await model.projects.refresh()
                 // The sidebar marks threads waiting on the owner, with no chat open.
                 await model.loadAttention()
-                // After renewal: a composer that loaded before it may have no models.
-                await model.projects.loadOptions()
                 // A safety refresh: every 30 s while the Mac's event stream is
                 // down, every 2 min while it is open (it carries the changes).
                 // While the computer is out of reach, the connection's recovery
@@ -1509,7 +1700,7 @@ struct ConnectionLifecycle: View {
                 while !Task.isCancelled {
                     do { try await Task.sleep(for: .seconds(30)) } catch { return }
                     if model.awaitingReconnect { continue }
-                    if model.eventStreamLive, ContinuousClock.now - lastRefresh < .seconds(120) { continue }
+                    if model.t3Live, ContinuousClock.now - lastRefresh < .seconds(120) { continue }
                     lastRefresh = ContinuousClock.now
                     // Reads the Project catalog too (once: its list refresh owns it).
                     await model.loadChats(force: true)
@@ -1559,8 +1750,24 @@ private struct ShellMain: View {
     private func model(_ host: String) -> ConnectionModel? {
         library.saved.connections.first { $0.credential.hostInstallationId == host }.map { library.model(for: $0) }
     }
+    @ObservedObject private var hostUpdates = HostUpdateRegistry.shared
+    /// The computer whose Cupola predates T3, when it owns what this column
+    /// shows: the open chat's computer, or for New chat every paired one.
+    private var olderComputer: ConnectionModel? {
+        switch shell.route {
+        case .conversation(let host, _):
+            return hostUpdates.older(host) ? model(host) : nil
+        case .newChat:
+            let paired = library.paired
+            guard let first = paired.first, paired.allSatisfy({ hostUpdates.older($0.credential.hostInstallationId) }) else { return nil }
+            return library.model(for: first)
+        }
+    }
     var body: some View {
         Group {
+            if let older = olderComputer {
+                CupolaUpdateView(model: older)
+            } else {
             switch shell.route {
             case .newChat:
                 NewChatView(library: library, shell: shell, keepsComposerAtBottom: adaptsToDisplayBars)
@@ -1570,8 +1777,9 @@ private struct ShellMain: View {
                     ShellConversation(model: model, projects: model.projects, chatID: id,
                                       openConversation: { shell.open(host: host, conversation: $0) },
                                       pairAgain: { pairing = true },
-                                      showArchivedThreads: { shell.show(.archivedThreads(host: host, project: $0)) }, backToChats: { shell.route = .newChat; shell.showChats() })
+                                      backToChats: { shell.route = .newChat; shell.showChats() })
                         .environment(\.pairedComputerCount, library.saved.connections.count)
+                        .environment(\.pairComputerAgain, { pairing = true })
                         .id(shell.route)
                 } else {
                     ContentUnavailableView {
@@ -1583,6 +1791,7 @@ private struct ShellMain: View {
                             .accessibilityIdentifier("chat-unavailable-pair-again")
                     }
                 }
+            }
             }
         }
         .sheet(isPresented: $pairing) { PairComputerView(model: library.pairingModel()) }
@@ -1628,7 +1837,12 @@ private struct ShellMain: View {
         .navigationBarTitleDisplayMode(.inline)
         // Each page is its own screen: another computer's Automations or another
         // Project's archive replaces the one shown instead of inheriting its state.
-        .navigationDestination(item: $shell.page) { page in pageView(page).id(page) }
+        // Two-column Settings is its own overlay with its own stack (SettingsSplitOverlay): Settings is not
+        // pushed here while it shows, and the push returns if the layout loses room for it.
+        .navigationDestination(item: Binding(get: { shell.settingsBeside ? nil : shell.page }, set: { page in
+            if page == nil, shell.settingsBeside { return }
+            shell.page = page
+        })) { page in pageView(page).id(page) }
         .onChange(of: shell.sidebarOpen) { _, open in
             guard !open, shell.page == nil else { return }
             if compactIPadWindow { compactChatsFocused = true }
@@ -1642,7 +1856,8 @@ private struct ShellMain: View {
         case .usage:
             UsageView(library: library)
         case .settings:
-            ConnectionsView(library: library, backToChats: adaptsToDisplayBars ? { shell.page = nil } : nil)
+            ConnectionsView(library: library, searchFocusRequest: shell.settingsSearchFocus,
+                            backToChats: adaptsToDisplayBars ? { shell.page = nil } : nil)
         case .automations:
             AutomationsView(models: library.saved.connections.map { library.model(for: $0) }.filter { $0.projects.supportsProjects != false }) { shell.open(host: $0, conversation: $1) }
         case .addProject(let host) where DemoMode.isDemo(host: host), .projectSettings(let host, _) where DemoMode.isDemo(host: host):
@@ -1659,10 +1874,6 @@ private struct ShellMain: View {
                 ProjectEditorView(model: model, library: model.projects, project: summary, embedded: true) { _ in
                     if shell.page == page { shell.page = nil }
                 }
-            } else { pageUnavailable }
-        case .archivedThreads(let host, let project):
-            if let model = model(host), let summary = model.projects.project(project) {
-                ArchivedThreadsView(model: model, library: model.projects, projectID: project, projectName: summary.name, embedded: true)
             } else { pageUnavailable }
         case .manageProjects:
             ManageProjectsView(models: library.saved.connections.map { library.model(for: $0) }, embedded: true)
@@ -1685,8 +1896,6 @@ private struct ShellConversation: View {
     let openConversation: (String) -> Void
     /// Opens pairing for a computer that stopped accepting this device.
     let pairAgain: () -> Void
-    /// Opens a Project's Archived threads.
-    var showArchivedThreads: ((String) -> Void)? = nil
     var backToChats: () -> Void
     @State private var unavailable = false
     @State private var archived = false
@@ -1702,11 +1911,27 @@ private struct ShellConversation: View {
                 if let rescue = model.rescue {
                     RescueOfflineView(model: model, notice: rescue) { Task { await model.check(renew: true); await resolve() } }
                 } else {
-                    // The computer reconnects on its own; this opens the chat once it answers.
+                    // Why, in one sentence, and its one action. The computer is tried again
+                    // by itself; this opens the chat once it answers.
+                    let away = model.away
                     ContentUnavailableView {
-                        Label("\(model.macName) is offline", systemImage: "wifi.slash")
+                        Label(model.awaySentence ?? "\(model.macName) is offline.", systemImage: "desktopcomputer.trianglebadge.exclamationmark")
+                            .font(.title3.bold())
+                            .accessibilityIdentifier("chat-offline")
+                    } actions: {
+                        switch away?.action {
+                        case .tryAgain?:
+                            Button("Try again") { Task { await model.check(renew: true, userInitiated: true); await resolve() } }
+                                .buttonStyle(.wonderProminent)
+                                .disabled(model.checkingConnection)
+                                .accessibilityIdentifier("chat-offline-try-again")
+                        case .pairAgain?:
+                            Button("Pair again", action: pairAgain)
+                                .buttonStyle(.wonderProminent)
+                                .accessibilityIdentifier("chat-offline-pair-again")
+                        case nil: EmptyView()
+                        }
                     }
-                    .accessibilityIdentifier("chat-offline")
                 }
             } else if !archived, !model.accessEnded, !projects.unavailable.contains(chatID),
                let detail = projects.details[chatID], detail.isArchived != true {
@@ -1802,10 +2027,6 @@ private struct ShellConversation: View {
                             .disabled(model.macConnected != true || model.accessEnded)
                             .accessibilityIdentifier("archived-chat-restore")
                     }
-                    if let project = detail?.projectId, let showArchivedThreads, projects.supportsArchiveList {
-                        Button("Archived chats") { showArchivedThreads(project) }
-                            .accessibilityIdentifier("archived-chat-list")
-                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1813,8 +2034,8 @@ private struct ShellConversation: View {
         }
     }
 
-    /// Archive from the chat's own menu, where its computer can archive it;
-    /// the menu asks first when the owner chose "Confirm before archiving".
+    /// Archive from the chat's own menu, where its computer can archive it.
+    /// It acts at once: the chat stays on screen as archived, with Restore.
     private func archiveAction(_ detail: ProjectConversationDetail) -> (() async throws -> Void)? {
         guard projects.canArchive(detail) else { return nil }
         return { try await archiveHere() }
@@ -1835,7 +2056,7 @@ private struct ShellConversation: View {
             try await projects.unarchive(conversation: chatID)
             guard scope == model.assignmentScope else { return }
             guard projects.details[chatID]?.isArchived != true else {
-                restoreFailure = "\(model.macName) still has this chat archived. Try again from Archived chats."
+                restoreFailure = "\(model.macName) still has this chat archived. Try again from Settings › Archive."
                 return
             }
             archived = false
@@ -1945,12 +2166,28 @@ struct SidebarView: View {
     @State private var failure: String?
     @State private var addingComputer = false
     @State private var renaming: ThreadTarget?
-    @StateObject private var archiveSelection = ThreadArchiveSelection()
-    @State private var confirmingArchive = false
-    /// One thread waiting for "Confirm before archiving".
-    @State private var confirmingThreadArchive: ThreadTarget?
-    @AppStorage(ActionConfirmation.archiveKey) private var confirmArchive = ActionConfirmation.archiveDefault
-    /// Undo for the last archive or hide, shown where Settings sits.
+    /// The open Settled shelves (`SidebarProjection.chatsShelf` or a Project's
+    /// expansion key), remembered across launches; closed until opened, as T3's.
+    @AppStorage("sidebar.settledExpanded") private var settledStorage = ""
+    private var settledExpanded: Set<String> {
+        #if WONDER_DIAGNOSTICS
+        if ProcessInfo.processInfo.arguments.contains("-diagnostics-sidebar-settled-open") {
+            return Set(presenter.rows.compactMap { row -> String? in
+                if case .settledHeader(let scope, _, _) = row { return scope }
+                if case .snoozedHeader(let scope, _, _) = row { return SidebarProjection.snoozedKey(scope) }
+                return nil
+            })
+                .union([SidebarProjection.chatsShelf, SidebarProjection.snoozedKey(SidebarProjection.chatsShelf)]).union(Set(settledStorage.split(separator: "\n").map(String.init)))
+        }
+        #endif
+        return Set(settledStorage.split(separator: "\n").map(String.init))
+    }
+    private func setSettledExpanded(_ scope: String, _ value: Bool) {
+        var next = Set(settledStorage.split(separator: "\n").map(String.init))
+        if value { next.insert(scope) } else { next.remove(scope) }
+        settledStorage = next.sorted().joined(separator: "\n")
+    }
+    /// Undo for the last settle or hide, shown where Settings sits.
     @StateObject private var undoState = SidebarUndoState()
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
 
@@ -1991,11 +2228,10 @@ struct SidebarView: View {
         SidebarPresenter.Inputs(models: library.saved.connections.map { ObjectIdentifier(library.model(for: $0)) },
                                 visibleHosts: library.saved.selectedHostIDs, search: search, layout: layout,
                                 isVisible: isVisible && scenePhase == .active, reduceMotion: sidebarReduceMotion, expanded: expanded,
+                                settledExpanded: settledExpanded,
                                 selection: shell.route, expansionInitialized: hasInitializedExpansion)
     }
-    private func model(_ host: String) -> ConnectionModel? {
-        library.saved.connections.first { $0.credential.hostInstallationId == host }.map { library.model(for: $0) }
-    }
+    private func model(_ host: String) -> ConnectionModel? { library.model(host: host) }
 
     private func headerIcon(_ systemName: String) -> some View {
         Image(systemName: systemName).font(.body.weight(.medium)).frame(minWidth: 44, minHeight: 44)
@@ -2019,67 +2255,58 @@ struct SidebarView: View {
                     .disabled(hosts.isEmpty)
             }
         }
-        .disabled(archiveSelection.isSelecting)
         .accessibilityLabel("Add Project")
         .accessibilityIdentifier("sidebar-add-project")
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            if archiveSelection.isSelecting {
-                selectionToolbar
-                    .padding(.horizontal, 20).padding(.top, 6)
-                    .modifier(DisplayHeaderCorners(enabled: avoidsDisplayCorners))
-            } else {
+            HStack(spacing: 4) {
+                // The same in Projects and Chats: Cupola's icon, then New chat and Add Project.
                 HStack(spacing: 4) {
-                    // The same in By Project and All Chats: Cupola's icon, then New chat and Add Project.
-                    HStack(spacing: 4) {
-                        CupolaMark()
-                            .accessibilityFocused($headingFocused)
-                            .padding(.trailing, 4)
-                        if library.isDemo { DemoBadge().accessibilityLabel("Demo computer") }
-                        Button { shell.newChat() } label: { headerIcon("square.and.pencil") }
-                            .disabled(library.saved.connections.isEmpty)
-                            .accessibilityLabel("New chat")
-                            .accessibilityIdentifier("sidebar-new-chat")
-                        addProjectButton
-                    }
-                    // One menu arranges the list, like T3 Code's thread list options.
-                    Menu {
-                        Button("Select chats", systemImage: "checkmark.circle") { archiveSelection.begin() }
-                            .disabled(busyThread != nil || !presenter.rows.contains { archiveTarget($0) != nil })
-                            .accessibilityIdentifier("threads-select")
-                        Section("View") {
-                            Picker("View", selection: $layoutStorage) {
-                                ForEach(SidebarLayout.allCases) { option in
-                                    Text(option.title).tag(option.rawValue)
-                                        .accessibilityIdentifier("sidebar-layout:" + option.rawValue)
-                                }
-                            }
-                            .pickerStyle(.inline).labelsHidden()
-                        }
-                        // Hidden Projects come back from here, not only from Settings.
-                        if !presenter.projectHosts.isEmpty {
-                            Section {
-                                Button("Manage Projects", systemImage: "folder") { shell.show(.manageProjects) }
-                                    .accessibilityIdentifier("sidebar-manage-projects")
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis.circle").font(.body).frame(minWidth: 44, minHeight: 44)
-                    }
-                    .accessibilityLabel("Chat list options")
-                    .accessibilityValue(layout.title)
-                    .accessibilityIdentifier("sidebar-session-filter")
-                    AttentionInboxEntry(library: library, shell: shell)
-                    // Icons sit at one even gap from the left edge; the slack goes to the right.
-                    Spacer(minLength: 0)
+                    CupolaMark()
+                        .accessibilityFocused($headingFocused)
+                        .padding(.trailing, 4)
+                    if library.isDemo { DemoBadge().accessibilityLabel("Demo computer") }
+                    Button { shell.newChat() } label: { headerIcon("square.and.pencil") }
+                        .disabled(library.saved.connections.isEmpty)
+                        .accessibilityLabel("New chat")
+                        .accessibilityIdentifier("sidebar-new-chat")
+                    addProjectButton
                 }
-                .padding(.horizontal, 20).padding(.top, 6)
-                .modifier(DisplayHeaderCorners(enabled: avoidsDisplayCorners))
+                // One menu arranges the list: Projects or Chats, remembered.
+                Menu {
+                    Section("View") {
+                        Picker("View", selection: $layoutStorage) {
+                            ForEach(SidebarLayout.allCases) { option in
+                                Text(option.title).tag(option.rawValue)
+                                    .accessibilityIdentifier("sidebar-layout:" + option.rawValue)
+                            }
+                        }
+                        .pickerStyle(.inline).labelsHidden()
+                    }
+                    // Hidden Projects come back from here, not only from Settings.
+                    if !presenter.projectHosts.isEmpty {
+                        Section {
+                            Button("Manage Projects", systemImage: "folder.badge.gearshape") { shell.show(.manageProjects) }
+                                .accessibilityIdentifier("sidebar-menu-manage-projects")
+                        }
+                    }
+                } label: { headerIcon("ellipsis.circle") }
+                .accessibilityLabel("Chat list options")
+                .accessibilityValue(layout.title)
+                .accessibilityIdentifier("sidebar-session-filter")
+                AttentionInboxEntry(library: library, shell: shell)
+                // Icons sit at one even gap from the left edge; the slack goes to the right.
+                Spacer(minLength: 0)
             }
+            // Like the rows' icons, these stop growing at AX1: at the largest text sizes the
+            // icons no longer fit the folded Duo's width and ran under its vertical bar.
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            .padding(.horizontal, 20).padding(.top, 6)
+            .modifier(DisplayHeaderCorners(enabled: avoidsDisplayCorners))
             // The waiting requests drop in under the bell, in the sidebar's own surface, above Search.
-            if shell.attentionPresented && !archiveSelection.isSelecting {
+            if shell.attentionPresented {
                 AttentionInboxView(library: library, shell: shell)
             }
             HStack(spacing: 8) {
@@ -2096,8 +2323,14 @@ struct SidebarView: View {
             }
             .padding(.horizontal, 12).frame(minHeight: 40)
             .background(theme.field, in: RoundedRectangle(cornerRadius: 10))
-            .padding(.horizontal, 16).padding(.vertical, 8)
+            .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 6)
             if !presenter.pills.isEmpty { filterPills }
+            // "Moving your chats… n of m" while a computer moves the previous host's chats; the list stays usable.
+            ForEach(library.saved.connections, id: \.credential.hostInstallationId) { saved in
+                let model = library.model(for: saved)
+                HostUpgradeLine(state: model.hostUpgrade, computer: library.saved.connections.count > 1 ? model.macName : nil)
+                OlderHostLine(host: saved.credential.hostInstallationId, computer: model.macName)
+            }
             if let filterFailure = library.filterFailure {
                 // Choosing a computer again retries; the next saved choice clears this.
                 Text(filterFailure).font(.caption).foregroundStyle(.secondary)
@@ -2114,9 +2347,11 @@ struct SidebarView: View {
                     .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 4, trailing: 20))
                 }
                 ForEach(presenter.rows) { row in
-                    SidebarRowView(row: row) { AnyView(rowView($0)) }
-                        .moveDisabled(row.orderItem == nil || archiveSelection.isSelecting)
-                        .modifier(ClearRowBackground(row: row))
+                    SidebarRowView(row: row, inputs: threadRowInputs(row)) { AnyView(rowView($0)) }
+                        .equatable()
+                        .moveDisabled(row.orderItem == nil)
+                        .modifier(SidebarRowTraits(row: row, dragProvider: sidebarDragProvider))
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) { settleSwipe(row) }
                         .listRowSeparator(.hidden)
                         .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
                 }
@@ -2150,6 +2385,7 @@ struct SidebarView: View {
             .scrollContentBackground(.hidden)
             .environment(\.defaultMinListRowHeight, 40)
             .refreshable {
+                presenter.forgetShownChats()
                 await withTaskGroup(of: Void.self) { group in
                     for saved in library.saved.connections where library.saved.includes(saved.credential.hostInstallationId) {
                         let model = library.model(for: saved)
@@ -2159,24 +2395,12 @@ struct SidebarView: View {
                     }
                 }
             }
-            .confirmationDialog("Archive “\(confirmingThreadArchive?.thread.title ?? "chat")”?", isPresented: Binding(
-                get: { confirmingThreadArchive != nil }, set: { if !$0 { confirmingThreadArchive = nil } }),
-                titleVisibility: .visible, presenting: confirmingThreadArchive) { target in
-                Button("Archive", role: .destructive) { archive(target.host, target.project, target.thread) }
-                    .accessibilityIdentifier("archive-thread-confirm")
-            } message: { target in
-                Text(target.thread.family == .codex // provider identity: names the Codex app consequence
-                     ? "It will also be archived in the Codex app when it uses your computer’s account. You can restore it from Archived chats."
-                     : "It will be archived in Cupola only. You can restore it from Archived chats.")
-            }
             .alert("Rename chat", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
                 TextField("Title", text: $renameText)
                 Button("Rename") { if let target = renaming { rename(target) } }
                 Button("Cancel", role: .cancel) {}
             }
-            if archiveSelection.isSelecting || archiveSelection.notice != nil {
-                archiveSelectionBar
-            } else if let undo = undoState.notice {
+            if let undo = undoState.notice {
                 undoBar(undo)
             } else {
                 HStack(spacing: 0) {
@@ -2196,6 +2420,8 @@ struct SidebarView: View {
                     .accessibilityIdentifier("sidebar-settings")
                     Spacer(minLength: 0)
                 }
+                // Fixed 44 pt buttons: an uncapped symbol outgrew them and Usage drew over Settings.
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .padding(.horizontal, 12).padding(.bottom, 4)
             }
         }
@@ -2218,20 +2444,8 @@ struct SidebarView: View {
             try? await Task.sleep(for: .seconds(SidebarUndo.visibleSeconds))
             if !Task.isCancelled { undoState.expire(shown.id) }
         }
-        .task(id: archiveSelection.requestID) {
-            await archiveSelection.run(resolve: model) { target in
-                if shell.selectedConversation?.host == target.host,
-                   shell.selectedConversation?.id == target.thread.conversationId { shell.route = .newChat }
-            }
-        }
         // Computers no longer collapse as groups; drop the retired saved choice.
         .task { UserDefaults.standard.removeObject(forKey: "sidebar.collapsedHosts") }
-        #if WONDER_DIAGNOSTICS
-        .task {
-            // Preview captures of the header while choosing chats need no long press.
-            if ProcessInfo.processInfo.arguments.contains("-diagnostics-sidebar-selecting") { archiveSelection.begin() }
-        }
-        #endif
         .alert("Couldn’t complete that", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("OK") { failure = nil }
         } message: { Text(failure ?? "") }
@@ -2252,12 +2466,28 @@ struct SidebarView: View {
             expansionInitialized = true
             setExpanded(key, true)
         }
+        // The open chat's folder opens when the chat changes Project (a chat just
+        // created, one opened from Search or a notification). Closing the folder
+        // afterwards sticks until another Project's chat is opened.
+        .onChange(of: presenter.selectedProject) { _, key in
+            #if WONDER_DIAGNOSTICS
+            if diagnosticPinFixture != nil { return }
+            #endif
+            if let key, !expanded.contains(key) { setExpanded(key, true) }
+        }
         .onChange(of: shell.sidebarOpen) { _, open in headingFocused = open }
         // After this update: opening the phone drawer first puts the keyboard away.
         .onChange(of: shell.searchRequest) { Task { @MainActor in searchFocused = true } }
         #if WONDER_DIAGNOSTICS
         .onChange(of: isVisible && presenter.hasResults, initial: true) { _, ready in
             if ready { DiagnosticPerformanceRun.chatsReady() }
+        }
+        // The Chats list has rows to show (from the phone's saved copy or the computer), drawer open or not.
+        .onChange(of: presenter.hasResults, initial: true) { _, ready in
+            if ready { LatencyHops.launched("perf.launch.chatsReady", count: presenter.rows.count) }
+        }
+        .onChange(of: isVisible && presenter.hasResults, initial: true) { _, shown in
+            if shown { LatencyHops.end("sidebar", as: "perf.sidebar.rows", count: presenter.rows.count) }
         }
         .onAppear {
             // The threads-notice scenario starts from its project expanded, whatever was remembered.
@@ -2268,14 +2498,23 @@ struct SidebarView: View {
             }
             // Scenarios start By Project unless they choose a view themselves, so
             // one that stopped in All Chats can't change the next one's list.
-            if arguments.contains("-diagnostics-sidebar-all-chats") { layoutStorage = SidebarLayout.allChats.rawValue }
+            // `-diagnostics-keep-sidebar-layout`: a relaunch that checks the choice survives.
+            if arguments.contains("-diagnostics-keep-sidebar-layout") {}
+            else if arguments.contains("-diagnostics-sidebar-all-chats") { layoutStorage = SidebarLayout.allChats.rawValue }
             else if arguments.contains(where: { $0.hasPrefix("-diagnostics-") }) { layoutStorage = SidebarLayout.byProject.rawValue }
             if DiagnosticSubagentFixture.chatOpenFailureFixture {
                 search = ""
             }
-            if DiagnosticSubagentFixture.bulkArchiveFixture {
-                expandedStorage = SidebarProjection.expansionKey(host: DiagnosticSubagentFixture.hostID, project: "read-project")
-                search = ""
+            // A scripted T3 scenario starts as a first launch does, with its newest Project open:
+            // the open Projects an earlier scenario left (saved when the app went to the
+            // background) would leave its own chats folded away. Once per launch, so a
+            // Project opened or closed during the scenario stays that way.
+            if DiagnosticT3Fixture.requested, !DiagnosticT3Fixture.expansionForgotten {
+                DiagnosticT3Fixture.expansionForgotten = true
+                expandedStorage = ""
+                expansionInitialized = false
+                // The same for a Settled shelf an earlier scenario left open.
+                settledStorage = ""
             }
             if ["-diagnostics-project-threads-partial", "-diagnostics-project-threads-slow", "-diagnostics-project-threads-down"]
                 .contains(where: arguments.contains) || DiagnosticSubagentFixture.sidebarStatusFixture {
@@ -2340,6 +2579,12 @@ struct SidebarView: View {
                     .font(.footnote).foregroundStyle(theme.secondaryText)
                     .padding(.horizontal, 8).padding(.vertical, 4)
                     .accessibilityIdentifier("sidebar-message-search-partial")
+            }
+            if host.page.limitReached == true {
+                Text("Showing the 50 best matches. Add words to narrow the search.")
+                    .font(.footnote).foregroundStyle(theme.secondaryText)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .accessibilityIdentifier("sidebar-message-search-limit")
             }
             if host.page.nextCursor != nil {
                 Button {
@@ -2462,7 +2707,7 @@ struct SidebarView: View {
         .background(theme.sidebar)
     }
 
-    /// Reverses the last archive or hide. A failure keeps the notice, says why,
+    /// Reverses the last settle or hide. A failure keeps the notice, says why,
     /// and leaves Undo there to try again.
     private func performUndo(_ undo: SidebarUndo) {
         guard let model = model(undo.host) else { return }
@@ -2471,122 +2716,6 @@ struct SidebarView: View {
             let message = await undoState.undo(in: model.projects)
             guard scope == model.assignmentScope, let message else { return }
             failure = message
-        }
-    }
-
-    private var archiveSelectionBar: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let notice = archiveSelection.notice {
-                Text(notice).font(.subheadline).accessibilityIdentifier("threads-archive-result")
-            }
-            if !archiveSelection.failures.isEmpty {
-                DisclosureGroup {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(archiveSelection.failures) { failure in
-                                Text(failure.target.thread.title + ": " + failure.message)
-                                    .font(.caption).frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        }
-                    }.frame(maxHeight: 120)
-                } label: {
-                    Text("Details").frame(minHeight: 44)
-                }.font(.subheadline).accessibilityIdentifier("threads-archive-failures")
-            }
-            // Cancel lives in the selection toolbar at the top; "Done" only closes a finished result.
-            HStack {
-                if !archiveSelection.isSelecting { archiveCancel }
-                Spacer()
-                archiveAction
-            }
-        }
-        .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 4)
-        .background(theme.sidebar)
-    }
-
-    private var archiveCountDescription: String {
-        let count = archiveSelection.selected.count
-        return "\(count) " + (count == 1 ? "chat" : "chats")
-    }
-
-    /// Choosing chats swaps the icon row for one line: Cancel, how many are chosen, Select All.
-    private var selectionToolbar: some View {
-        let count = archiveSelection.selected.count
-        let cancel = Button("Cancel") { archiveSelection.cancel() }
-            .lineLimit(1).fixedSize()
-            .frame(minHeight: 44)
-            .disabled(archiveSelection.isArchiving)
-            .accessibilityIdentifier("threads-selection-cancel")
-        let selectAll = Button("Select All") { archiveSelection.selectAll(selectableArchiveTargets()) }
-            .lineLimit(1).fixedSize()
-            .frame(minHeight: 44)
-            .disabled(archiveSelection.isArchiving)
-            .accessibilityHint("Selects the loaded chats in this list")
-            .accessibilityIdentifier("threads-select-all")
-        let label = Text("\(count) selected").font(.subheadline.weight(.semibold)).monospacedDigit()
-            .accessibilityIdentifier("threads-selection-count")
-        // At accessibility text sizes the three no longer fit one line: the count sits above the buttons.
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
-                cancel
-                label.lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity)
-                selectAll
-            }
-            VStack(spacing: 0) {
-                label
-                HStack { cancel; Spacer(minLength: 8); selectAll }
-            }
-        }
-    }
-
-    private var archiveCancel: some View {
-        Button(archiveSelection.isSelecting ? "Cancel" : "Done") { archiveSelection.cancel() }
-            .disabled(archiveSelection.isArchiving)
-            .frame(minWidth: 44, maxWidth: typeSize.isAccessibilitySize ? .infinity : nil, minHeight: 44, alignment: .leading)
-            .accessibilityIdentifier("threads-selection-cancel")
-    }
-
-    @ViewBuilder private var archiveAction: some View {
-        if archiveSelection.isArchiving {
-            ProgressView("Archiving…").font(.subheadline)
-                .accessibilityIdentifier("threads-archiving")
-        } else if archiveSelection.isSelecting {
-            Button(archiveSelection.failures.isEmpty ? "Archive \(archiveSelection.selected.count)" : "Try again") {
-                confirmingArchive = true
-            }
-            .disabled(archiveSelection.selected.isEmpty)
-            .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : nil, minHeight: 44, alignment: .leading)
-            .fontWeight(.semibold)
-            .accessibilityLabel(archiveSelection.failures.isEmpty ? "Archive \(archiveCountDescription)" : "Try archiving \(archiveCountDescription) again")
-            .accessibilityIdentifier("threads-archive")
-            .confirmationDialog("Archive \(archiveCountDescription)?", isPresented: $confirmingArchive, titleVisibility: .visible) {
-                Button("Archive \(archiveSelection.selected.count)", role: .destructive) { archiveSelection.requestArchive() }
-                    .accessibilityIdentifier("threads-archive-confirm")
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text(archiveSelection.selected.contains { $0.thread.family == .codex } // provider identity: names the Codex app consequence
-                     ? "Codex chats will also be archived in the Codex app when they use your computer’s account. Other chats are archived in Cupola only. You can restore chats from Archived chats."
-                     : "These chats will be archived in Cupola only. You can restore them from Archived chats.")
-            }
-        }
-    }
-
-    private func archiveTarget(_ host: String, _ project: String, _ thread: ProjectThreadSummary) -> ThreadArchiveSelection.Target? {
-        guard let model = model(host), model.projects.canArchive(thread) else { return nil }
-        return ThreadArchiveSelection.Target(host: host, scope: model.assignmentScope, project: project, thread: thread)
-    }
-
-    private func selectableArchiveTargets() -> [ThreadArchiveSelection.Target] {
-        presenter.rows.compactMap { archiveTarget($0) }
-    }
-
-    private func archiveTarget(_ row: SidebarRow) -> ThreadArchiveSelection.Target? {
-        switch row {
-        case .pinned(let host, let project, _, _, let thread, _),
-             .thread(let host, let project, let thread, _),
-             .chat(let host, let project, _, let thread, _):
-            return archiveTarget(host, project, thread)
-        default: return nil
         }
     }
 
@@ -2629,22 +2758,52 @@ struct SidebarView: View {
             sectionTitle("Pinned")
         case .projectsHeader:
             sectionTitle("Projects")
+        case .settledHeader(let scope, let count, let isExpanded):
+            shelfHeader("Settled", scope: scope, key: scope, count: count, isExpanded: isExpanded, id: "settled-shelf:")
+        case .snoozedHeader(let scope, let count, let isExpanded):
+            shelfHeader("Snoozed", scope: scope, key: SidebarProjection.snoozedKey(scope), count: count, isExpanded: isExpanded, id: "snoozed-shelf:")
+        case .moreSettled(let scope, let hidden, let isLoading, let failed):
+            Button { presenter.showMoreSettled(scope) } label: {
+                HStack(spacing: 8) {
+                    Text(failed ? "Older settled chats couldn’t load. Try again" : "Show more (\(hidden) settled hidden)")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    if isLoading { ProgressView().controlSize(.small) }
+                }
+                .padding(.leading, scope == SidebarProjection.chatsShelf ? 4 : childIndent)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }.buttonStyle(.plain)
+                .disabled(isLoading)
+                .accessibilityLabel(isLoading ? "Loading older settled chats" : failed ? "Older settled chats couldn’t load. Try again"
+                                    : "Show more, \(hidden) settled hidden")
+                .accessibilityIdentifier("settled-more:" + scope)
+                // Scrolling to the end of an open shelf reads on, as T3's shelf does;
+                // a failed read waits for a tap.
+                .task(id: hidden) { if !failed && !isLoading { presenter.showMoreSettled(scope) } }
         case .pinned(let host, let projectID, _, _, let thread, let isSelected),
              .thread(let host, let projectID, let thread, let isSelected),
-             .chat(let host, let projectID, _, let thread, let isSelected):
+             .chat(let host, let projectID, _, let thread, let isSelected),
+             .settled(let host, let projectID, _, _, let thread, let isSelected),
+             .snoozed(let host, let projectID, _, _, let thread, let isSelected):
             // All placements share this branch as well as the model identity;
             // changing only the ID would still replace the row's inner view.
             let placement = threadPlacement(row)
             threadRow(host: host, projectID: projectID, thread: thread, isSelected: isSelected, reorderRow: row,
                       subtitle: placement.subtitle, leading: placement.leading, prefix: placement.prefix)
-                // Keep the moving cell above the headers it crosses.
-                .zIndex(1)
         case .hostNotice(let host, let name, let kind):
             switch kind {
             case .pairAgain:
-                hostNotice("Pair \(name) again to open its chats.", action: "Pair again", id: "sidebar-pair-again:" + host) {
+                hostNotice(model(host)?.awaySentence ?? "Pair \(name) again to open its chats.", action: "Pair again",
+                           id: "sidebar-pair-again:" + host) {
                     addingComputer = true
                 }
+            case .away(let message):
+                // No button: the computer is tried again by itself, and pulling down tries it now.
+                Text(message).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                    .padding(.horizontal, 4)
+                    .accessibilityIdentifier("sidebar-away:" + host)
             case .rescue(let notice):
                 if let model = model(host) {
                     RescueNoticeView(model: model, notice: notice, place: "sidebar")
@@ -2706,7 +2865,7 @@ struct SidebarView: View {
             }.buttonStyle(.plain).disabled(isLoading)
                 .accessibilityIdentifier("chats-more:" + host)
         case .moreThreads(let host, let projectID, let isLoading):
-            Button { model(host)?.projects.loadThreads(projectID, more: true) } label: {
+            Button { presenter.loadMoreThreads(host: host, project: projectID) } label: {
                 HStack { Text("Show more"); if isLoading { ProgressView().controlSize(.small) } }
                     .font(.subheadline).foregroundStyle(.secondary).padding(.leading, childIndent)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -2731,7 +2890,6 @@ struct SidebarView: View {
             Button("Add Project") { shell.show(.addProject(host: host)) }
                 .font(.caption.weight(.semibold)).buttonStyle(.borderless)
                 .frame(minHeight: 44)
-                .disabled(archiveSelection.isSelecting)
                 .accessibilityLabel("Add Project to \(presenter.computerNames[host] ?? "this computer")")
                 .accessibilityIdentifier("sidebar-no-projects-add:" + host)
         }
@@ -2838,7 +2996,7 @@ struct SidebarView: View {
             .buttonStyle(.plain)
             .accessibilityHint("Starts a new chat in this Project")
             .accessibilityIdentifier("project-row:" + project.id)
-            .modifier(SidebarMoveActions(row: .project(hostID: host, project: project, isExpanded: isExpanded, isSelected: isSelected), presenter: presenter, enabled: !archiveSelection.isSelecting))
+            .modifier(SidebarMoveActions(row: .project(hostID: host, project: project, isExpanded: isExpanded, isSelected: isSelected), presenter: presenter, enabled: true))
             .contextMenu {
                 Button(project.isPinned ? "Unpin" : "Pin", systemImage: project.isPinned ? "pin.slash" : "pin") {
                     Task { await update(host, project, ["isPinned": !project.isPinned]) }
@@ -2851,21 +3009,15 @@ struct SidebarView: View {
                     }
                     .accessibilityIdentifier("copy-project-folder")
                 }
-                if model(host)?.projects.supportsArchiveList == true {
-                    Button("Archived chats", systemImage: "archivebox") {
-                        shell.show(.archivedThreads(host: host, project: project.id))
-                    }
-                    .accessibilityIdentifier("project-archived-threads")
-                }
                 Button("Hide from sidebar", systemImage: "eye.slash") {
                     hide(host, project)
                 }
                 .accessibilityIdentifier("hide-project")
+                // Hidden Projects come back from here, not only from Settings.
+                Button("Manage Projects", systemImage: "folder.badge.gearshape") { shell.show(.manageProjects) }
+                    .accessibilityIdentifier("sidebar-manage-projects")
             }
         }
-        .itemProvider { archiveSelection.isSelecting ? nil : sidebarDragProvider() }
-        .listRowBackground(selectionFill(isSelected, theme: theme))
-
     }
 
     /// A narrow phone leaves a wider gap before a thread's status than a
@@ -2878,8 +3030,28 @@ struct SidebarView: View {
     /// The unread and needs-you dots share one size, scaled with the text.
     @ScaledMetric(relativeTo: .body) private var scaledStatusDot: CGFloat = 9
     private var statusDot: CGFloat { min(scaledStatusDot, 14) }
+    /// The unread marker is a smaller accent dot than the needs-you dot.
+    private var unreadDot: CGFloat { statusDot * 0.67 }
     /// The small spinner is drawn for the default text size; this scales it with Dynamic Type.
     private var spinnerScale: CGFloat { statusSlot / 20 }
+
+    /// What `threadRow` reads besides the row; nil for a row that is not a chat.
+    private func threadRowInputs(_ row: SidebarRow) -> SidebarThreadRowInputs? {
+        guard let chat = row.chatRow else { return nil }
+        let host = chat.host, thread = chat.thread
+        let model = model(host)
+        let key = SidebarPresenter.needsInputKey(host: host, thread: thread.reference)
+        return SidebarThreadRowInputs(
+            model: model.map(ObjectIdentifier.init), scope: model?.assignmentScope, macConnected: model?.macConnected,
+            t3Active: model?.t3Active == true,
+            activity: model?.rowActivity(thread) ?? (thread.isWorking ? .working(.row, since: nil) : .idle),
+            chatDetail: model?.projects.chatDetailOverride(thread.conversationId),
+            notification: thread.conversationId.flatMap { model?.chatNotifications.level($0) } ?? .default,
+            waiting: presenter.needsInput.contains(key), waitingOnMac: presenter.waitingOnMac.contains(key),
+            computerName: presenter.computerNames[host],
+            busy: busyThread == thread.reference, anyBusy: busyThread != nil, openFeedback: busyOpenFeedback == key,
+            theme: theme, metrics: [statusSlot, statusDot, statusGap, childIndent])
+    }
 
     private func threadPlacement(_ row: SidebarRow) -> (subtitle: String?, leading: CGFloat, prefix: String) {
         switch row {
@@ -2887,6 +3059,10 @@ struct SidebarView: View {
             return (project, 4, "pinned-thread:")
         case .chat(_, _, let project, _, _):
             return (project, 4, "chat-thread:")
+        case .settled(_, _, let project, let scope, _, _):
+            return (project, scope == SidebarProjection.chatsShelf ? 4 : childIndent, "settled-thread:")
+        case .snoozed(_, _, let project, let scope, _, _):
+            return (project, scope == SidebarProjection.chatsShelf ? 4 : childIndent, "snoozed-thread:")
         default:
             return (nil, childIndent, "project-thread:")
         }
@@ -2902,31 +3078,53 @@ struct SidebarView: View {
         // One answer for the row: the thread's own history and the Mac's check
         // join the list's read (`ThreadActivity`), so a row can't outlast its thread.
         let activity = model(host)?.rowActivity(thread) ?? (thread.isWorking ? .working(.row, since: nil) : .idle)
-        let runningLabel = activity.isBusy ? currentStep ?? "Working"
-            : thread.backgroundWork == true ? ProjectThreadSummary.backgroundWorkLabel : nil
+        let runningLabel = activity.isBusy ? currentStep ?? "Working" : thread.backgroundWorkStatus
+        // Work the agent only left running (a dev server) has nothing to finish: no spinner.
+        let backgroundOnlyRuns = !activity.isBusy && thread.backgroundWork == true && thread.backgroundWaiting == false
         // Only the person at the Mac can answer a macOS dialog, so the row says so.
         let detail = thread.rowDetail(project: subtitle, waitingLabel: waiting ? waitingLabel : nil,
                                       macConnected: model(host)?.macConnected == true)
         let spokenLocation = thread.branch.map { "Branch " + $0 + (thread.worktreeLabel == nil ? "" : " in a worktree") }
             ?? thread.worktreeLabel.map { "Worktree " + $0 }
-        let target = archiveTarget(host, projectID, thread)
-        let isChecked = archiveSelection.contains(host + "/" + thread.reference)
-        return ChatNotificationReader(model: model(host), conversation: thread.conversationId) { notification in
-        VStack(alignment: .leading, spacing: 6) {
-            Button {
-                if archiveSelection.isSelecting {
-                    if let target { archiveSelection.toggle(target) }
-                } else { open(host, projectID, thread) }
-            } label: {
+        let settled = thread.settled
+        let now = SidebarProjection.now()
+        let snoozedUntil = thread.snoozed(at: now) ? thread.snoozedUntil : nil
+        let shelfLabel: String? = snoozedUntil.map { SnoozePreset.wakeLabel($0, now: now) }
+            ?? (settled ? SidebarAge.short(milliseconds: thread.settledAt ?? thread.updatedAt) : nil)
+        let shelfState: String? = snoozedUntil.map(Self.snoozedValue) ?? (settled ? "Settled" : nil)
+        // The chat's saved notification choice. The list follows the choices (`SidebarPresenter.notificationChoices`)
+        // and this row is built again when its own changes (`SidebarThreadRowInputs.notification`).
+        let notification = thread.conversationId.flatMap { model(host)?.chatNotifications.level($0) } ?? .default
+        return VStack(alignment: .leading, spacing: 6) {
+            Button { open(host, projectID, thread) } label: {
+                if settled || snoozedUntil != nil {
+                    // T3's slim shelf row: one quiet line with its agent and when it settled
+                    // (or, snoozed, how long until it wakes). VoiceOver also says its Project.
+                    HStack(spacing: 8) {
+                        ProviderIcon(family: thread.family, size: 12)
+                            .padding(1).background(.white, in: RoundedRectangle(cornerRadius: 3))
+                            .accessibilityHidden(true)
+                        Text(thread.title).lineLimit(nameLines).truncationMode(.tail)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if busyThread == thread.reference {
+                            ProgressView().controlSize(.small).scaleEffect(spinnerScale)
+                        } else if let age = shelfLabel {
+                            Text(age).font(.caption).monospacedDigit().lineLimit(1).fixedSize()
+                                .foregroundStyle(theme.isDefault ? Color.secondary : theme.secondaryText)
+                                .frame(minWidth: statusSlot, alignment: .trailing)
+                        }
+                    }
+                    // The time ends where the rows above end their status dots.
+                    .padding(.leading, leading).padding(.trailing, (statusSlot - statusDot) / 2)
+                    .frame(minHeight: 40)
+                    .modifier(ConversationTextColors())
+                    .opacity(isSelected ? 1 : 0.6)
+                    .contentShape(Rectangle())
+                } else {
                 PreparedChatRow(title: thread.title, isComputerSession: thread.isComputerSession == true,
                                 automationSymbol: thread.automationRun?.symbolName, automationFailed: thread.automationRun?.failed == true,
                                 notificationSymbol: notification.badgeSymbolName, notificationLabel: notification.badgeLabel,
                                 leading: leading) {
-                    if archiveSelection.isSelecting {
-                        Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(isChecked ? theme.accent : Color.secondary)
-                            .accessibilityHidden(true)
-                    }
                 } provider: {
                     SidebarThreadDetails(family: thread.family, project: detail.project,
                                          computer: subtitle == nil ? nil : presenter.computerNames[host],
@@ -2934,7 +3132,7 @@ struct SidebarView: View {
                 } status: {
                     // The status keeps a fixed slot after a clear gap, so a long
                     // title ends before it on the narrowest phone.
-                    if busyThread == thread.reference || waiting || activity.isBusy || thread.backgroundWork == true || thread.hasUnread {
+                    if busyThread == thread.reference || waiting || activity.isBusy || thread.backgroundWork == true {
                         // Spinner and dots share one centred column. Waiting on the owner
                         // is a dot in the theme's accent, not an alarm: unread stays primary.
                         Group {
@@ -2943,46 +3141,68 @@ struct SidebarView: View {
                                 Circle().fill(theme.accent).frame(width: statusDot, height: statusDot)
                                     .accessibilityLabel(waitingLabel)
                             }
+                            else if backgroundOnlyRuns, let runningLabel {
+                                Image(systemName: "play.circle").font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(theme.isDefault ? Color.secondary : theme.secondaryText)
+                                    .accessibilityLabel(runningLabel)
+                            }
                             else if let runningLabel { ProgressView().controlSize(.small).scaleEffect(spinnerScale).accessibilityLabel(runningLabel) }
-                            else { Circle().fill(Color.primary).frame(width: statusDot, height: statusDot).accessibilityLabel("Unread") }
+                            else { EmptyView() }
                         }
                         .frame(width: statusSlot, height: statusSlot)
                         .padding(.leading, statusGap)
                         .layoutPriority(1)
                         .accessibilityIdentifier("sidebar-thread-status")
+                    } else if thread.hasUnread || SidebarAge.short(milliseconds: thread.updatedAt) != nil {
+                        // A quiet chat says how long ago it last moved, as T3's rows do. Unread adds a
+                        // small accent dot before the time, smaller than the needs-you dot.
+                        HStack(spacing: 6) {
+                            if thread.hasUnread {
+                                Circle().fill(theme.accent).frame(width: unreadDot, height: unreadDot).accessibilityLabel("Unread")
+                            }
+                            if let age = SidebarAge.short(milliseconds: thread.updatedAt) {
+                                Text(age).font(.caption).monospacedDigit().foregroundStyle(theme.isDefault ? Color.secondary : theme.secondaryText)
+                                    .lineLimit(1).fixedSize().accessibilityHidden(true)
+                            }
+                        }
+                        .padding(.leading, 8).padding(.trailing, (statusSlot - statusDot) / 2).layoutPriority(1)
                     }
                 }
                 .modifier(ConversationTextColors())
-                .frame(minHeight: archiveSelection.isSelecting ? 44 : 0)
                 .contentShape(Rectangle())
+                }
             }
             .buttonStyle(.plain)
-
-            .disabled(archiveSelection.isSelecting && (target == nil || archiveSelection.isArchiving))
-            .accessibilityLabel(archiveSelection.isSelecting ? "Select " + thread.title : thread.title)
-            .accessibilityValue([archiveSelection.isSelecting ? (isChecked ? "Selected" : "Not selected") : nil,
-                                 thread.family.title, subtitle, spokenLocation, thread.computerSessionLabel, thread.automationRun?.label,
+            .accessibilityLabel(thread.title)
+            .accessibilityValue([shelfState, thread.family.title, subtitle, spokenLocation, thread.computerSessionLabel, thread.automationRun?.label,
                                  notification.badgeLabel,
                                  busyThread == thread.reference ? "Updating" : waiting ? waitingLabel
                                     : runningLabel ?? (thread.hasUnread ? "Unread" : nil),
                                  waiting || runningLabel != nil ? nil : detail.status]
                 .compactMap { $0 }.joined(separator: ", "))
-            .accessibilityAddTraits((archiveSelection.isSelecting ? isChecked : isSelected) ? .isSelected : [])
-            .accessibilityHint(archiveSelection.isSelecting && target == nil ? "Archiving this chat is unavailable on this computer." : "")
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
             .accessibilityIdentifier(prefix + thread.reference)
-            .modifier(SidebarMoveActions(row: reorderRow, presenter: presenter, enabled: !archiveSelection.isSelecting))
+            .modifier(SidebarMoveActions(row: reorderRow, presenter: presenter, enabled: true))
+            .accessibilityAction(named: settled ? "Un-settle" : "Settle") { setSettled(host, projectID, thread, !settled) }
+            .accessibilityAction(named: "Wake chat") { if snoozedUntil != nil { setSnoozed(host, projectID, thread, until: nil) } }
             .contextMenu {
-                if !archiveSelection.isSelecting {
-                    if let target {
-                        Button("Select", systemImage: "checkmark.circle") { archiveSelection.toggle(target) }
-                            .disabled(busyThread != nil)
-                            .accessibilityIdentifier("select-project-thread")
-                    }
+                do {
                     Button(thread.hasUnread ? "Mark as read" : "Mark as unread", systemImage: thread.hasUnread ? "envelope.open" : "envelope.badge") {
                         setUnread(host, projectID, thread, !thread.hasUnread)
                     }.disabled(busyThread != nil)
-                    Button(thread.isPinned ? "Unpin" : "Pin", systemImage: thread.isPinned ? "pin.slash" : "pin") {
-                        setPinned(host, projectID, thread, !thread.isPinned)
+                    // A settled chat is on the shelf whatever its pin, so it offers no pin.
+                    if !settled {
+                        Button(thread.isPinned ? "Unpin" : "Pin", systemImage: thread.isPinned ? "pin.slash" : "pin") {
+                            setPinned(host, projectID, thread, !thread.isPinned)
+                        }
+                    }
+                    if model(host)?.t3Active == true {
+                        Button(settled ? "Un-settle" : "Settle", systemImage: settled ? "arrow.uturn.backward" : "checkmark") {
+                            setSettled(host, projectID, thread, !settled)
+                        }
+                        .disabled(busyThread != nil || model(host)?.macConnected != true)
+                        .accessibilityIdentifier(settled ? "unsettle-project-thread" : "settle-project-thread")
+                        snoozeMenu(host: host, projectID: projectID, thread: thread, snoozed: snoozedUntil != nil, waiting: waiting, now: now)
                     }
                     Button("Rename", systemImage: "pencil") {
                         renameText = thread.title
@@ -2994,7 +3214,6 @@ struct SidebarView: View {
                         }
                         .disabled(busyThread != nil)
                     }
-                    Button("Copy resume command", systemImage: "terminal") { copyResumeCommand(host, projectID, thread) }
                     // The provider's own ID, as Codex and Claude Code show it; a draft
                     // with no first message has none yet.
                     if let native = thread.nativeID {
@@ -3003,14 +3222,6 @@ struct SidebarView: View {
                             UINotificationFeedbackGenerator().notificationOccurred(.success)
                         }
                         .accessibilityIdentifier("copy-thread-id")
-                    }
-                    if model(host)?.projects.canArchive(thread) == true {
-                        Button("Archive", systemImage: "archivebox") {
-                            if confirmArchive { confirmingThreadArchive = ThreadTarget(host: host, project: projectID, thread: thread) }
-                            else { archive(host, projectID, thread) }
-                        }
-                            .disabled(busyThread != nil || activity.isBusy || model(host)?.macConnected != true)
-                            .accessibilityIdentifier("archive-project-thread")
                     }
                 }
             }
@@ -3021,34 +3232,126 @@ struct SidebarView: View {
                     .accessibilityIdentifier("chat-open-busy:" + prefix + thread.reference)
             }
         }
+        // Each chat's choice is read once per connection, when its row first shows.
+        .task(id: thread.conversationId) {
+            if let conversation = thread.conversationId { await model(host)?.loadChatNotifications([conversation]) }
         }
-        .itemProvider { archiveSelection.isSelecting ? nil : sidebarDragProvider() }
-        .listRowBackground(ZStack {
-            theme.sidebar
-            selectionFill(archiveSelection.isSelecting ? isChecked : isSelected, theme: theme)
-        })
     }
 
     // MARK: Actions
 
-    private func archive(_ host: String, _ projectID: String, _ thread: ProjectThreadSummary) {
+    /// A shelf's heading (Snoozed or Settled): its name, how many chats it
+    /// holds, and a chevron that turns when it opens. One per list, or one per
+    /// Project. `key` is where its open state is kept.
+    private func shelfHeader(_ title: String, scope: String, key: String, count: Int, isExpanded: Bool, id: String) -> some View {
+        Button { setSettledExpanded(key, !isExpanded) } label: {
+            HStack(spacing: 8) {
+                Text(title).font(.subheadline.weight(.semibold))
+                Text("\(count)").font(.subheadline).monospacedDigit()
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(theme.isDefault ? Color.secondary : theme.secondaryText)
+            .padding(.leading, scope == SidebarProjection.chatsShelf ? 4 : childIndent).padding(.trailing, (statusSlot - statusDot) / 2)
+            .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // A search opens the shelf to list its matches; closing it then would only hide them.
+        .disabled(!trimmedSearch.isEmpty)
+        .accessibilityLabel("\(title), \(count) " + (count == 1 ? "chat" : "chats"))
+        .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityIdentifier(id + scope)
+    }
+
+    /// Swipe a chat left to settle it; a settled chat swipes back. T3's own
+    /// commands, so only on a computer that serves them.
+    @ViewBuilder private func settleSwipe(_ row: SidebarRow) -> some View {
+        if case .snoozed(let host, let project, _, _, let thread, _) = row, model(host)?.t3Active == true {
+            Button { setSnoozed(host, project, thread, until: nil) } label: { Label("Wake", systemImage: "alarm") }
+                .tint(theme.accent)
+                .disabled(busyThread != nil || model(host)?.macConnected != true)
+                .accessibilityIdentifier("unsnooze-swipe")
+        } else if let chat = row.chatRow, model(chat.host)?.t3Active == true {
+            let settled = chat.thread.settled
+            Button { setSettled(chat.host, chat.project, chat.thread, !settled) } label: {
+                Label(settled ? "Un-settle" : "Settle", systemImage: settled ? "arrow.uturn.backward" : "checkmark")
+            }
+            .tint(theme.accent)
+            .disabled(busyThread != nil || model(chat.host)?.macConnected != true)
+            .accessibilityIdentifier(settled ? "unsettle-swipe" : "settle-swipe")
+        }
+    }
+
+    /// Settles at once and offers Undo; the open chat stays open and stays
+    /// listed on its shelf. Un-settle brings the chat back to its list.
+    private func setSettled(_ host: String, _ projectID: String, _ thread: ProjectThreadSummary, _ value: Bool) {
         guard busyThread == nil, let model = model(host) else { return }
         let scope = model.assignmentScope
         busyThread = thread.reference
         Task {
             defer { busyThread = nil }
             do {
-                let conversation = try await model.projects.archive(projectID, thread: thread)
+                let conversation = try await model.projects.setSettled(projectID, thread: thread, value)
                 guard scope == model.assignmentScope else { return }
-                if shell.selectedConversation?.host == host, shell.selectedConversation?.id == conversation {
-                    shell.route = .newChat
-                }
-                undoState.show(.archived(host: host, title: thread.title, conversation: conversation, reference: thread.reference,
-                                 alsoIn: model.projects.archiveAlsoIn(thread.family)))
+                if value { undoState.show(.settled(host: host, title: thread.title, conversation: conversation)) }
+                else if case .unsettle(conversation) = undoState.notice?.action { undoState.dismiss() }
             } catch is CancellationError {
             } catch {
                 guard scope == model.assignmentScope else { return }
-                failure = "The chat couldn’t be archived. " + managementError(error)
+                failure = (value ? "The chat couldn’t be settled. " : "The chat couldn’t be brought back. ") + managementError(error)
+            }
+        }
+    }
+
+    /// T3's snooze in a chat's menu: off the list until a set time, then back
+    /// where it was; a snoozed chat offers Wake chat instead.
+    @ViewBuilder private func snoozeMenu(host: String, projectID: String, thread: ProjectThreadSummary, snoozed: Bool,
+                                         waiting: Bool, now: Int) -> some View {
+        let offline = busyThread != nil || model(host)?.macConnected != true
+        if snoozed {
+            Button("Wake chat", systemImage: "alarm") { setSnoozed(host, projectID, thread, until: nil) }
+                .disabled(offline)
+                .accessibilityIdentifier("unsnooze-project-thread")
+        } else {
+            Menu {
+                ForEach(SnoozePreset.menu(now: Date(timeIntervalSince1970: Double(now) / 1000))) { preset in
+                    Button { setSnoozed(host, projectID, thread, until: preset.until) } label: {
+                        Text(preset.label)
+                        Text(preset.whenLabel)
+                    }
+                    .accessibilityIdentifier("snooze-preset:" + preset.id)
+                }
+            } label: {
+                Label("Snooze", systemImage: "moon.zzz")
+            }
+            // A chat waiting on the owner would wake at once, as T3's `canSnooze` says.
+            .disabled(offline || waiting)
+            .accessibilityIdentifier("snooze-project-thread")
+        }
+    }
+
+    /// What VoiceOver says of a snoozed chat: when it wakes.
+    private static func snoozedValue(_ until: Int) -> String {
+        "Snoozed until " + Date(timeIntervalSince1970: Double(until) / 1000).formatted(date: .abbreviated, time: .shortened)
+    }
+
+    /// Snoozes until `until`, or wakes the chat now (nil). The row moves when the computer confirms.
+    private func setSnoozed(_ host: String, _ projectID: String, _ thread: ProjectThreadSummary, until: Date?) {
+        guard busyThread == nil, let model = model(host) else { return }
+        let scope = model.assignmentScope
+        busyThread = thread.reference
+        Task {
+            defer { busyThread = nil }
+            do {
+                _ = try await model.projects.setSnoozed(projectID, thread: thread, until: until)
+            } catch is CancellationError {
+            } catch {
+                guard scope == model.assignmentScope else { return }
+                failure = (until == nil ? "The chat couldn’t be woken. " : "The chat couldn’t be snoozed. ") + managementError(error)
             }
         }
     }
@@ -3118,7 +3421,8 @@ struct SidebarView: View {
             } catch is CancellationError {
             } catch {
                 guard !Task.isCancelled, scope == model.assignmentScope, !model.accessEnded else { return }
-                failure = model.macConnected == true ? ChatOpenFailure(error, computer: model.macName).message : "\(model.macName) is offline."
+                failure = model.macConnected == true ? ChatOpenFailure(error, computer: model.macName).message
+                    : model.awaySentence ?? "\(model.macName) is offline."
             }
         }
     }
@@ -3161,28 +3465,6 @@ struct SidebarView: View {
         }
     }
 
-    private func copyResumeCommand(_ host: String, _ projectID: String, _ thread: ProjectThreadSummary) {
-        guard busyThread == nil, let model = model(host) else { return }
-        busyThread = thread.reference
-        Task {
-            defer { busyThread = nil }
-            do {
-                let conversation = try await model.projects.attach(projectID, thread: thread)
-                let continuation = try await model.projects.continuation(conversation)
-                guard let command = continuation.options.first?.command else {
-                    failure = continuation.unavailableText
-                    return
-                }
-                UIPasteboard.general.string = command
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-            } catch PairingFailure.response(409) {
-                failure = "Send the first message before continuing on your computer."
-            } catch is CancellationError {
-            } catch {
-                failure = "The resume command couldn’t be loaded. Check \(model.macName) and try again."
-            }
-        }
-    }
 
     private func hide(_ host: String, _ project: ProjectSummary) {
         guard let model = model(host) else { return }
@@ -3202,46 +3484,175 @@ struct SidebarView: View {
 
 /// Reads a chat's notification choice from its computer's model, which the
 /// sidebar does not otherwise observe, and loads it when the row first shows.
-private struct ChatNotificationReader<Content: View>: View {
-    let model: ConnectionModel?
-    let conversation: String?
-    @ViewBuilder let content: (ChatNotificationLevel) -> Content
-    var body: some View {
-        if let model, let conversation {
-            Observed(model: model, conversation: conversation, content: content)
-        } else {
-            content(.default)
-        }
-    }
-    private struct Observed: View {
-        @ObservedObject var model: ConnectionModel
-        let conversation: String
-        let content: (ChatNotificationLevel) -> Content
-        var body: some View {
-            content(model.chatNotifications.level(conversation))
-                .task(id: conversation) { await model.loadChatNotifications([conversation]) }
-        }
-    }
-}
-
 /// One sidebar row, built in its own body. The closure builds the row's content
 /// from SidebarView (type-erased), so the ~15-way row switch is not part of
 /// SidebarView.body's generic type or stack frame on the physical phone.
-private struct SidebarRowView: View {
+/// One quiet line under Search while a computer moves the previous host's
+/// chats, or after a start that stopped; nothing once every chat has moved.
+/// In place of chats for a computer whose Cupola predates T3: what to run
+/// there, and a way to check again once it has updated.
+struct CupolaUpdateView: View {
+    @ObservedObject var model: ConnectionModel
+    @State private var copied = false
+    @State private var checking = false
+
+    var body: some View {
+        let name = model.macName
+        let mac = model.isMacHost
+        ContentUnavailableView {
+            Label("Update Cupola on your computer", systemImage: "arrow.down.circle")
+                .accessibilityIdentifier("host-update-title")
+        } description: {
+            Text(mac ? "\(name) has an older Cupola, so its chats can’t open here. Run this on \(name):"
+                     : "\(name) has an older Cupola, so its chats can’t open here. Install the latest Cupola on \(name) from getcupola.app.")
+            .accessibilityIdentifier("host-update-explanation")
+        } actions: {
+            VStack(spacing: 12) {
+                if mac {
+                    Text(MacHostCupola.defaultCommand).font(.callout.monospaced()).textSelection(.enabled)
+                        .accessibilityIdentifier("host-update-command")
+                    Button(copied ? "Copied" : "Copy command") {
+                        UIPasteboard.general.string = MacHostCupola.defaultCommand
+                        copied = true
+                    }
+                    .buttonStyle(.wonderProminent)
+                    .accessibilityIdentifier("host-update-copy")
+                }
+                Text("Your chats move over by themselves when it restarts.").font(.footnote).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                Button {
+                    checking = true
+                    Task { await model.checkHostUpdated(); checking = false }
+                } label: {
+                    if checking { ProgressView() } else { Text("Check again") }
+                }
+                .disabled(checking)
+                .accessibilityIdentifier("host-update-check")
+            }
+        }
+    }
+}
+
+/// One quiet line in Chats for a computer whose Cupola predates T3: its
+/// chats are not listed until it updates.
+private struct OlderHostLine: View {
+    @ObservedObject private var updates = HostUpdateRegistry.shared
+    let host: String
+    let computer: String
+    @Environment(\.wonderTheme) private var theme
+
+    var body: some View {
+        if updates.older(host) {
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.down.circle").foregroundStyle(.orange).accessibilityHidden(true)
+                Text("Update Cupola on \(computer) to see its chats").font(.footnote)
+                    .foregroundStyle(theme.isDefault ? Color.secondary : theme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20).padding(.bottom, 6)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("chats-older-host")
+        }
+    }
+}
+
+private struct HostUpgradeLine: View {
+    @ObservedObject var state: HostUpgradeState
+    let computer: String?
+    @Environment(\.wonderTheme) private var theme
+
+    var body: some View {
+        if let progress = state.progress, let line = progress.line(computer: computer) {
+            HStack(spacing: 8) {
+                if progress.state == .moving {
+                    ProgressView().controlSize(.mini).accessibilityHidden(true)
+                } else {
+                    Image(systemName: "exclamationmark.circle").foregroundStyle(.orange).accessibilityHidden(true)
+                }
+                Text(line).font(.footnote).foregroundStyle(theme.isDefault ? Color.secondary : theme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20).padding(.bottom, 6)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("chats-upgrade-progress")
+        }
+    }
+}
+
+/// One Chats row. A chat's row is built again only when the row or what it
+/// draws from outside the row (`SidebarThreadRowInputs`) changed: the list's
+/// own updates (a chat opening, the drawer closing, another row's spinner)
+/// used to build every row on screen again, 0.2 s of a chat's opening on an
+/// iPhone 11. Other rows (headers, Projects, notices) carry no inputs and are
+/// built on every update, as before.
+private struct SidebarRowView: View, @MainActor Equatable {
     let row: SidebarRow
+    let inputs: SidebarThreadRowInputs?
     let content: (SidebarRow) -> AnyView
 
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.inputs != nil && lhs.inputs == rhs.inputs && lhs.row == rhs.row
+    }
     var body: some View { content(row) }
 }
 
-/// A restrained fill for the one selected row; other rows stay on the sidebar.
-/// Headers, notices and actions take the sidebar's colour; the system's row fill
-/// would draw them black under a themed sidebar. Thread and project rows set their own.
-private struct ClearRowBackground: ViewModifier {
+/// Everything a chat's row reads besides its `SidebarRow`: its computer's
+/// state, the list's selection mode and busy marks, and the sizes and colours
+/// it is drawn with. `SidebarView.threadRow` must draw from these and the row
+/// only; a new input there belongs here too, or the row will not follow it.
+private struct SidebarThreadRowInputs: Equatable {
+    var model: ObjectIdentifier?
+    var scope: String?
+    var macConnected: Bool?
+    var t3Active = false
+    var activity: ThreadActivity = .idle
+    var chatDetail: ChatDetailLevel?
+    var notification: ChatNotificationLevel = .default
+    var waiting = false
+    var waitingOnMac = false
+    var computerName: String?
+    var busy = false
+    var anyBusy = false
+    var openFeedback = false
+    var theme: WonderTheme
+    /// Status slot, dot, gap and the child indent, which follow the text size and the width class.
+    var metrics: [CGFloat] = []
+}
+
+/// What the list itself reads of a row: its fill, its drag and its layer. Set
+/// outside the row's equatable view, which does not pass them on to the list
+/// (rows drew on the system's white fill). A restrained fill marks the one
+/// selected row; other chats and Projects stay on the sidebar. Headers, notices
+/// and actions take the sidebar's colour; the system's row fill would draw
+/// them black under a themed sidebar.
+private struct SidebarRowTraits: ViewModifier {
     let row: SidebarRow
+    let dragProvider: () -> NSItemProvider
+    @Environment(\.wonderTheme) private var theme
+
     @ViewBuilder func body(content: Content) -> some View {
         switch row {
-        case .pinned, .thread, .project, .chat: content
+        case .pinned(_, _, _, _, _, let isSelected), .thread(_, _, _, let isSelected), .chat(_, _, _, _, let isSelected):
+            content
+                // Keep the moving cell above the headers it crosses.
+                .zIndex(1)
+                .itemProvider { dragProvider() }
+                .listRowBackground(ZStack {
+                    theme.sidebar
+                    selectionFill(isSelected, theme: theme)
+                })
+        case .settled(_, _, _, _, _, let isSelected), .snoozed(_, _, _, _, _, let isSelected):
+            // A shelf has its own order (newest settled first), so its rows do not drag.
+            content.listRowBackground(ZStack {
+                theme.sidebar
+                selectionFill(isSelected, theme: theme)
+            })
+        case .project(_, _, _, let isSelected):
+            content
+                .itemProvider { dragProvider() }
+                .listRowBackground(selectionFill(isSelected, theme: theme))
         default: content.listRowBackground(Color.clear)
         }
     }
@@ -3302,6 +3713,31 @@ func selectionFill(_ selected: Bool, theme: WonderTheme) -> some View {
     RoundedRectangle(cornerRadius: 8)
         .fill(selected ? SidebarSelection.fill(theme) : Color.clear)
         .padding(.horizontal, 6)
+}
+
+/// How long ago a chat last moved, as T3's rows say it: "now", "5m", "3h",
+/// "2d", "6w". Nil for a row with no time.
+enum SidebarAge {
+    /// Diagnostics fixtures pin the clock so captures do not change with the day they ran.
+    /// A closure that reads the launch flags each time: fixtures are chosen per launch.
+    @MainActor static var now: () -> Date = {
+        #if WONDER_DIAGNOSTICS
+        // The scripted T3 server's chats are dated 2030-01-01 from 00:10; its day is read at 04:00.
+        if DiagnosticT3Fixture.requested || DiagnosticT3Fixture.routeEraChats { return Date(timeIntervalSince1970: 1_893_470_400) }
+        #endif
+        return Date()
+    }
+    @MainActor static func short(milliseconds: Int) -> String? {
+        guard milliseconds > 0 else { return nil }
+        let seconds = max(0, Int(now().timeIntervalSince1970) - milliseconds / 1000)
+        switch seconds {
+        case ..<60: return "now"
+        case ..<3600: return "\(seconds / 60)m"
+        case ..<86_400: return "\(seconds / 3600)h"
+        case ..<(86_400 * 14): return "\(seconds / 86_400)d"
+        default: return "\(seconds / (86_400 * 7))w"
+        }
+    }
 }
 
 /// The selected row's fill. The System theme keeps iOS's own fill; any other
@@ -3423,12 +3859,35 @@ private struct FolderShape: Shape {
     @Published private(set) var hosts: [HostResults] = []
     private var key = ""
     private var tasks: [String: Task<Void, Never>] = [:]
+    private var sources: [Source] = []
+    private var removals: AnyCancellable?
+
+    init() {
+        // A chat deleted or archived leaves the results at once: they are a
+        // saved answer, and the same search text does not ask again.
+        removals = NotificationCenter.default.publisher(for: ProjectLibrary.chatsLeftSearch).sink { [weak self] note in
+            let library = note.object.map { ObjectIdentifier($0 as AnyObject) }
+            let conversations = note.userInfo?["conversations"] as? Set<String> ?? []
+            let references = note.userInfo?["references"] as? Set<String> ?? []
+            // Posted by the library on the main actor, and delivered there.
+            MainActor.assumeIsolated { self?.remove(library: library, conversations: conversations, references: references) }
+        }
+    }
+
+    private func remove(library: ObjectIdentifier?, conversations: Set<String>, references: Set<String>) {
+        guard let host = sources.first(where: { ObjectIdentifier($0.model.projects) == library })?.host,
+              let index = hosts.firstIndex(where: { $0.id == host }) else { return }
+        hosts[index].page.results.removeAll { result in
+            result.conversationId.map(conversations.contains) == true || result.reference.map(references.contains) == true
+        }
+    }
 
     var hasContent: Bool { hosts.contains { $0.loading || $0.failed || !$0.page.results.isEmpty } }
 
     func update(query raw: String, sources: [Source]) {
         let query = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let key = query + "\n" + sources.map(\.host).joined(separator: ",")
+        self.sources = sources
         guard key != self.key else { return }
         self.key = key
         tasks.values.forEach { $0.cancel() }

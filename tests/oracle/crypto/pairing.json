@@ -1,0 +1,1426 @@
+{
+  "bodies": [
+    {
+      "about": "POST /api/v1/pairing/claim (lib.rs ClaimRequest; sessionExpiration defaults to never)",
+      "body": {
+        "label": "Chrome on Studio",
+        "model": "Chrome",
+        "offerId": "5f0c3a8e-2d7b-4c61-9a1e-0b6f8d2c4e17",
+        "publicKey": {
+          "crv": "P-256",
+          "kty": "EC",
+          "x": "HZ28fRkDZ0tPjeL5HAqKiThI8xzqCih66ihW3Qhko3M",
+          "y": "DBn59NFdO3-rVrUBw_ddk2sia0qN6DUQ_x2LgAYglhQ"
+        },
+        "secret": "BXhOGO8cmk8a90GtSBAa2uBMlJma0qUgg3NO1ujLZbM",
+        "sessionExpiration": "never"
+      },
+      "device": "device/1",
+      "id": "body.claim",
+      "label": "Chrome on Studio",
+      "link": "link.withHostKey",
+      "model": "Chrome",
+      "side": "client"
+    },
+    {
+      "about": "POST /api/v1/pairing/code: the typed human code, trimmed; the host upper-cases it",
+      "body": {
+        "humanCode": "bxhogo8cmk",
+        "label": "Chrome on Studio",
+        "model": "Chrome",
+        "publicKey": {
+          "crv": "P-256",
+          "kty": "EC",
+          "x": "HZ28fRkDZ0tPjeL5HAqKiThI8xzqCih66ihW3Qhko3M",
+          "y": "DBn59NFdO3-rVrUBw_ddk2sia0qN6DUQ_x2LgAYglhQ"
+        },
+        "sessionExpiration": "1d"
+      },
+      "device": "device/1",
+      "id": "body.code",
+      "label": "Chrome on Studio",
+      "model": "Chrome",
+      "sessionExpiration": "1d",
+      "side": "client",
+      "typed": " bxhogo8cmk "
+    }
+  ],
+  "constants": {
+    "challengeLifetimeMs": 60000,
+    "humanCodeAttemptsPerMinute": 20,
+    "maxOpenChallengesPerDevice": 16,
+    "neverExpiresAtMs": "9223372036854775807",
+    "offerLifetimeMs": 300000,
+    "sessionLifetimeCapMs": 3600000,
+    "verificationCode": "first 12 hex digits, upper-case, of SHA-256(session transcript)"
+  },
+  "devices": [
+    {
+      "id": "device.device/1",
+      "label": "device/1",
+      "privateKeyHex": "d015dca9da89c8285a5e9e2fb89b10e364f1767c8c7adc0bd89f87cc0a63b6a1",
+      "publicJwk": {
+        "crv": "P-256",
+        "kty": "EC",
+        "x": "HZ28fRkDZ0tPjeL5HAqKiThI8xzqCih66ihW3Qhko3M",
+        "y": "DBn59NFdO3-rVrUBw_ddk2sia0qN6DUQ_x2LgAYglhQ"
+      },
+      "publicKeyX963Hex": "041d9dbc7d1903674b4f8de2f91c0a8a893848f31cea0a287aea2856dd0864a3730c19f9f4d15d3b7fab56b501c3f75d936b226b4a8de83510ff1d8b8006209614",
+      "side": "both"
+    },
+    {
+      "id": "device.device/2",
+      "label": "device/2",
+      "privateKeyHex": "db23616aa07cbe47b65ad77d5c710b949fabd7d18adb88294e2c3644c8c34662",
+      "publicJwk": {
+        "crv": "P-256",
+        "kty": "EC",
+        "x": "cEgYwLTWmAQo9rFpadd9pkvVuSkmKf3TOYiMCmFC0_A",
+        "y": "CPhHRu8ANwxMWNInrW6vy7B8pVVFGOZUmzNhMlbYZIs"
+      },
+      "publicKeyX963Hex": "04704818c0b4d6980428f6b16969d77da64bd5b9292629fdd339888c0a6142d3f008f84746ef00370c4c58d227ad6eafcbb07ca5554518e6549b33613256d8648b",
+      "side": "both"
+    }
+  ],
+  "domain": "wonder-session-v1",
+  "header": {
+    "covers": "device keys, wonder-session-v1 transcripts with RFC 6979 signatures and verification codes, the pairing link and request bodies, session expiration options, and PairingState scenarios (claim, approve, sessions, renewal) with every refusal",
+    "file": "pairing.json",
+    "format": "cupola-crypto-oracle-v1",
+    "generator": "crates/wonderd/tests/crypto_oracle.rs",
+    "regenerate": "not possible: the Rust host that generated these (crates/wonderd/tests/crypto_oracle.rs, last at main 664cd4636) is removed; the values are frozen",
+    "seeds": "scalar(label) = SHA-256(\"cupola-crypto-oracle-v1/\" || label)",
+    "sources": [
+      "crates/wonder-api/src/pairing.rs",
+      "crates/wonder-api/src/pairing_protocol.rs (PairingState)",
+      "crates/wonderd/src/lib.rs (enrollment_code, ClaimRequest)"
+    ]
+  },
+  "linkTemplate": "{origin}/pair#secret={secret}&offerId={offerId}&hostInstallationId={hostInstallationId}&hostKey={hostKeyPin}",
+  "links": [
+    {
+      "hostInstallationId": "install-oracle-1",
+      "hostKey": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "humanCode": "BXHOGO8CMK",
+      "id": "link.withHostKey",
+      "link": "https://studio.tail1234.ts.net/pair#secret=BXhOGO8cmk8a90GtSBAa2uBMlJma0qUgg3NO1ujLZbM&offerId=5f0c3a8e-2d7b-4c61-9a1e-0b6f8d2c4e17&hostInstallationId=install-oracle-1&hostKey=uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "offerId": "5f0c3a8e-2d7b-4c61-9a1e-0b6f8d2c4e17",
+      "origin": "https://studio.tail1234.ts.net",
+      "secret": "BXhOGO8cmk8a90GtSBAa2uBMlJma0qUgg3NO1ujLZbM",
+      "side": "both"
+    },
+    {
+      "hostInstallationId": "install-oracle-1",
+      "hostKey": null,
+      "humanCode": "BXHOGO8CMK",
+      "id": "link.withoutHostKey",
+      "link": "https://studio.tail1234.ts.net/pair#secret=BXhOGO8cmk8a90GtSBAa2uBMlJma0qUgg3NO1ujLZbM&offerId=5f0c3a8e-2d7b-4c61-9a1e-0b6f8d2c4e17&hostInstallationId=install-oracle-1",
+      "offerId": "5f0c3a8e-2d7b-4c61-9a1e-0b6f8d2c4e17",
+      "origin": "https://studio.tail1234.ts.net",
+      "secret": "BXhOGO8cmk8a90GtSBAa2uBMlJma0qUgg3NO1ujLZbM",
+      "side": "both"
+    }
+  ],
+  "scenarios": [
+    {
+      "about": "claim, approve, sign the challenge, use and lose the session",
+      "id": "scenario.pairAndSignIn",
+      "side": "host",
+      "steps": [
+        {
+          "args": {
+            "hostInstallationId": "install-oracle-1",
+            "hostKeyPin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+            "nowMs": 1763251200000,
+            "origin": "https://studio.tail1234.ts.net"
+          },
+          "op": "createOffer",
+          "result": {
+            "ok": {
+              "expiresAtMs": 1763251500000,
+              "hostKeyPin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+              "humanCode": "$humanCode1",
+              "offerId": "$offer1",
+              "url": "$link1"
+            }
+          }
+        },
+        {
+          "args": {
+            "label": "Chrome on Studio",
+            "nowMs": 1763251201000,
+            "offerId": "$offer1",
+            "publicKey": "device/1",
+            "secret": "$secret1",
+            "sessionExpiresAtMs": null
+          },
+          "op": "claimOffer",
+          "result": {
+            "ok": {
+              "challenge": {
+                "challengeId": "$challenge1",
+                "deviceId": "$device1",
+                "expiresAtMs": 1763251501000,
+                "hostInstallationId": "install-oracle-1",
+                "issuedAtMs": 1763251201000,
+                "nonce": "$nonce1",
+                "offerId": "$offer1",
+                "origin": "https://studio.tail1234.ts.net"
+              },
+              "deviceId": "$device1"
+            }
+          }
+        },
+        {
+          "args": {
+            "nowMs": 1763251202000
+          },
+          "op": "pendingEnrollments",
+          "result": {
+            "ok": [
+              {
+                "challengeId": "$challenge1",
+                "deviceId": "$device1",
+                "label": "Chrome on Studio"
+              }
+            ]
+          }
+        },
+        {
+          "args": {
+            "challengeId": "$challenge1",
+            "note": "before the owner approves",
+            "nowMs": 1763251202000,
+            "signature": {
+              "challenge": "$challenge1",
+              "over": "sessionTranscript",
+              "signWith": "device/1"
+            }
+          },
+          "op": "verifyChallenge",
+          "result": {
+            "error": "ConfirmationRequired"
+          }
+        },
+        {
+          "args": {
+            "deviceId": "$device1",
+            "nowMs": 1763251203000
+          },
+          "op": "confirmEnrollment",
+          "result": {
+            "ok": null
+          }
+        },
+        {
+          "args": {
+            "challengeId": "$challenge1",
+            "nowMs": 1763251204000,
+            "signature": {
+              "challenge": "$challenge1",
+              "over": "sessionTranscript",
+              "signWith": "device/1"
+            }
+          },
+          "op": "verifyChallenge",
+          "result": {
+            "ok": {
+              "csrfToken": "$csrf1",
+              "deviceId": "$device1",
+              "expiresAtMs": 1763254804000,
+              "hostInstallationId": "install-oracle-1",
+              "sessionToken": "$session1"
+            }
+          }
+        },
+        {
+          "args": {
+            "challengeId": "$challenge1",
+            "note": "replayed",
+            "nowMs": 1763251205000,
+            "signature": {
+              "challenge": "$challenge1",
+              "over": "sessionTranscript",
+              "signWith": "device/1"
+            }
+          },
+          "op": "verifyChallenge",
+          "result": {
+            "error": "ChallengeReplayed"
+          }
+        },
+        {
+          "args": {
+            "csrfToken": "$csrf1",
+            "note": "with its CSRF token",
+            "nowMs": 1763251206000,
+            "sessionToken": "$session1"
+          },
+          "op": "verifySession",
+          "result": {
+            "ok": "$device1"
+          }
+        },
+        {
+          "args": {
+            "csrfToken": null,
+            "note": "without a CSRF token (the sealed opening)",
+            "nowMs": 1763251206000,
+            "sessionToken": "$session1"
+          },
+          "op": "verifySession",
+          "result": {
+            "ok": "$device1"
+          }
+        },
+        {
+          "args": {
+            "csrfToken": "wrong-csrf",
+            "note": "with another CSRF token",
+            "nowMs": 1763251206000,
+            "sessionToken": "$session1"
+          },
+          "op": "verifySession",
+          "result": {
+            "error": "CsrfMismatch"
+          }
+        },
+        {
+          "args": {
+            "csrfToken": null,
+            "note": "at its expiry",
+            "nowMs": 1763254804000,
+            "sessionToken": "$session1"
+          },
+          "op": "verifySession",
+          "result": {
+            "error": "SessionExpired"
+          }
+        },
+        {
+          "args": {
+            "csrfToken": null,
+            "nowMs": 1763251206000,
+            "sessionToken": "not-a-session"
+          },
+          "op": "verifySession",
+          "result": {
+            "error": "SessionNotFound"
+          }
+        },
+        {
+          "args": {
+            "deviceId": "$device1"
+          },
+          "op": "revokeDevice",
+          "result": {
+            "ok": null
+          }
+        },
+        {
+          "args": {
+            "csrfToken": null,
+            "note": "after revocation",
+            "nowMs": 1763251207000,
+            "sessionToken": "$session1"
+          },
+          "op": "verifySession",
+          "result": {
+            "error": "SessionNotFound"
+          }
+        }
+      ]
+    },
+    {
+      "about": "wrong, short or padded secret, unknown offer, bad public keys, empty label, expired, already claimed, cancelled",
+      "id": "scenario.claimRefusals",
+      "side": "host",
+      "steps": [
+        {
+          "args": {
+            "hostInstallationId": "install-oracle-1",
+            "hostKeyPin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+            "nowMs": 1763251200000,
+            "origin": "https://studio.tail1234.ts.net"
+          },
+          "op": "createOffer",
+          "result": {
+            "ok": {
+              "expiresAtMs": 1763251500000,
+              "hostKeyPin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+              "humanCode": "$humanCode1",
+              "offerId": "$offer1",
+              "url": "$link1"
+            }
+          }
+        },
+        {
+          "args": {
+            "label": "Phone",
+            "nowMs": 1763251200000,
+            "offerId": "$offer1",
+            "publicKey": "device/1",
+            "secret": "gHAELqGEWCsAWhFqZxIQjxTd37zsbqlQowq0JOxz7WI",
+            "sessionExpiresAtMs": null
+          },
+          "op": "claimOffer",
+          "result": {
+            "error": "InvalidSecret"
+          }
+        },
+        {
+          "args": {
+            "label": "Phone",
+            "nowMs": 1763251200000,
+            "offerId": "$offer1",
+            "publicKey": "device/1",
+            "secret": "$secret1First42",
+            "sessionExpiresAtMs": null
+          },
+          "op": "claimOffer",
+          "result": {
+            "error": "InvalidSecret"
+          }
+        },
+        {
+          "args": {
+            "label": "Phone",
+            "nowMs": 1763251200000,
+            "offerId": "$offer1",
+            "publicKey": "device/1",
+            "secret": "$secret1Padded",
+            "sessionExpiresAtMs": null
+          },
+          "op": "claimOffer",
+          "result": {
+            "error": "InvalidSecret"
+          }
+        },
+        {
+          "args": {
+            "label": "Phone",
+            "nowMs": 1763251200000,
+            "offerId": "00000000-0000-4000-8000-000000000000",
+            "publicKey": "device/1",
+            "secret": "$secret1",
+            "sessionExpiresAtMs": null
+          },
+          "op": "claimOffer",
+          "result": {
+            "error": "NotFound"
+          }
+        },
+        {
+          "args": {
+            "label": "Phone",
+            "note": "kty OKP",
+            "nowMs": 1763251200000,
+            "offerId": "$offer1",
+            "publicKey": {
+              "crv": "P-256",
+              "kty": "OKP",
+              "x": "HZ28fRkDZ0tPjeL5HAqKiThI8xzqCih66ihW3Qhko3M",
+              "y": "DBn59NFdO3-rVrUBw_ddk2sia0qN6DUQ_x2LgAYglhQ"
+            },
+            "secret": "$secret1",
+            "sessionExpiresAtMs": null
+          },
+          "op": "claimOffer",
+          "result": {
+            "error": "InvalidPublicKey"
+          }
+        },
+        {
+          "args": {
+            "label": "Phone",
+            "note": "crv P-384",
+            "nowMs": 1763251200000,
+            "offerId": "$offer1",
+            "publicKey": {
+              "crv": "P-384",
+              "kty": "EC",
+              "x": "HZ28fRkDZ0tPjeL5HAqKiThI8xzqCih66ihW3Qhko3M",
+              "y": "DBn59NFdO3-rVrUBw_ddk2sia0qN6DUQ_x2LgAYglhQ"
+            },
+            "secret": "$secret1",
+            "sessionExpiresAtMs": null
+          },
+          "op": "claimOffer",
+          "result": {
+            "error": "InvalidPublicKey"
+          }
+        },
+        {
+          "args": {
+            "label": "Phone",
+            "note": "a point not on the curve",
+            "nowMs": 1763251200000,
+            "offerId": "$offer1",
+            "publicKey": {
+              "crv": "P-256",
+              "kty": "EC",
+              "x": "HZ28fRkDZ0tPjeL5HAqKiThI8xzqCih66ihW3Qhko3M",
+              "y": "HZ28fRkDZ0tPjeL5HAqKiThI8xzqCih66ihW3Qhko3M"
+            },
+            "secret": "$secret1",
+            "sessionExpiresAtMs": null
+          },
+          "op": "claimOffer",
+          "result": {
+            "error": "InvalidPublicKey"
+          }
+        },
+        {
+          "args": {
+            "label": "Phone",
+            "note": "x of 31 bytes",
+            "nowMs": 1763251200000,
+            "offerId": "$offer1",
+            "publicKey": {
+              "crv": "P-256",
+              "kty": "EC",
+              "x": "HZ28fRkDZ0tPjeL5HAqKiThI8xzqCih66ihW3Qhko3",
+              "y": "DBn59NFdO3-rVrUBw_ddk2sia0qN6DUQ_x2LgAYglhQ"
+            },
+            "secret": "$secret1",
+            "sessionExpiresAtMs": null
+          },
+          "op": "claimOffer",
+          "result": {
+            "error": "InvalidPublicKey"
+          }
+        },
+        {
+          "args": {
+            "label": "   ",
+            "nowMs": 1763251200000,
+            "offerId": "$offer1",
+            "publicKey": "device/1",
+            "secret": "$secret1",
+            "sessionExpiresAtMs": null
+          },
+          "op": "claimOffer",
+          "result": {
+            "error": "BindingMismatch"
+          }
+        },
+        {
+          "args": {
+            "label": "Phone",
+            "nowMs": 1763251500000,
+            "offerId": "$offer1",
+            "publicKey": "device/1",
+            "secret": "$secret1",
+            "sessionExpiresAtMs": null
+          },
+          "op": "claimOffer",
+          "result": {
+            "error": "Expired"
+          }
+        },
+        {
+          "args": {
+            "hostInstallationId": "install-oracle-1",
+            "hostKeyPin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+            "nowMs": 1763251200000,
+            "origin": "https://studio.tail1234.ts.net"
+          },
+          "op": "createOffer",
+          "result": {
+            "ok": {
+              "expiresAtMs": 1763251500000,
+              "hostKeyPin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+              "humanCode": "$humanCode2",
+              "offerId": "$offer2",
+              "url": "$link2"
+            }
+          }
+        },
+        {
+          "args": {
+            "label": "Phone",
+            "nowMs": 1763251200000,
+            "offerId": "$offer2",
+            "publicKey": "device/1",
+            "secret": "$secret2",
+            "sessionExpiresAtMs": null
+          },
+          "op": "claimOffer",
+          "result": {
+            "ok": {
+              "challenge": {
+                "challengeId": "$challenge2",
+                "deviceId": "$device2",
+                "expiresAtMs": 1763251500000,
+                "hostInstallationId": "install-oracle-1",
+                "issuedAtMs": 1763251200000,
+                "nonce": "$nonce2",
+                "offerId": "$offer2",
+                "origin": "https://studio.tail1234.ts.net"
+              },
+              "deviceId": "$device2"
+            }
+          }
+        },
+        {
+          "args": {
+            "label": "Other phone",
+            "nowMs": 1763251200000,
+            "offerId": "$offer2",
+            "publicKey": "device/2",
+            "secret": "$secret2",
+            "sessionExpiresAtMs": null
+          },
+          "op": "claimOffer",
+          "result": {
+            "error": "AlreadyConsumed"
+          }
+        },
+        {
+          "args": {
+            "offerId": "$offer1"
+          },
+          "op": "cancelOffer",
+          "result": {
+            "ok": true
+          }
+        },
+        {
+          "args": {
+            "label": "Phone",
+            "nowMs": 1763251200000,
+            "offerId": "$offer1",
+            "publicKey": "device/1",
+            "secret": "$secret1",
+            "sessionExpiresAtMs": null
+          },
+          "op": "claimOffer",
+          "result": {
+            "error": "NotFound"
+          }
+        }
+      ]
+    },
+    {
+      "about": "claim by typed code; 20 attempts a minute",
+      "id": "scenario.humanCode",
+      "side": "host",
+      "steps": [
+        {
+          "args": {
+            "hostInstallationId": "install-oracle-1",
+            "hostKeyPin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+            "nowMs": 1763251200000,
+            "origin": "https://studio.tail1234.ts.net"
+          },
+          "op": "createOffer",
+          "result": {
+            "ok": {
+              "expiresAtMs": 1763251500000,
+              "hostKeyPin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+              "humanCode": "$humanCode1",
+              "offerId": "$offer1",
+              "url": "$link1"
+            }
+          }
+        },
+        {
+          "args": {
+            "humanCode": "AAAAAAAAAA",
+            "label": "Phone",
+            "nowMs": 1763251200000,
+            "publicKey": "device/1",
+            "sessionExpiresAtMs": null
+          },
+          "op": "claimByHumanCode",
+          "result": {
+            "error": "NotFound"
+          }
+        },
+        {
+          "args": {
+            "humanCode": "$humanCode1LowerSpaced",
+            "label": "Phone",
+            "note": "lower-case with spaces",
+            "nowMs": 1763251200000,
+            "publicKey": "device/1",
+            "sessionExpiresAtMs": null
+          },
+          "op": "claimByHumanCode",
+          "result": {
+            "ok": {
+              "challenge": {
+                "challengeId": "$challenge1",
+                "deviceId": "$device1",
+                "expiresAtMs": 1763251500000,
+                "hostInstallationId": "install-oracle-1",
+                "issuedAtMs": 1763251200000,
+                "nonce": "$nonce1",
+                "offerId": "$offer1",
+                "origin": "https://studio.tail1234.ts.net"
+              },
+              "deviceId": "$device1"
+            }
+          }
+        },
+        {
+          "args": {
+            "nowMs": "1763251200000 + 0..=20, one call each"
+          },
+          "op": "allowHumanCodeAttempt",
+          "result": {
+            "ok": [
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              false
+            ]
+          }
+        },
+        {
+          "args": {
+            "nowMs": 1763251260000
+          },
+          "op": "allowHumanCodeAttempt",
+          "result": {
+            "ok": true
+          }
+        }
+      ]
+    },
+    {
+      "about": "signatures by another key, over other fields, altered, malformed; unknown and expired challenges; the session lifetime",
+      "id": "scenario.challengeRefusals",
+      "side": "host",
+      "steps": [
+        {
+          "args": {
+            "hostInstallationId": "install-oracle-1",
+            "hostKeyPin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+            "nowMs": 1763251200000,
+            "origin": "https://studio.tail1234.ts.net"
+          },
+          "op": "createOffer",
+          "result": {
+            "ok": {
+              "expiresAtMs": 1763251500000,
+              "hostKeyPin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+              "humanCode": "$humanCode1",
+              "offerId": "$offer1",
+              "url": "$link1"
+            }
+          }
+        },
+        {
+          "args": {
+            "label": "Phone",
+            "nowMs": 1763251200000,
+            "offerId": "$offer1",
+            "publicKey": "device/1",
+            "secret": "$secret1",
+            "sessionExpiresAtMs": 1763253000000
+          },
+          "op": "claimOffer",
+          "result": {
+            "ok": {
+              "challenge": {
+                "challengeId": "$challenge1",
+                "deviceId": "$device1",
+                "expiresAtMs": 1763251500000,
+                "hostInstallationId": "install-oracle-1",
+                "issuedAtMs": 1763251200000,
+                "nonce": "$nonce1",
+                "offerId": "$offer1",
+                "origin": "https://studio.tail1234.ts.net"
+              },
+              "deviceId": "$device1"
+            }
+          }
+        },
+        {
+          "args": {
+            "deviceId": "$device1",
+            "nowMs": 1763251200000
+          },
+          "op": "confirmEnrollment",
+          "result": {
+            "ok": null
+          }
+        },
+        {
+          "args": {
+            "challengeId": "$challenge1",
+            "nowMs": 1763251201000,
+            "signature": {
+              "challenge": "$challenge1",
+              "over": "sessionTranscript",
+              "signWith": "device/2"
+            }
+          },
+          "op": "verifyChallenge",
+          "result": {
+            "error": "InvalidSignature"
+          }
+        },
+        {
+          "args": {
+            "challengeId": "$challenge1",
+            "nowMs": 1763251201000,
+            "signature": {
+              "challenge": "$challenge1",
+              "over": "sessionTranscript",
+              "override": {
+                "origin": "https://other.example"
+              },
+              "signWith": "device/1"
+            }
+          },
+          "op": "verifyChallenge",
+          "result": {
+            "error": "InvalidSignature"
+          }
+        },
+        {
+          "args": {
+            "challengeId": "$challenge1",
+            "nowMs": 1763251201000,
+            "signature": {
+              "challenge": "$challenge1",
+              "over": "sessionTranscript",
+              "override": {
+                "issuedAtMs": "issuedAtMs + 1"
+              },
+              "signWith": "device/1"
+            }
+          },
+          "op": "verifyChallenge",
+          "result": {
+            "error": "InvalidSignature"
+          }
+        },
+        {
+          "args": {
+            "challengeId": "$challenge1",
+            "nowMs": 1763251201000,
+            "signature": {
+              "challenge": "$challenge1",
+              "flipBit": "byte 5, bit 0",
+              "over": "sessionTranscript",
+              "signWith": "device/1"
+            }
+          },
+          "op": "verifyChallenge",
+          "result": {
+            "error": "InvalidSignature"
+          }
+        },
+        {
+          "args": {
+            "challengeId": "$challenge1",
+            "nowMs": 1763251201000,
+            "signature": {
+              "challenge": "$challenge1",
+              "over": "sessionTranscript",
+              "signWith": "device/1",
+              "zeroS": true
+            }
+          },
+          "op": "verifyChallenge",
+          "result": {
+            "error": "InvalidSignature"
+          }
+        },
+        {
+          "args": {
+            "challengeId": "$challenge1",
+            "nowMs": 1763251201000,
+            "signature": {
+              "challenge": "$challenge1",
+              "over": "sessionTranscript",
+              "signWith": "device/1",
+              "truncateTo": 63
+            }
+          },
+          "op": "verifyChallenge",
+          "result": {
+            "error": "InvalidSignature"
+          }
+        },
+        {
+          "args": {
+            "challengeId": "$challenge1",
+            "nowMs": 1763251201000,
+            "signature": {
+              "literal": "not base64!"
+            }
+          },
+          "op": "verifyChallenge",
+          "result": {
+            "error": "InvalidSignature"
+          }
+        },
+        {
+          "args": {
+            "challengeId": "no-such-challenge",
+            "nowMs": 1763251201000,
+            "signature": {
+              "challenge": "$challenge1",
+              "over": "sessionTranscript",
+              "signWith": "device/1"
+            }
+          },
+          "op": "verifyChallenge",
+          "result": {
+            "error": "ChallengeNotFound"
+          }
+        },
+        {
+          "args": {
+            "challengeId": "$challenge1",
+            "note": "at the challenge's expiresAtMs",
+            "nowMs": 1763251500000,
+            "signature": {
+              "challenge": "$challenge1",
+              "over": "sessionTranscript",
+              "signWith": "device/1"
+            }
+          },
+          "op": "verifyChallenge",
+          "result": {
+            "error": "ChallengeExpired"
+          }
+        },
+        {
+          "args": {
+            "challengeId": "$challenge1",
+            "note": "1 ms before expiry; the session ends at the device's 30-minute expiration, under the 1-hour cap",
+            "nowMs": 1763251499999,
+            "signature": {
+              "challenge": "$challenge1",
+              "over": "sessionTranscript",
+              "signWith": "device/1"
+            }
+          },
+          "op": "verifyChallenge",
+          "result": {
+            "ok": {
+              "csrfToken": "$csrf1",
+              "deviceId": "$device1",
+              "expiresAtMs": 1763253000000,
+              "hostInstallationId": "install-oracle-1",
+              "sessionToken": "$session1"
+            }
+          }
+        },
+        {
+          "args": {
+            "deviceId": "$device1",
+            "hostInstallationId": "install-oracle-1",
+            "note": "at the device's session expiration",
+            "nowMs": 1763253000000,
+            "origin": "https://r-k7x2q.getcupola.app"
+          },
+          "op": "issueFreshChallenge",
+          "result": {
+            "error": "SessionExpired"
+          }
+        }
+      ]
+    },
+    {
+      "about": "fresh challenges for a paired device: wrong device or key, expired, replayed, the renewal session, the per-device cap, revocation",
+      "id": "scenario.renewal",
+      "side": "host",
+      "steps": [
+        {
+          "args": {
+            "deviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+            "hostInstallationId": "install-oracle-1",
+            "note": "an unknown device",
+            "nowMs": 1763251200000,
+            "origin": "https://r-k7x2q.getcupola.app"
+          },
+          "op": "issueFreshChallenge",
+          "result": {
+            "error": "NotFound"
+          }
+        },
+        {
+          "args": {
+            "deviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+            "publicKey": "device/1",
+            "revoked": false,
+            "sessionExpiresAtMs": null
+          },
+          "op": "restoreDevice",
+          "result": {
+            "ok": null
+          }
+        },
+        {
+          "args": {
+            "deviceId": "3e8a1d42-7c5b-4f19-8d2e-6a0b9c1f4e72",
+            "publicKey": "device/2",
+            "revoked": false,
+            "sessionExpiresAtMs": null
+          },
+          "op": "restoreDevice",
+          "result": {
+            "ok": null
+          }
+        },
+        {
+          "args": {
+            "deviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+            "hostInstallationId": "install-oracle-1",
+            "nowMs": 1763251200000,
+            "origin": "https://r-k7x2q.getcupola.app"
+          },
+          "op": "issueFreshChallenge",
+          "result": {
+            "ok": {
+              "challengeId": "$fresh1",
+              "deviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+              "expiresAtMs": 1763251260000,
+              "hostInstallationId": "install-oracle-1",
+              "issuedAtMs": 1763251200000,
+              "nonce": "$freshNonce1",
+              "offerId": "authenticated-session",
+              "origin": "https://r-k7x2q.getcupola.app"
+            }
+          }
+        },
+        {
+          "args": {
+            "challengeId": "$fresh1",
+            "expectedDeviceId": "3e8a1d42-7c5b-4f19-8d2e-6a0b9c1f4e72",
+            "nowMs": 1763251200001,
+            "signature": {
+              "challenge": "$fresh1",
+              "over": "sessionTranscript",
+              "signWith": "device/2"
+            }
+          },
+          "op": "verifyFreshChallenge",
+          "result": {
+            "error": "BindingMismatch"
+          }
+        },
+        {
+          "args": {
+            "challengeId": "$fresh1",
+            "expectedDeviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+            "nowMs": 1763251200001,
+            "signature": {
+              "challenge": "$fresh1",
+              "over": "sessionTranscript",
+              "signWith": "device/2"
+            }
+          },
+          "op": "verifyFreshChallenge",
+          "result": {
+            "error": "InvalidSignature"
+          }
+        },
+        {
+          "args": {
+            "challengeId": "$fresh1",
+            "expectedDeviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+            "nowMs": 1763251260000,
+            "signature": {
+              "challenge": "$fresh1",
+              "over": "sessionTranscript",
+              "signWith": "device/1"
+            }
+          },
+          "op": "verifyFreshChallenge",
+          "result": {
+            "error": "ChallengeExpired"
+          }
+        },
+        {
+          "args": {
+            "challengeId": "$fresh1",
+            "expectedDeviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+            "nowMs": 1763251200001,
+            "signature": {
+              "challenge": "$fresh1",
+              "over": "sessionTranscript",
+              "signWith": "device/1"
+            }
+          },
+          "op": "verifyFreshChallenge",
+          "result": {
+            "ok": null
+          }
+        },
+        {
+          "args": {
+            "challengeId": "$fresh1",
+            "expectedDeviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+            "note": "replayed",
+            "nowMs": 1763251200002,
+            "signature": {
+              "challenge": "$fresh1",
+              "over": "sessionTranscript",
+              "signWith": "device/1"
+            }
+          },
+          "op": "verifyFreshChallenge",
+          "result": {
+            "error": "ChallengeReplayed"
+          }
+        },
+        {
+          "args": {
+            "deviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+            "hostInstallationId": "install-oracle-1",
+            "nowMs": 1763251200010,
+            "origin": "https://r-k7x2q.getcupola.app"
+          },
+          "op": "issueFreshChallenge",
+          "result": {
+            "ok": {
+              "challengeId": "$fresh2",
+              "deviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+              "expiresAtMs": 1763251260010,
+              "hostInstallationId": "install-oracle-1",
+              "issuedAtMs": 1763251200010,
+              "nonce": "$freshNonce2",
+              "offerId": "authenticated-session",
+              "origin": "https://r-k7x2q.getcupola.app"
+            }
+          }
+        },
+        {
+          "args": {
+            "challengeId": "$fresh2",
+            "note": "renew_sealed's check",
+            "nowMs": 1763251200020,
+            "signature": {
+              "challenge": "$fresh2",
+              "over": "sessionTranscript",
+              "signWith": "device/1"
+            }
+          },
+          "op": "verifyChallenge",
+          "result": {
+            "ok": {
+              "csrfToken": "$csrf2",
+              "deviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+              "expiresAtMs": 1763254800020,
+              "hostInstallationId": "install-oracle-1",
+              "sessionToken": "$session2"
+            }
+          }
+        },
+        {
+          "args": {
+            "deviceId": "3e8a1d42-7c5b-4f19-8d2e-6a0b9c1f4e72",
+            "hostInstallationId": "install-oracle-1",
+            "names": "$burst0..$burst16",
+            "nowMs": "1763251200100 + i for i in 0..=16, one call each",
+            "origin": "https://r-k7x2q.getcupola.app"
+          },
+          "op": "issueFreshChallenge",
+          "result": {
+            "ok": 17
+          }
+        },
+        {
+          "args": {
+            "challengeId": "$burst0",
+            "expectedDeviceId": "3e8a1d42-7c5b-4f19-8d2e-6a0b9c1f4e72",
+            "note": "the oldest of 17 was dropped",
+            "nowMs": 1763251200200,
+            "signature": {
+              "challenge": "$burst0",
+              "over": "sessionTranscript",
+              "signWith": "device/2"
+            }
+          },
+          "op": "verifyFreshChallenge",
+          "result": {
+            "error": "ChallengeNotFound"
+          }
+        },
+        {
+          "args": {
+            "challengeId": "$burst1",
+            "expectedDeviceId": "3e8a1d42-7c5b-4f19-8d2e-6a0b9c1f4e72",
+            "nowMs": 1763251200200,
+            "signature": {
+              "challenge": "$burst1",
+              "over": "sessionTranscript",
+              "signWith": "device/2"
+            }
+          },
+          "op": "verifyFreshChallenge",
+          "result": {
+            "ok": null
+          }
+        },
+        {
+          "args": {
+            "deviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01"
+          },
+          "op": "revokeDevice",
+          "result": {
+            "ok": null
+          }
+        },
+        {
+          "args": {
+            "deviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+            "hostInstallationId": "install-oracle-1",
+            "note": "a revoked device",
+            "nowMs": 1763251200300,
+            "origin": "https://r-k7x2q.getcupola.app"
+          },
+          "op": "issueFreshChallenge",
+          "result": {
+            "error": "BindingMismatch"
+          }
+        }
+      ]
+    }
+  ],
+  "sessionExpirations": [
+    {
+      "deadlineMs": 1763254800000,
+      "id": "sessionExpiration.1h",
+      "nowMs": 1763251200000,
+      "option": "1h",
+      "side": "host"
+    },
+    {
+      "deadlineMs": 1763337600000,
+      "id": "sessionExpiration.1d",
+      "nowMs": 1763251200000,
+      "option": "1d",
+      "side": "host"
+    },
+    {
+      "deadlineMs": 1763856000000,
+      "id": "sessionExpiration.7d",
+      "nowMs": 1763251200000,
+      "option": "7d",
+      "side": "host"
+    },
+    {
+      "deadlineMs": 1765843200000,
+      "id": "sessionExpiration.30d",
+      "nowMs": 1763251200000,
+      "option": "30d",
+      "side": "host"
+    },
+    {
+      "deadlineMs": null,
+      "id": "sessionExpiration.never",
+      "nowMs": 1763251200000,
+      "option": "never",
+      "side": "host"
+    },
+    {
+      "error": "InvalidSessionExpiration",
+      "id": "sessionExpiration.forever",
+      "nowMs": 1763251200000,
+      "option": "forever",
+      "side": "host"
+    },
+    {
+      "error": "InvalidSessionExpiration",
+      "id": "sessionExpiration.",
+      "nowMs": 1763251200000,
+      "option": "",
+      "side": "host"
+    }
+  ],
+  "sessionTranscripts": [
+    {
+      "challenge": {
+        "challengeId": "challenge-01",
+        "deviceId": "device-01",
+        "expiresAtMs": 61000,
+        "hostInstallationId": "install-1",
+        "issuedAtMs": 1000,
+        "nonce": "nonce-01",
+        "offerId": "offer-ignored",
+        "origin": "https://wonder.example.ts.net"
+      },
+      "expiresAtMsText": "61000",
+      "id": "session.signing-v1",
+      "issuedAtMsText": "1000",
+      "side": "both",
+      "signatures": [
+        {
+          "device": "device/1",
+          "signature": "rqGgFzqXIBdX2ImHDbe9UhE-QD36BSl6Ygk3KyNmqaFhNoFjdBvNsaARz70ydnkqZ_wEOYNW25T3yj6WjLdmGg"
+        },
+        {
+          "device": "device/2",
+          "signature": "dhjZ3TDyxeeX-JMxcHnXzEWj77AhxY34K_e-9RciU2vvjm_MmZ6pxhcpr5C3f0AZSUjMvhLCXH8gXTOOVs8ztw"
+        }
+      ],
+      "transcriptHex": "776f6e6465722d73657373696f6e2d76310a6465766963652d30310a6368616c6c656e67652d30310a6e6f6e63652d30310a68747470733a2f2f776f6e6465722e6578616d706c652e74732e6e65740a696e7374616c6c2d310a313030300a3631303030",
+      "verificationCode": "B36D1B62BB5F"
+    },
+    {
+      "challenge": {
+        "challengeId": "0f3b9a6c-1e2d-4c5b-8a7f-6e5d4c3b2a19",
+        "deviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+        "expiresAtMs": 1763251500000,
+        "hostInstallationId": "install-oracle-1",
+        "issuedAtMs": 1763251200000,
+        "nonce": "qZ90g8snjD3tzhGbTWO_BSdG-ObuMzn2-moWlUkVA40",
+        "offerId": "5f0c3a8e-2d7b-4c61-9a1e-0b6f8d2c4e17",
+        "origin": "https://studio.tail1234.ts.net"
+      },
+      "expiresAtMsText": "1763251500000",
+      "id": "session.claim",
+      "issuedAtMsText": "1763251200000",
+      "side": "both",
+      "signatures": [
+        {
+          "device": "device/1",
+          "signature": "81WP8I9JgbMAxDPIX2Pzemmn4CZ8fHTvjgiD9w75WFEcJ2GJj-FNDIRoi7tpVisEKJBef9yhDg5bjMVvZjzUwA"
+        },
+        {
+          "device": "device/2",
+          "signature": "7dDFfngSAQIb-lMwZZdu8YchWB8OqINt0Kf_BXHGl_LYloh67YWGqZYaEti_v5Pk4PW9NVeerBILRxVd6jB5hg"
+        }
+      ],
+      "transcriptHex": "776f6e6465722d73657373696f6e2d76310a39623266366331652d346433612d346238652d613166302d3263376435653866396130310a30663362396136632d316532642d346335622d386137662d3665356434633362326131390a715a39306738736e6a4433747a68476254574f5f425364472d4f62754d7a6e322d6d6f576c556b564134300a68747470733a2f2f73747564696f2e7461696c313233342e74732e6e65740a696e7374616c6c2d6f7261636c652d310a313736333235313230303030300a31373633323531353030303030",
+      "verificationCode": "B89D03C7812A"
+    },
+    {
+      "challenge": {
+        "challengeId": "a41e7d2c-6b3f-4e88-9c01-d5f2b7a3e640",
+        "deviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+        "expiresAtMs": 1763251260000,
+        "hostInstallationId": "install-oracle-1",
+        "issuedAtMs": 1763251200000,
+        "nonce": "cb1I2ubWm6BT8ODeMXUUnJEvpTrB2ZcqkE_E8PBG8Ws",
+        "offerId": "authenticated-session",
+        "origin": "https://r-k7x2q.getcupola.app"
+      },
+      "expiresAtMsText": "1763251260000",
+      "id": "session.fresh",
+      "issuedAtMsText": "1763251200000",
+      "side": "both",
+      "signatures": [
+        {
+          "device": "device/1",
+          "signature": "p2wc5dJyhmaavgC4A9jKmJLkfRzmNLY2bIlsuMmgjlJogDEO3s-mz0pc8ua3xu6r6Ra2EiL9oDj5V3cZ7anRmQ"
+        },
+        {
+          "device": "device/2",
+          "signature": "WQCRVNICCtk_DSV96_Wvjine8ZmsJWWHMo2gskh-V2OticZLVsKaEC4OMd75dhjdM_UW9rJTaS8rcalwVr2lSQ"
+        }
+      ],
+      "transcriptHex": "776f6e6465722d73657373696f6e2d76310a39623266366331652d346433612d346238652d613166302d3263376435653866396130310a61343165376432632d366233662d346538382d396330312d6435663262376133653634300a63623149327562576d364254384f44654d5855556e4a457670547242325a63716b455f45385042473857730a68747470733a2f2f722d6b377832712e6765746375706f6c612e6170700a696e7374616c6c2d6f7261636c652d310a313736333235313230303030300a31373633323531323630303030",
+      "verificationCode": "2D7DBE8CAD2D"
+    },
+    {
+      "challenge": {
+        "challengeId": "challenge-01",
+        "deviceId": "device-01",
+        "expiresAtMs": 18446744073709551615,
+        "hostInstallationId": "install-1",
+        "issuedAtMs": 0,
+        "nonce": "nonce-01",
+        "offerId": "offer-ignored",
+        "origin": "https://wonder.example.ts.net"
+      },
+      "expiresAtMsText": "18446744073709551615",
+      "id": "session.u64Extremes",
+      "issuedAtMsText": "0",
+      "side": "both",
+      "signatures": [
+        {
+          "device": "device/1",
+          "signature": "lVINmbTcwrtGpRnYOMoYiz4CwzjQSHtZiNWpUPxs4HtmYu_YfHyohJP8vB7HoM0TtN_a7ca-MTZs_pn5wNdt8A"
+        },
+        {
+          "device": "device/2",
+          "signature": "7RwbjHUmtSyQb4HL_Eq9TwfNGgGByJK9D-1RyYrtzkwBhaANKwYVC_7Yqj7kTk2HMBZmUIHwaWlajj7V3v0LUg"
+        }
+      ],
+      "transcriptHex": "776f6e6465722d73657373696f6e2d76310a6465766963652d30310a6368616c6c656e67652d30310a6e6f6e63652d30310a68747470733a2f2f776f6e6465722e6578616d706c652e74732e6e65740a696e7374616c6c2d310a300a3138343436373434303733373039353531363135",
+      "verificationCode": "1DC0E39E15C7"
+    },
+    {
+      "challenge": {
+        "challengeId": "challenge-01",
+        "deviceId": "device-01",
+        "expiresAtMs": 9223372036854775807,
+        "hostInstallationId": "install-1",
+        "issuedAtMs": 1000,
+        "nonce": "nonce-01",
+        "offerId": "offer-ignored",
+        "origin": "https://wonder.example.ts.net"
+      },
+      "expiresAtMsText": "9223372036854775807",
+      "id": "session.neverExpires",
+      "issuedAtMsText": "1000",
+      "side": "both",
+      "signatures": [
+        {
+          "device": "device/1",
+          "signature": "RKDmXh50Tyokry7AmAuyEqxQtLYZoGXRuB7X3I4Nx4MDl--lPySHnl7DMU_QpV-FgCIOrJZv4ThKgedrb4vujA"
+        },
+        {
+          "device": "device/2",
+          "signature": "R1PJeFbiNEmAm33-D-io8AFOCWRUs8cRvVzOWNl6Euim2uK37vhRRZl1P5Bu5f0681V60xwcsxPmJQ1VRsalLQ"
+        }
+      ],
+      "transcriptHex": "776f6e6465722d73657373696f6e2d76310a6465766963652d30310a6368616c6c656e67652d30310a6e6f6e63652d30310a68747470733a2f2f776f6e6465722e6578616d706c652e74732e6e65740a696e7374616c6c2d310a313030300a39323233333732303336383534373735383037",
+      "verificationCode": "587FB2A5F2CE"
+    },
+    {
+      "challenge": {
+        "challengeId": "challenge-01",
+        "deviceId": "appareil-é-✓",
+        "expiresAtMs": 61000,
+        "hostInstallationId": "install-1",
+        "issuedAtMs": 1000,
+        "nonce": "nonce-01",
+        "offerId": "offer-ignored",
+        "origin": "https://é.example"
+      },
+      "expiresAtMsText": "61000",
+      "id": "session.unicode",
+      "issuedAtMsText": "1000",
+      "side": "both",
+      "signatures": [
+        {
+          "device": "device/1",
+          "signature": "C_TrPE5b_kcD2l4Ry8qYEUSLC4p326Ju34XT6_qTpVt_KrkjZSeWVT6l5pvnaQS2qr3YCEt-t8PUKv4K9eEZTA"
+        },
+        {
+          "device": "device/2",
+          "signature": "GlXQtN003qMjXRqvTP4Tj8fudg50qKIJPtlU6eAupUhIidKc2WRuow90p3-sTBWVD9mo-JS4r5m-L51LZ_YD4w"
+        }
+      ],
+      "transcriptHex": "776f6e6465722d73657373696f6e2d76310a617070617265696c2dc3a92de29c930a6368616c6c656e67652d30310a6e6f6e63652d30310a68747470733a2f2fc3a92e6578616d706c650a696e7374616c6c2d310a313030300a3631303030",
+      "verificationCode": "62677C5BD4B1"
+    }
+  ]
+}

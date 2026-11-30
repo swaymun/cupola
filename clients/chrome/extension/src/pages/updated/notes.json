@@ -1,0 +1,7 @@
+{
+  "0.1.0": [
+    "Chats in Chrome use the same chat app as Cupola on your computer, with the agents and access modes it offers.",
+    "When Cupola on your computer and Cupola in Chrome are different versions, a notice says which one to update.",
+    "Settings → About shows the computer's Cupola version and the command that updates it."
+  ]
+}

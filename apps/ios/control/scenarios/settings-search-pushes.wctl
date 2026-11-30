@@ -1,0 +1,10 @@
+# devices: iphone
+# One-column Settings (iPhone): a search result pushes its page over the list, and Back returns to the list.
+# iPad shows it beside the list instead (settings-two-columns.wctl).
+launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture settings-open --arg=-diagnostics-settings-search-row --arg=settings-take-over-warning
+wait --id settings-take-over-warning --timeout 30
+wait --id settings-search-field --gone --timeout 10
+shot ux-polish-221-settings-pushed
+back
+wait --id settings-search-field --timeout 10
+check-layout settings-column

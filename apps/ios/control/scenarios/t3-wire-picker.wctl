@@ -1,0 +1,55 @@
+# On a computer that serves T3, New chat's picker lists every agent T3 reports (server config stream), ACP agents included, with each agent's mark; unavailable ones are listed with the reason, a turned-off one is left out, and a recheck that signs one in makes it choosable; scripted T3 server only, no model
+# devices: iphone ipad duo
+# Source: HarnessModelPicker t3 rows (new-chat-agent:<instance>), NewChatView driver state newChat.agents.
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats,providers
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id sidebar-new-chat --timeout 15
+tap --id sidebar-new-chat
+wait --id project-agent-picker --contains "Opus 5.5" --timeout 20
+shot t3-wire-picker-new-chat
+tap --id project-agent-picker
+wait --id new-chat-agent:acp_gemini --label "Gemini CLI" --timeout 15
+wait --id new-chat-agent:claude --timeout 5
+wait --id new-chat-agent:codex --timeout 5
+wait --id new-chat-agent:cursor --contains "Signed out. Sign in to Cursor on" --timeout 5
+wait --id new-chat-agent:opencode --contains "Not installed on" --timeout 5
+assert --id new-chat-agent:kiro --gone
+wait --id new-chat-model:claude-opus-5-5 --timeout 5
+driver on
+assert --path newChat.agents --equals '[{"acp":false,"available":true,"id":"claudeAgent","models":["claude-opus-5-5","claude-sonnet-5-5","claude-haiku-5-5"],"name":"Claude","reason":null},{"acp":false,"available":true,"id":"codex","models":["gpt-6-astra","gpt-6-luna"],"name":"Codex","reason":null},{"acp":true,"available":true,"id":"acp_gemini","models":["default","gemini-3-pro"],"name":"Gemini CLI","reason":null},{"acp":false,"available":false,"id":"cursor","models":[],"name":"Cursor","reason":"Signed out. Sign in to Cursor on Synthetic fixture."},{"acp":false,"available":false,"id":"opencode","models":[],"name":"OpenCode","reason":"Not installed on Synthetic fixture."}]' --timeout 10
+assert --path t3wire.providerSubscriptions --equals 1 --timeout 10
+assert --path t3wire.chatRouteRequests --equals '[]'
+driver off
+shot t3-wire-picker-agents
+# Codex: its own models.
+tap --id new-chat-agent:codex
+wait --id new-chat-model:gpt-6-astra --timeout 10
+assert --id new-chat-model:claude-opus-5-5 --gone
+shot t3-wire-picker-codex
+# The ACP agent: its models, then the chip names the chosen one.
+tap --id new-chat-agent:acp_gemini
+wait --id new-chat-model:gemini-3-pro --timeout 10
+assert --id new-chat-model:gpt-6-astra --gone
+shot t3-wire-picker-acp
+tap --id new-chat-model:gemini-3-pro
+wait --id sheet-top --gone --timeout 10
+wait --id project-agent-picker --contains "Gemini 3 Pro" --timeout 10
+driver on
+assert --path newChat.family --equals '"acp_gemini"' --timeout 10
+assert --path newChat.model --equals '"gemini-3-pro"' --timeout 10
+driver off
+shot t3-wire-picker-acp-chosen
+# T3 rechecks after the owner signed in to Cursor on the computer: it becomes choosable while the sheet is open.
+tap --id project-agent-picker
+wait --id new-chat-agent:cursor --contains "Signed out" --timeout 10
+signal t3-cursor-signed-in
+wait --id new-chat-agent:cursor --label "Cursor" --timeout 15
+tap --id new-chat-agent:cursor
+wait --id new-chat-model:composer-2 --timeout 10
+driver on
+assert --path newChat.family --equals '"cursor"' --timeout 10
+driver off
+shot t3-wire-picker-cursor-signed-in

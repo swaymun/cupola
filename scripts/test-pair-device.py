@@ -235,51 +235,6 @@ class FlowTests(unittest.TestCase):
         self.assertIn("$env:WONDER_DATA_DIR='C:\\Data''s folder'", script)
         self.assertNotIn("offer ' & $x", command[-1])
 
-    def test_remote_build_uses_selected_checkout_and_development_binary(self):
-        checkout = self.root / "VM's checkout with spaces"
-        checkout.mkdir()
-        cargo = self.bin / 'cargo'
-        cargo.write_text('''#!/usr/bin/env python3
-import json,os,pathlib,shutil,sys
-root=pathlib.Path(os.environ['PAIR_FAKE_ROOT'])
-(root/'cargo-call.json').write_text(json.dumps({'args':sys.argv[1:],'cwd':os.getcwd(),'jobs':os.environ['CARGO_BUILD_JOBS']}))
-target=pathlib.Path(os.environ['CARGO_TARGET_DIR'])/'debug'
-target.mkdir(parents=True)
-shutil.copy2(root/'bin/fake-cupola',target/'cupola')
-''')
-        cargo.chmod(0o755)
-        self.evidence.mkdir()
-        args = SimpleNamespace(host='fake-remote', host_platform='posix', host_source=str(checkout),
-                               host_cli=None, evidence=self.evidence, build_timeout=15)
-        with mock.patch.dict(os.environ, dict(self.env, HOME=str(self.root))):
-            cli = pair_device.host_cli(args)
-            status = pair_device.Host('fake-remote', 'posix', cli).call('status')
-        self.assertEqual(cli, str(checkout / '.local/build/auto-pair-cli/debug/cupola'))
-        self.assertEqual(status['host']['hostInstallationId'], 'host-123')
-        call = json.loads((self.root / 'cargo-call.json').read_text())
-        self.assertEqual(Path(call['cwd']).resolve(), checkout.resolve())
-        self.assertEqual(call['jobs'], '4')
-        self.assertEqual(call['args'], ['build', '--locked', '-p', 'wonderd', '--features',
-                                      'dev-pairing', '--bin', 'cupola', '--bin', 'wonderd'])
-
-    def test_remote_build_failure_never_falls_back_to_installed_cli(self):
-        self.evidence.mkdir()
-        args = SimpleNamespace(host='fake-remote', host_platform='posix',
-                               host_source=str(self.root / 'missing checkout'), host_cli=None,
-                               evidence=self.evidence, build_timeout=15)
-        with mock.patch.dict(os.environ, self.env), self.assertRaisesRegex(pair_device.Failure, 'VM dev-pairing CLI build failed'):
-            pair_device.host_cli(args)
-        self.assertFalse((self.root / 'host-calls').exists())
-
-    def test_windows_vm_build_quotes_source_and_uses_development_feature(self):
-        host = pair_device.Host('windows-build-host', 'windows', 'unused')
-        command = pair_device.remote_host_build(host, "C:\\VM's checkout & data")
-        script = base64.b64decode(command[-1].split()[-1]).decode('utf-16le')
-        self.assertIn("Set-Location 'C:\\VM''s checkout & data'", script)
-        self.assertIn("'--features' 'dev-pairing'", script)
-        self.assertIn("'scripts/windows/cargo-windows'", script)
-        self.assertNotIn('C:\\VM', command[-1])
-
     def test_xctestrun_keeps_existing_environment_and_restricts_target(self):
         target = self.root / 'patched.xctestrun'
         pair_device.testing_configuration(self.source, target, {'WONDER_PAIRING_HOST_ID': 'host'}, 'WonderUITests/WonderUITests/testPairForLiveRun')
@@ -291,7 +246,7 @@ shutil.copy2(root/'bin/fake-cupola',target/'cupola')
     def simulator_flow(self, mode='success', refused=False):
         args = SimpleNamespace(evidence=self.evidence, device='00000000-0000-4000-8000-000000000001',
             host='local', host_platform='posix', host_cli=str(self.bin / 'fake-cupola'), host_data_dir=None,
-            xctestrun=self.source, method='link', timeout=2, derived_data=self.root / 'build', build_timeout=30)
+            xctestrun=self.source, method='link', route=None, timeout=10, derived_data=self.root / 'build', build_timeout=30)
         original = subprocess.run
         lease_calls = []
         def run(command, **kwargs):

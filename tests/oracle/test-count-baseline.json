@@ -1,0 +1,6 @@
+{
+  "//": "Floor for scripts/check-port-hygiene. Written by `scripts/check-port-hygiene --raise-baseline --test-reports DIR`; it only goes up. cupolaTests: it()/test() declarations in clients/t3/cupola test files. cupolaTestsRun: tests that ran (passed or failed) in the Vitest JSON reports of clients/t3/cupola's suites (clients/t3/check.sh, step floor). oracleScenarios: scenario files in tests/oracle (not *.shapes.jsonl).",
+  "cupolaTests": 125,
+  "oracleScenarios": 66,
+  "cupolaTestsRun": 125
+}

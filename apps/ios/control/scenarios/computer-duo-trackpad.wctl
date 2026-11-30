@@ -1,3 +1,5 @@
+# devices: iphone ipad
+# On the Duo its real-hinge twin computer-duo-trackpad-duo.wctl runs instead (CONTROL.md: pad-modifier and Apps-search stay iPhone-only).
 # nightly-ipad: a half-folded screen puts the computer above the fold and the trackpad, keyboard and Apps launcher below
 # The laptop pose uses the ordinary middle fold: the controls and pad must both fit
 # below it, and each native modifier remains at least a 44 pt touch target.

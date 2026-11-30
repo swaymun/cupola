@@ -170,63 +170,6 @@ final class CompanionDividerPaintTests: XCTestCase {
 
 }
 
-/// A committed navigation starts a new document whose WebSocket ids begin at 1
-/// again, so the last page's sockets must be gone before the new page opens its own.
-@MainActor final class PreviewSocketNavigationTests: XCTestCase {
-    /// Keeps the real script message a page posts, so the bridge sees a genuine frame.
-    private final class Capture: NSObject, WKScriptMessageHandler {
-        var message: WKScriptMessage?
-        let posted = XCTestExpectation(description: "page posted a socket open")
-        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            self.message = message
-            posted.fulfill()
-        }
-    }
-
-    /// Serves the page that posts the socket open, as the preview scheme does for a real page.
-    private final class PageServer: NSObject, WKURLSchemeHandler {
-        func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
-            let html = "<script>window.webkit.messageHandlers.\(PreviewSocketBridge.messageName).postMessage({type: 'open', id: 1, path: '/ws', protocols: []})</script>"
-            let response = URLResponse(url: task.request.url!, mimeType: "text/html", expectedContentLength: -1, textEncodingName: "utf-8")
-            task.didReceive(response); task.didReceive(Data(html.utf8)); task.didFinish()
-        }
-        func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {}
-    }
-
-    private func browser() throws -> BrowserPreviewModel {
-        let credential = try JSONDecoder().decode(Credential.self, from: Data(#"{"sessionToken":"s","deviceId":"phone","csrfToken":"c","hostInstallationId":"studio"}"#.utf8))
-        // Port 9 refuses at once; the socket still counts as open until its failure is delivered.
-        let saved = try SavedConnection(routes: [ConnectionRoute(kind: .home, origin: "https://127.0.0.1:9")],
-                                        credential: credential, hostKeyPin: "pin")
-        return BrowserPreviewModel(endpoint: .live(projectId: "p", conversationId: "c", connection: saved))
-    }
-
-    func testACommittedNavigationEndsThePreviousPagesSockets() async throws {
-        let preview = try browser()
-        let capture = Capture()
-        let configuration = WKWebViewConfiguration()
-        configuration.userContentController.add(capture, contentWorld: .page, name: PreviewSocketBridge.messageName)
-        configuration.setURLSchemeHandler(PageServer(), forURLScheme: DevServerPreview.scheme)
-        let page = WKWebView(frame: .zero, configuration: configuration)
-        preview.sockets.webView = page
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
-        let window = UIWindow(windowScene: scene)
-        let host = UIViewController(); window.rootViewController = host
-        page.frame = CGRect(x: 0, y: 0, width: 360, height: 600)
-        host.view.addSubview(page); window.makeKeyAndVisible()
-        defer { preview.close(); window.isHidden = true }
-        page.load(URLRequest(url: try XCTUnwrap(DevServerPreview.url(port: 5173))))
-        await fulfillment(of: [capture.posted], timeout: 10)
-        let open = try XCTUnwrap(capture.message)
-        preview.sockets.handle(open)
-        XCTAssertEqual(preview.openPageSocketCount, 1)
-        preview.webView(preview.webView, didCommit: nil)
-        XCTAssertEqual(preview.openPageSocketCount, 0, "The last page's sockets outlived its navigation")
-        preview.sockets.handle(open)
-        XCTAssertEqual(preview.openPageSocketCount, 1, "The new page's first socket reused an id the old page still held and was ignored")
-    }
-}
-
 /// Observable contract: in the companion pane on the Duo, Files spends one
 /// header row on its location, Back inside a folder, the folder picker and its
 /// actions; at accessibility text sizes the actions move into ⋯ instead of

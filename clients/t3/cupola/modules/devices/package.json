@@ -1,0 +1,24 @@
+{
+  "name": "@cupola/module-devices",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "vp test run"
+  },
+  "dependencies": {
+    "@cupola/module-relay": "workspace:*",
+    "@cupola/module-rpc-core": "workspace:*",
+    "@cupola/store": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@cupola/api": "workspace:*",
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

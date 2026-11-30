@@ -33,6 +33,14 @@ import WonderPairing
         guard events.contains(where: { $0.event.type == "message_state" || $0.event.type == "assistant_completed" }) else { return }
         update { $0.receive(events, host: host, onScreen: onScreen, now: Date()) }
     }
+    /// A reply that ended in another chat, read from T3's chat list.
+    func receiveReplyEnded(_ ended: T3Alerts.Ended, host: String) {
+        update {
+            $0.receiveReplyEnded(InAppAlertAddress(host: host, conversation: ended.conversation), key: ended.key,
+                                 failed: ended.failed, reply: ended.reply, occurredAt: ended.occurredAt,
+                                 onScreen: onScreen, now: Date())
+        }
+    }
     func receiveAttention(_ requests: [AttentionRequest], host: String) {
         update { $0.receiveAttention(requests, host: host, onScreen: onScreen, now: Date()) }
     }

@@ -199,6 +199,8 @@ protocol ComputerPeer: AnyObject {
 
     func acceptOffer(_ sdp: String) async throws -> String
     func addRemoteCandidate(_ candidate: ComputerSignalingCandidate)
+    /// Servers the computer names for reaching it off the local network. None is the default: a direct connection.
+    func useIceServers(_ servers: [ComputerIceServer])
     func attach(renderer: RTCVideoRenderer)
     func detach(renderer: RTCVideoRenderer)
     func close()
@@ -206,6 +208,25 @@ protocol ComputerPeer: AnyObject {
 
 extension ComputerPeer {
     func sample(_ completion: @escaping @Sendable (ComputerStreamSample?) -> Void) { completion(nil) }
+    func useIceServers(_ servers: [ComputerIceServer]) {}
+}
+
+/// How long a view may stay short of live before it fails. The computer takes
+/// up to 20 s to start capturing (preparing); once it offers, the connection
+/// itself gets its own, shorter wait. Before the split one 12 s wait covered
+/// both, so a slow capture start left the connection no time.
+struct ComputerConnectDeadline: Equatable, Sendable {
+    enum Phase: Equatable, Sendable { case preparing, connecting }
+    var preparing: Duration = .seconds(25)
+    var connecting: Duration = .seconds(12)
+
+    func timeout(for phase: Phase) -> Duration { phase == .preparing ? preparing : connecting }
+
+    /// Whether a wait running for `current` starts over for `next`. Only the
+    /// step forward does: a view cannot extend its wait by falling back.
+    static func restarts(from current: Phase?, to next: Phase) -> Bool {
+        current == nil || (current == .preparing && next == .connecting)
+    }
 }
 
 protocol ComputerPeerFactory: Sendable {
@@ -287,7 +308,10 @@ public final class ComputerReceiver: @unchecked Sendable {
     public let picture: ComputerPicture
     private var frameSink: ComputerFrameSink?
     private var interruptionTask: Task<Void, Never>?
-    private let reconnectTimeout: Duration
+    /// The phase `interruptionTask` waits out; nil with no wait running.
+    private var deadlinePhase: ComputerConnectDeadline.Phase?
+    private let deadline: ComputerConnectDeadline
+    private var iceServersApplied = false
     private var automaticResume = false
     public var canResumeAutomatically: Bool {
         lock.withLock { if case .failed = state { return automaticResume }; return false }
@@ -302,13 +326,14 @@ public final class ComputerReceiver: @unchecked Sendable {
 
     public init(picture: ComputerPicture = ComputerPicture()) {
         self.picture = picture
-        reconnectTimeout = .seconds(12)
+        deadline = ComputerConnectDeadline()
         peerFactory = WebRTCPeerFactory()
     }
 
-    internal init(peerFactory: any ComputerPeerFactory, reconnectTimeout: Duration = .seconds(12)) {
+    internal init(peerFactory: any ComputerPeerFactory, reconnectTimeout: Duration = .seconds(12),
+                  preparingTimeout: Duration = .seconds(25)) {
         picture = ComputerPicture()
-        self.reconnectTimeout = reconnectTimeout
+        deadline = ComputerConnectDeadline(preparing: preparingTimeout, connecting: reconnectTimeout)
         self.peerFactory = peerFactory
     }
 
@@ -377,6 +402,8 @@ public final class ComputerReceiver: @unchecked Sendable {
         self.sentLocalCandidateSequences.removeAll(keepingCapacity: true)
         self.nextLocalCandidateSequence = 0
         self.automaticResume = false
+        self.iceServersApplied = false
+        self.deadlinePhase = nil
         let sink = ComputerFrameSink { [weak self] frame in self?.receiveFrame(frame, token: token) }
         self.frameSink = sink
         lock.unlock()
@@ -460,6 +487,8 @@ public final class ComputerReceiver: @unchecked Sendable {
         frameSink = nil
         interruptionTask?.cancel()
         interruptionTask = nil
+        deadlinePhase = nil
+        iceServersApplied = false
         pollTask?.cancel()
         pollTask = nil
         qualityTask?.cancel()
@@ -582,9 +611,9 @@ public final class ComputerReceiver: @unchecked Sendable {
                         continue
                     }
                 }
-                if !response.iceServers.isEmpty {
-                    fail("This computer view requires a direct local connection.", token: token, peer: peer)
-                    return
+                // None is the local network default. A computer that names servers is reached through them.
+                if !response.iceServers.isEmpty, remoteOfferSDP == nil, markIceServersApplied(token: token) {
+                    peer.useIceServers(response.iceServers)
                 }
                 if response.state == "failed" {
                     fail(ComputerFailureText.plain(response.failureReason), token: token, peer: peer)
@@ -683,6 +712,14 @@ public final class ComputerReceiver: @unchecked Sendable {
             hostInstallationId: session.hostInstallationId,
             peerRevision: revision
         )
+    }
+
+    private func markIceServersApplied(token: UUID) -> Bool {
+        lock.withLock {
+            guard identity?.token == token, !iceServersApplied else { return false }
+            iceServersApplied = true
+            return true
+        }
     }
 
     private func adoptPeerRevision(_ revision: String, token: UUID) -> Bool {
@@ -887,30 +924,34 @@ public final class ComputerReceiver: @unchecked Sendable {
         if let interruption = inputs.interruption {
             publish(interruption, token: token)
             // Poll failures end through the poll loop's retry limit, not the connect deadline.
-            if inputs.peerInterrupted || inputs.hostState == "reconnecting" { beginInterruptionDeadline(token: token) }
+            if inputs.peerInterrupted || inputs.hostState == "reconnecting" { beginInterruptionDeadline(.connecting, token: token) }
             return
         }
         switch inputs.hostState {
         case "awaitingSource":
-            lock.withLock { interruptionTask?.cancel(); interruptionTask = nil }
+            lock.withLock { interruptionTask?.cancel(); interruptionTask = nil; deadlinePhase = nil }
             publish(.awaitingSource, token: token)
         case "preparing":
             publish(.preparing, token: token)
-            beginInterruptionDeadline(token: token)
+            beginInterruptionDeadline(.preparing, token: token)
         case "live" where inputs.canShowLive:
-            lock.withLock { interruptionTask?.cancel(); interruptionTask = nil }
+            lock.withLock { interruptionTask?.cancel(); interruptionTask = nil; deadlinePhase = nil }
             publish(.live, token: token)
         default:
             publish(.connecting, token: token)
-            beginInterruptionDeadline(token: token)
+            beginInterruptionDeadline(.connecting, token: token)
         }
     }
 
-    private func beginInterruptionDeadline(token: UUID) {
+    private func beginInterruptionDeadline(_ phase: ComputerConnectDeadline.Phase, token: UUID) {
         lock.withLock {
-            guard identity?.token == token, interruptionTask == nil else { return }
-            interruptionTask = Task.detached { [weak self, reconnectTimeout] in
-                do { try await Task.sleep(for: reconnectTimeout) } catch { return }
+            guard identity?.token == token,
+                  interruptionTask == nil || ComputerConnectDeadline.restarts(from: deadlinePhase, to: phase) else { return }
+            interruptionTask?.cancel()
+            deadlinePhase = phase
+            let wait = deadline.timeout(for: phase)
+            interruptionTask = Task.detached { [weak self] in
+                do { try await Task.sleep(for: wait) } catch { return }
                 guard let self, let peer = self.lock.withLock({ self.identity?.token == token ? self.peer : nil }) else { return }
                 self.fail("The computer view couldn’t connect. Check the network and that Cupola is running on your computer, then try again.", token: token, peer: peer, recoverable: true, fromDeadline: true)
             }
@@ -922,7 +963,7 @@ public final class ComputerReceiver: @unchecked Sendable {
         lock.withLock { automaticResume = recoverable }
         guard publish(.failed(message), token: token, fromDeadline: fromDeadline) else { return }
         lock.withLock {
-            interruptionTask?.cancel(); interruptionTask = nil
+            interruptionTask?.cancel(); interruptionTask = nil; deadlinePhase = nil
             qualityTask?.cancel(); qualityTask = nil
             pollTask?.cancel(); pollTask = nil
         }
@@ -933,7 +974,7 @@ public final class ComputerReceiver: @unchecked Sendable {
         guard isCurrent(token: token) else { return }
         lock.withLock {
             automaticResume = false
-            interruptionTask?.cancel(); interruptionTask = nil
+            interruptionTask?.cancel(); interruptionTask = nil; deadlinePhase = nil
             qualityTask?.cancel(); qualityTask = nil
         }
         publish(.closed, token: token)
@@ -1077,6 +1118,18 @@ private final class WebRTCPeer: NSObject, ComputerPeer, RTCPeerConnectionDelegat
             sdpMid: candidate.sdpMid
         )
         peerConnection.add(ice) { _ in }
+    }
+
+    func useIceServers(_ servers: [ComputerIceServer]) {
+        // STUN and TURN only, and a bounded list: the names come from the computer's reply.
+        let usable = servers.prefix(8).compactMap { server -> RTCIceServer? in
+            let urls = server.urls.filter { url in ["stun:", "stuns:", "turn:", "turns:"].contains { url.hasPrefix($0) } }
+            return urls.isEmpty ? nil : RTCIceServer(urlStrings: urls, username: server.username, credential: server.credential)
+        }
+        guard !usable.isEmpty else { return }
+        let configuration = peerConnection.configuration
+        configuration.iceServers = usable
+        peerConnection.setConfiguration(configuration)
     }
 
     func attach(renderer: RTCVideoRenderer) {

@@ -18,7 +18,7 @@ public enum PairingFailure: LocalizedError {
         case .invalidLink: "Use the complete address or pairing QR code shown on your computer."
         case .wrongHost: "This connection does not match your computer. Create a new pairing code on the intended computer."
         case .expired: "This pairing request expired. Run cupola pair on your computer for a new code."
-        case .response(let code): code == 409 ? "Confirm this device on your computer." : code == 410 ? "This request expired or was rejected. Run cupola pair on your computer for a new code." : code == 401 || code == 404 ? "Access is no longer available. Check this device with cupola devices on your computer." : "Cupola could not connect. Check your computer and try again."
+        case .response(let code): code == 409 ? "Confirm this device on your computer." : code == 410 ? "This request expired or was rejected. Run cupola pair on your computer for a new code." : code == 401 || code == 404 ? "Access is no longer available. Check this device in Cupola’s Settings → Connections on your computer." : "Cupola could not connect. Check your computer and try again."
         case .annotationRejected(_, let detail), .skillRejected(_, let detail), .hostMessage(_, let detail), .worktreeNotInProject(let detail): detail
         case .missingIdentity: "This device’s saved identity is unavailable. Pair again from your computer."
         case .homeNetworkCode: "On the same Wi-Fi, scan the QR code or paste the pairing link; a code works with a Tailscale address."
@@ -30,12 +30,11 @@ public enum PairingFailure: LocalizedError {
 /// no sealed form). It opens on the home network or over Tailscale; changing
 /// route is the fix, so callers stop retrying and say so.
 public enum RelayUnsupported: LocalizedError, Equatable, Sendable {
-    case terminal, workspacePreview
+    case workspacePreview
     /// A computer that predates signing in again through the relay.
     case signIn
     public var errorDescription: String? {
         switch self {
-        case .terminal: "Terminal can’t open through Cupola’s relay yet. It opens when you’re on the same network as your computer or connected with Tailscale."
         case .workspacePreview: "This preview can’t open through Cupola’s relay yet. It opens when you’re on the same network as your computer or connected with Tailscale."
         case .signIn: "Connect on the same network as your computer or with Tailscale to sign this device in again. The version of Cupola on your computer can’t do that through the relay."
         }
@@ -110,7 +109,15 @@ public struct Challenge: Codable, Sendable {
     public var transcript: Data {
         Data(["wonder-session-v1", deviceId, challengeId, nonce, origin, hostInstallationId, String(issuedAtMs), String(expiresAtMs)].joined(separator: "\n").utf8)
     }
-    public var verificationCode: String { String(SHA256.hash(data: transcript).map { String(format: "%02x", $0) }.joined().prefix(12)).uppercased() }
+    /// The six digits the person compares with `cupola pair`: the first 4 bytes of SHA-256 of the
+    /// transcript as a big-endian unsigned integer, mod 1 000 000, zero-padded (the host's protocol.ts).
+    public var verificationCode: String {
+        let value = SHA256.hash(data: transcript).prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) } % 1_000_000
+        return String(format: "%06u", value)
+    }
+    /// The code as a person reads it: two groups of three, `042 917`.
+    public var verificationCodeDisplay: String { Self.display(verificationCode) }
+    public static func display(_ code: String) -> String { "\(code.prefix(3)) \(code.dropFirst(3))" }
     public func validate(origin: String, hostID: String?, deviceID: String?, now: UInt64 = UInt64(Date().timeIntervalSince1970 * 1000)) throws {
         guard self.origin == origin, hostID == nil || hostInstallationId == hostID, deviceID == nil || deviceId == deviceID,
               !hostInstallationId.isEmpty, !deviceId.isEmpty, issuedAtMs < expiresAtMs else { throw PairingFailure.wrongHost }
@@ -675,22 +682,6 @@ public final class PairingAPI: Sendable {
         request.setValue(Self.compactView, forHTTPHeaderField: Self.compactViewHeader)
         return session.webSocketTask(with: request)
     }
-    /// The socket for one owner terminal; the first frame is a `TerminalAttach`.
-    public func terminalSocket(connection: SavedConnection, terminalID: String) throws -> URLSessionWebSocketTask {
-        guard terminalID.hasPrefix("term_"), terminalID.count <= 64,
-              terminalID.dropFirst(5).allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { throw PairingFailure.invalidLink }
-        let origin = try PairingLink.origin(connection.origin)
-        try refusePlaintextRelay(origin, RelayUnsupported.terminal)
-        guard var components = URLComponents(string: origin) else { throw PairingFailure.invalidLink }
-        components.scheme = "wss"
-        components.path = "/api/v1/terminals/\(terminalID)/socket"
-        guard let url = components.url else { throw PairingFailure.invalidLink }
-        var request = URLRequest(url: url, timeoutInterval: 30)
-        request.httpShouldHandleCookies = false
-        request.setValue(origin, forHTTPHeaderField: "Origin")
-        request.setValue("__Host-wonder_session=\(connection.credential.sessionToken)", forHTTPHeaderField: "Cookie")
-        return session.webSocketTask(with: request)
-    }
     public func download(_ path: String, connection: SavedConnection, file: ConversationFile) async throws -> Data {
         let (data, http) = try await fetchFile(path, connection: connection, file: file)
         try file.verify(data, mime: http.mimeType)
@@ -936,6 +927,10 @@ public final class PairingAPI: Sendable {
     /// event list and inline computer-use screenshots). Older hosts ignore it.
     static let compactViewHeader = "X-Wonder-History-View"
     static let compactView = "compact"
+    /// Tells hosts this app reads a chat family it doesn't know (`.other`), so
+    /// they may list chats on agents only T3 Code runs. Older hosts ignore it.
+    static let agentFamiliesHeader = "X-Wonder-Agent-Families"
+    static let openAgentFamilies = "open"
 
     /// Seconds a request may stay idle. An attachment upload sends up to about
     /// 11 MB of base64 and the Mac stores and hashes it before answering, so it
@@ -956,8 +951,6 @@ public final class PairingAPI: Sendable {
 
     public static func timeoutInterval(for path: String, method: String = "GET") -> TimeInterval {
         let resource = path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? path
-        // The computer bounds command approval to two 60-second attempts.
-        if method == "POST", resource == "/api/v1/t3-code/connect" { return 150 }
         if method == "GET", resource.hasPrefix("/api/v1/projects/"), resource.hasSuffix("/threads") { return 60 }
         if method == "GET", resource == "/api/v1/providers" { return 30 }
         if method == "POST", resource.hasPrefix("/api/v1/providers/"), resource.hasSuffix("/reconnect") { return 120 }
@@ -1006,6 +999,7 @@ public final class PairingAPI: Sendable {
         request.setValue(origin, forHTTPHeaderField: "Origin")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if path.hasPrefix("/api/v1/conversations/") { request.setValue(Self.compactView, forHTTPHeaderField: Self.compactViewHeader) }
+        request.setValue(Self.openAgentFamilies, forHTTPHeaderField: Self.agentFamiliesHeader)
         request.httpShouldHandleCookies = false
         // A relay address gets no credential in the clear: the sealed
         // connection carries the session and CSRF token.
@@ -1077,11 +1071,10 @@ public final class PairingAPI: Sendable {
             }
             // Edit from here and file backups say why the Mac refused (still
             // working, open on the Mac, no backups for those replies), as do a
-            // refused custom instruction or thread tools change (too long, empty).
+            // refused custom instruction change (too long, empty).
             if (path.hasPrefix("/api/v1/conversations/") && resource(path).hasSuffix("/rewind"))
                 || resource(path).hasPrefix("/api/v1/settings/file-restore")
-                || resource(path).hasPrefix(CustomInstructionSettings.path)
-                || resource(path).hasPrefix(ThreadToolSettings.path),
+                || resource(path).hasPrefix(CustomInstructionSettings.path),
                [409, 422, 502, 503].contains(status),
                let message = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
                !message.isEmpty, message.utf8.count <= 512, !message.hasPrefix("{"), !message.hasPrefix("<") {
@@ -1126,10 +1119,10 @@ public final class PairingAPI: Sendable {
                     throw PairingFailure.hostMessage(status, words)
                 }
             }
-            // Files and Terminal offer to add a worktree the Project leaves out.
+            // Files offers to add a worktree the Project leaves out.
             let filesRequest = path.hasPrefix("/api/v1/conversations/")
                 && Self.filesOperations.contains(where: { resource(path).hasSuffix("/workspace/" + $0) })
-            if filesRequest || resource(path).hasSuffix("/terminals"), status == 403, plainRefusal,
+            if filesRequest, status == 403, plainRefusal,
                (response as? HTTPURLResponse)?.value(forHTTPHeaderField: Self.errorCodeHeader) == Self.worktreeNotInProject {
                 throw PairingFailure.worktreeNotInProject(refusal)
             }
@@ -1137,13 +1130,6 @@ public final class PairingAPI: Sendable {
             // A missing folder (404) keeps its own recovery in the browser.
             if filesRequest, [403, 409, 422].contains(status), plainRefusal {
                 throw PairingFailure.hostMessage(status, refusal)
-            }
-            // Terminals say why one could not open (the limit, a protected folder).
-            if resource(path).hasSuffix("/terminals") || resource(path).hasPrefix("/api/v1/terminals/"),
-               [403, 404, 409, 429, 503].contains(status),
-               let message = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !message.isEmpty, message.utf8.count <= 512, !message.hasPrefix("{"), !message.hasPrefix("<") {
-                throw PairingFailure.hostMessage(status, message)
             }
             // The Git pill says why the Mac would not read a thread's folder (a
             // worktree left out of the Project, a removed Project).
@@ -1153,25 +1139,10 @@ public final class PairingAPI: Sendable {
                !message.isEmpty, message.utf8.count <= 512, !message.hasPrefix("{"), !message.hasPrefix("<") {
                 throw PairingFailure.hostMessage(status, message)
             }
-            // New thread in T3 Code says what to do instead (connect T3 Code,
-            // add the folder there, open it) or that it may have started.
-            if resource(path).hasPrefix("/api/v1/projects/"), resource(path).hasSuffix("/t3-code/threads"),
-               [404, 409, 422, 502, 503, 504].contains(status), plainRefusal {
-                throw PairingFailure.hostMessage(status, refusal)
-            }
             // Voice explains a missing or refused OpenAI key in the Mac's words.
             if path.hasPrefix("/api/v1/voice"), [409, 422, 502, 503].contains(status),
                let reply = try? JSONDecoder().decode([String: String].self, from: data),
                let message = reply["detail"], !message.isEmpty, message.utf8.count <= 512 {
-                throw PairingFailure.hostMessage(status, message)
-            }
-            // Run now and Delete say why the Mac refused (a run in progress, the
-            // agent offline, the thread unavailable).
-            if resource(path).hasPrefix("/api/v1/automations/"),
-               (httpMethod == "POST" && resource(path).hasSuffix("/run")) || httpMethod == "DELETE",
-               [409, 503].contains(status),
-               let message = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !message.isEmpty, message.utf8.count <= 512, !message.hasPrefix("{"), !message.hasPrefix("<") {
                 throw PairingFailure.hostMessage(status, message)
             }
             // Project creation explains a refused folder or name in plain language.

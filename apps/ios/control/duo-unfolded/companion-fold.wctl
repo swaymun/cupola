@@ -6,7 +6,7 @@
 # side. The swap button sits inside the tool header; the fold has no target. Launch fixtures open the tool in the
 # pane, so the layout is checked even without input; the taps come last.
 hinge 180
-orient landscape-right
+orient portrait
 launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-files-send --fixture project-subagents --fixture open-project-thread --fixture companion-files --arg=-wonder.sidebar.hidden --arg=NO --arg=-wonder.companionPane.flipped --arg=NO --arg=-composerPills --arg=computer,files,terminal,preview,attention,goal,agentTasks,git
 wait --id companion-pane --timeout 30
 wait --id workspace-file-list --timeout 10
@@ -17,8 +17,8 @@ wait --id companion-pane-flip --timeout 5
 order --ids workspace-file-list,message-draft
 shot duo-inner-files --display primary-1
 tree --json
-# Capture the other inner orientation and the list over an open pane.
-orient portrait
+# Capture the other inner orientation (landscape-right stacks the halves: the tool becomes a sheet, no pane).
+orient landscape-right
 wait --id open-sidebar --timeout 10
 wait --id companion-pane-expand --gone --timeout 5
 shot duo-inner-landscape-files --display primary-1
@@ -30,7 +30,7 @@ shot duo-inner-files-chats --display primary-1
 tree --json
 # The URLProtocol shell host has no terminal service; its failure state still
 # needs a reachable Chats control. The preview below owns actual terminal output.
-orient landscape-right
+orient portrait
 launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-files-send --fixture project-subagents --fixture open-project-thread --fixture companion-terminal --arg=-wonder.sidebar.hidden --arg=NO --arg=-wonder.companionPane.flipped --arg=NO
 wait --id companion-pane --timeout 30
 wait --id open-sidebar --timeout 10
@@ -50,8 +50,7 @@ wait --id companion-pane-flip --timeout 5
 shot duo-inner-terminal --display primary-1
 tree --json
 # The unfolded Duo has no native touchscreen path in the simulator (#387), so Swap and the
-# keyboard-hide key are not tapped here; the Terminal pill closes the pane through the driver.
-orient landscape-right
+# Already in the wide posture (unfolded, portrait); landscape-right would stack the halves into sheets, so the pane stays and Terminal closes from its pill.
 wait --id terminal-output --contains "build.sh" --timeout 10
 shot hinge-terminal-stacked --display primary-1
 driver on

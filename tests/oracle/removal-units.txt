@@ -1,0 +1,15 @@
+# Units that remove a feature together with its tests (lead only; read at BASE by scripts/check-port-hygiene).
+# Each removal is an owner decision recorded in the maintainers' decision log.
+REMOVE-AGENT-CU       # owner 2026-11-17: no Cupola-managed agent computer use
+FS-SKILLS-HOST        # owner 2026-11-17: no Cupola skills
+FS-HOST-REDUNDANT     # owner 2026-11-17: secrets-vault, connected-apps, usage, dev-preview retire for T3's
+MAC-DIALOGS-SIMPLE    # owner 2026-11-17: no dialog zoom
+FS-PHONE-SIMPLIFY     # owner 2026-11-17: HTML converter, Cupola tool UI and skills go
+FS-PHONE-T3-SERVICES  # owner 2026-11-17: phone moves to T3's services
+PH-REMOVE-AGENT-CU    # owner 2026-11-17
+PS-ROOT               # owner 2026-11-17: obsolete Settings rows go
+FS-RETIRE-RUST        # owner: the Rust host retires in this release
+W18-PURGE-DEAD        # owner 2026-11-22: dead host code goes with its tests
+W18-PHONE-T3-RPC      # owner 2026-11-22: host terminal/ and settings/ modules go (phone on T3 RPCs)
+W18-SERDE-SCHEMA      # owner 2026-11-22: Rust-oracle serde/channel emulation goes
+W18-SERDE-2           # owner 2026-11-22: Rust-oracle serde emulation goes

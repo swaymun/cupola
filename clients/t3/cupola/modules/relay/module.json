@@ -1,0 +1,38 @@
+{
+  "group": "relay",
+  "ported": true,
+  "owns": "the relay route: one Cloudflare Tunnel per host via `cloudflared`, provisioned with a phone's one-time grant",
+  "rpcMethods": [
+    "relay.status",
+    "relay.set",
+    "relay.enable"
+  ],
+  "httpRoutes": [
+    "GET /api/v1/relay",
+    "PUT /api/v1/relay/settings",
+    "POST /api/v1/relay/enable",
+    "GET /api/v1/relay/cloudflared",
+    "POST /api/v1/relay/cloudflared"
+  ],
+  "rust": [
+    {
+      "path": "crates/wonderd/src/relay.rs",
+      "count": 1739
+    },
+    {
+      "path": "crates/wonderd/src/lib.rs",
+      "lines": "8662-8746",
+      "note": "relay_status, relay_settings, relay_enable",
+      "count": 85
+    }
+  ],
+  "rustLines": 1824,
+  "oracle": "tests/oracle/relay",
+  "existingOracles": [
+    "tests/oracle/crypto/actions.json"
+  ],
+  "docs": [
+    "docs/protocol/RELAY.md",
+    "docs/protocol/RPC.md#methods"
+  ]
+}

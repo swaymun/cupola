@@ -1,0 +1,21 @@
+# On a computer that serves T3, the bell in the Chats list counts the waiting approval and question, opens them as a short list directly under the toolbar (as tall as its rows, no empty band), and a row jumps straight to its chat with the request card open; scripted T3 server only, no model
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats,approval,question
+assert --path t3wire.pendingRequests --equals '["runtime-request:fixture:approval","runtime-request:fixture:question"]' --timeout 30
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id sidebar-needs-you --contains "2 requests" --timeout 20
+tap --id sidebar-needs-you
+wait --id needs-you:diagnostic-host:runtime-request:fixture:approval --timeout 10
+wait --id needs-you:diagnostic-host:runtime-request:fixture:question --timeout 5
+check-layout needs-you
+shot t3-needs-you-list
+tap --id needs-you:diagnostic-host:runtime-request:fixture:approval
+wait --id approval-accept-runtime-request:fixture:approval --timeout 15
+wait --contains "rm drafts/2029-*.md" --timeout 5
+driver on
+assert --path thread.id --equals '"thread:fixture:approval"' --timeout 10
+assert --path t3wire.chatRouteRequests --equals '[]'
+driver off
+shot t3-needs-you-opened

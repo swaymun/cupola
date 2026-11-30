@@ -1,0 +1,264 @@
+diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
+index bca4f35..b467da7 100644
+--- a/apps/web/src/components/ChatView.tsx
++++ b/apps/web/src/components/ChatView.tsx
+@@ -4289,6 +4289,9 @@ export default function ChatView(props: ChatViewProps) {
+           onAddPullRequests={addPullRequestsSurfaceStable}
+           onAddDevice={addDeviceSurfaceStable}
+           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
++          onAddExtraSurface={(kind) =>
++            useRightPanelStore.getState().openExtra(activeThreadRef, kind)
++          }
+           browserAvailable={canOperatePreview && browserAvailable}
+           terminalAvailable={activeProject !== null && canOperateTerminal}
+           diffAvailable={isServerThread && diffAvailable}
+diff --git a/apps/web/src/components/RightPanelTabs.tsx b/apps/web/src/components/RightPanelTabs.tsx
+index cfc161f..29e6b0f 100644
+--- a/apps/web/src/components/RightPanelTabs.tsx
++++ b/apps/web/src/components/RightPanelTabs.tsx
+@@ -71,6 +71,11 @@ import { isElectron } from "~/env";
+ import type { DesktopPreviewOverlay } from "~/previewStateStore";
+ import { linkedThreadTitle } from "~/linkedThreadSurface";
+ import type { RightPanelSurface } from "~/rightPanelStore";
++import {
++  isRightPanelLauncherHidden,
++  rightPanelExtraSurface,
++  rightPanelExtraSurfaces,
++} from "~/rightPanelExtraSurfaces";
+ import { cn } from "~/lib/utils";
+ import { issueStatePresentation } from "~/components/issue/issuePresentation";
+ import { issueEnvironment } from "~/state/issues";
+@@ -160,6 +165,8 @@ export interface RightPanelTabsProps {
+   onAddDevice: () => void;
+   /** Absent where side chats are not offered. */
+   onAddSideChat?: (() => void) | undefined;
++  /** Opens a surface registered in rightPanelExtraSurfaces.ts. */
++  onAddExtraSurface?: ((kind: string) => void) | undefined;
+   browserAvailable: boolean;
+   terminalAvailable: boolean;
+   diffAvailable: boolean;
+@@ -341,6 +348,7 @@ function RightPanelEmptyState(props: {
+   onAddDevice: () => void;
+   /** Absent where side chats are not offered. */
+   onAddSideChat?: (() => void) | undefined;
++  onAddExtraSurface?: ((kind: string) => void) | undefined;
+   browserAvailable: boolean;
+   terminalAvailable: boolean;
+   diffAvailable: boolean;
+@@ -427,11 +435,13 @@ function RightPanelEmptyState(props: {
+           },
+         ]
+       : []),
++    ...extraSurfaceActions(props.onAddExtraSurface),
+   ] as const;
+ 
+   type SurfaceAction = (typeof actions)[number];
+ 
+-  const availableActions = actions.filter((action) => action.available);
++  const shownActions = actions.filter((action) => !isRightPanelLauncherHidden(action.label));
++  const availableActions = shownActions.filter((action) => action.available);
+   const highlightIndex =
+     availableActions.length === 0 ? -1 : Math.min(highlight, availableActions.length - 1);
+ 
+@@ -507,7 +517,7 @@ function RightPanelEmptyState(props: {
+           <T>Open a surface</T>
+         </h3>
+         <div className="flex flex-col gap-0.5">
+-          {actions.map((action) =>
++          {shownActions.map((action) =>
+             action.available ? (
+               <div
+                 key={action.label}
+@@ -589,6 +599,19 @@ function RightPanelEmptyState(props: {
+   );
+ }
+ 
++function extraSurfaceActions(onAdd: ((kind: string) => void) | undefined) {
++  if (!onAdd) return [];
++  return rightPanelExtraSurfaces().map((extra) => ({
++    label: extra.label,
++    ...(extra.description ? { description: extra.description } : {}),
++    icon: extra.icon,
++    shortcut: extra.shortcut,
++    available: true,
++    disabledReason: "",
++    onClick: () => onAdd(extra.kind),
++  }));
++}
++
+ function surfaceTitle(
+   surface: RightPanelSurface,
+   sessions: Readonly<Record<string, PreviewSessionSnapshot>>,
+@@ -626,6 +649,8 @@ function surfaceTitle(
+         surface,
+         resolve(msg("Thread on {label}", { label: surface.label })),
+       );
++    case "extra":
++      return rightPanelExtraSurface(surface.extraKind)?.label ?? surface.extraKind;
+     case "preview": {
+       const snapshot = surface.resourceId ? sessions[surface.resourceId] : null;
+       if (!snapshot || snapshot.navStatus._tag === "Idle") return resolve(msg("Browser"));
+@@ -720,6 +745,10 @@ function SurfaceIcon({
+       return <SideChatTabIcon environmentId={environmentId} threadId={surface.threadId} />;
+     case "linked-thread":
+       return <MessagesSquare className="size-3 shrink-0" />;
++    case "extra": {
++      const Icon = rightPanelExtraSurface(surface.extraKind)?.icon;
++      return Icon ? <Icon className="size-3 shrink-0" /> : null;
++    }
+     case "device":
+       return surface.target?.platform === "ios" ? (
+         <AppleIcon className="size-3 shrink-0" />
+@@ -1226,7 +1255,8 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
+           },
+         ]
+       : []),
+-  ] as const;
++    ...extraSurfaceActions(props.onAddExtraSurface),
++  ].filter((action) => !isRightPanelLauncherHidden(action.label));
+   const canAddSurface = addSurfaceActions.some((action) => action.available);
+ 
+   if ((props.open === false || !canAddSurface) && addSurfaceMenuOpen) setAddSurfaceMenuOpen(false);
+@@ -1688,6 +1718,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
+             onAddPullRequests={props.onAddPullRequests}
+             onAddDevice={props.onAddDevice}
+             onAddSideChat={props.onAddSideChat}
++            onAddExtraSurface={props.onAddExtraSurface}
+             browserAvailable={props.browserAvailable}
+             terminalAvailable={props.terminalAvailable}
+             diffAvailable={props.diffAvailable}
+diff --git a/apps/web/src/components/chat/RightPanelSurfaceContent.tsx b/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
+index 8b4bb62..9e28ab1 100644
+--- a/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
++++ b/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
+@@ -18,6 +18,7 @@ import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore"
+ import type { ShortcutMatchContext } from "../../keybindings";
+ import type { SideChatParentPanel } from "../../lib/sideChatPane";
+ import { type RightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
++import { rightPanelExtraSurface } from "../../rightPanelExtraSurfaces";
+ import {
+   PersistentThreadTerminalPanel,
+   type PersistentThreadTerminalPanelProps,
+@@ -252,6 +253,11 @@ export function RightPanelSurfaceContent(props: {
+           visible={visible && props.activeSurfaceId === surface.id}
+         />
+       );
++    case "extra": {
++      const extra = rightPanelExtraSurface(surface.extraKind);
++      if (!extra) return null;
++      return extra.render({ threadRef, visible, onClose: () => onCloseSurface(surface) });
++    }
+     case "device":
+       return (
+         <Suspense fallback={null}>
+diff --git a/apps/web/src/reopenClosedView.ts b/apps/web/src/reopenClosedView.ts
+index 96d2630..221e4d4 100644
+--- a/apps/web/src/reopenClosedView.ts
++++ b/apps/web/src/reopenClosedView.ts
+@@ -163,6 +163,9 @@ export async function reopenClosedView(
+     case "linked-thread":
+       panels.openLinkedThread(ref, surface);
+       break;
++    case "extra":
++      panels.openExtra(ref, surface.extraKind);
++      break;
+     default:
+       panels.open(ref, surface.kind);
+   }
+diff --git a/apps/web/src/rightPanelExtraSurfaces.ts b/apps/web/src/rightPanelExtraSurfaces.ts
+new file mode 100644
+index 0000000..7a1a4bb
+--- /dev/null
++++ b/apps/web/src/rightPanelExtraSurfaces.ts
+@@ -0,0 +1,46 @@
++import type { ScopedThreadRef } from "@t3tools/contracts";
++import type { ComponentType, ReactNode } from "react";
++
++/**
++ * Right-panel surfaces an embedding app registers beside T3's own kinds. A registered surface
++ * is stored as `{ id: "extra:<kind>", kind: "extra", extraKind: "<kind>" }`, gets a tab, an entry
++ * in the "Open a surface" lists and its own content. Built-in launcher entries can be hidden by
++ * label (for an app whose runtime cannot serve them).
++ */
++export interface RightPanelExtraSurfaceDefinition {
++  readonly kind: string;
++  readonly label: string;
++  readonly description?: string;
++  /** One letter for the launcher; must not repeat a built-in shortcut. */
++  readonly shortcut: string;
++  readonly icon: ComponentType<{ className?: string }>;
++  readonly render: (props: {
++    readonly threadRef: ScopedThreadRef;
++    readonly visible: boolean;
++    readonly onClose: () => void;
++  }) => ReactNode;
++}
++
++const definitions = new Map<string, RightPanelExtraSurfaceDefinition>();
++const hiddenLabels = new Set<string>();
++
++export function registerRightPanelSurface(definition: RightPanelExtraSurfaceDefinition): void {
++  definitions.set(definition.kind, definition);
++}
++
++export function rightPanelExtraSurface(kind: string): RightPanelExtraSurfaceDefinition | undefined {
++  return definitions.get(kind);
++}
++
++export function rightPanelExtraSurfaces(): ReadonlyArray<RightPanelExtraSurfaceDefinition> {
++  return [...definitions.values()];
++}
++
++/** Hides built-in launcher entries by their label, e.g. "Browser". */
++export function hideRightPanelLaunchers(labels: ReadonlyArray<string>): void {
++  for (const label of labels) hiddenLabels.add(label);
++}
++
++export function isRightPanelLauncherHidden(label: string): boolean {
++  return hiddenLabels.has(label);
++}
+diff --git a/apps/web/src/rightPanelStore.ts b/apps/web/src/rightPanelStore.ts
+index 19d0815..f7f7066 100644
+--- a/apps/web/src/rightPanelStore.ts
++++ b/apps/web/src/rightPanelStore.ts
+@@ -109,7 +109,8 @@ export type RightPanelSurface =
+    */
+   | ThreadSurface
+   /** A linked environment's thread, read through `viaEnvironmentId`; it has no thread here. */
+-  | LinkedThreadSurface;
++  | LinkedThreadSurface
++  | { id: `extra:${string}`; kind: "extra"; extraKind: string };
+ 
+ export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
+ 
+@@ -192,6 +193,8 @@ interface RightPanelStoreState {
+   ) => void;
+   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
+   openThread: (ref: ScopedThreadRef, threadId: ThreadId) => void;
++  /** Opens a surface registered in rightPanelExtraSurfaces.ts. */
++  openExtra: (ref: ScopedThreadRef, extraKind: string) => void;
+   openLinkedThread: (ref: ScopedThreadRef, target: LinkedThreadTarget) => void;
+   /** Records the title the linked environment gave, so the tab and a reopened one show it. */
+   setLinkedThreadTitle: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
+@@ -849,6 +852,12 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
+             return upsertSurface(current, singletonSurface(kind));
+           }),
+         ),
++      openExtra: (ref, extraKind) =>
++        set((state) =>
++          userAction(state, scopedThreadKey(ref), (current) =>
++            upsertSurface(current, { id: `extra:${extraKind}`, kind: "extra", extraKind }),
++          ),
++        ),
+       openDevice: (ref, target, automatic = false) =>
+         set((state) =>
+           (automatic ? automaticUpdate : userAction)(state, scopedThreadKey(ref), (current) => {
+@@ -1463,7 +1472,7 @@ export function selectThreadPanelOpen(
+ export function selectActiveRightPanel(
+   byThreadKey: Record<string, ThreadRightPanelState>,
+   ref: ScopedThreadRef | null | undefined,
+-): RightPanelKind | null {
++): RightPanelKind | "extra" | null {
+   const state = selectThreadRightPanelState(byThreadKey, ref);
+   if (!state.isOpen) return null;
+   return state.surfaces.find((surface) => surface.id === state.activeSurfaceId)?.kind ?? null;

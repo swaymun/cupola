@@ -1,22 +1,35 @@
 # devices: iphone ipad
-# Settings > computer > Claude: the Models row under Runtime opens that
-# computer's model list, with search and Select all / Select none. Fixture
-# computer; nothing is sent.
-launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture provider-updates --fixture default-models
+# Settings > Agents > Providers > Claude: Models shown, under New chats, opens
+# the computer's Claude models (T3's list, `t3-providers`) with one switch
+# each. Hiding one counts it out and New chat drops it; the last model shown
+# can't be hidden (T3 keeps one), and showing it again counts it back. There is
+# no search or Select all / Select none on T3's list: a provider's list is
+# short except OpenCode's (model-lists). Fixture computer; nothing is sent.
+launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture provider-updates --fixture default-models --fixture t3-providers
 wait --id open-sidebar --timeout 30
 sidebar open
 wait --id sidebar-settings --timeout 10
 tap --id sidebar-settings
-wait --id settings-computer:diagnostic-host --timeout 10
-tap --id settings-computer:diagnostic-host
-wait --id connection-rename --timeout 10
-tap --id settings-provider:claude
-wait --id provider-models:claude --timeout 15
+wait --id settings-agents-providers --timeout 10
+tap --id settings-agents-providers
+wait --id settings-provider:claudeAgent --contains "Ready" --timeout 15
+tap --id settings-provider:claudeAgent
+reveal up --id provider-models-shown:claudeAgent
+wait --id provider-models-shown:claudeAgent --contains "2 of 2" --timeout 15
 shot provider-models-row
-tap --id provider-models:claude
-wait --id models-count:claude:diagnostic-host --contains "2 of 2" --timeout 15
-tap --id models-select-none:claude:diagnostic-host
-wait --id models-count:claude:diagnostic-host --contains "0 of 2" --timeout 10
-shot provider-models-none
-tap --id models-select-all:claude:diagnostic-host
-wait --id models-count:claude:diagnostic-host --contains "2 of 2" --timeout 10
+tap --id provider-models-shown:claudeAgent
+wait --id provider-model-shown:claude-fixture --contains "1" --timeout 10
+hold --id provider-model-shown:claude-fixture-small --x-fraction 0.87 --seconds 0.15
+wait --id provider-model-shown:claude-fixture-small --contains "0" --timeout 10
+# The last model shown stays on: its switch does not turn off.
+hold --id provider-model-shown:claude-fixture --x-fraction 0.87 --seconds 0.15
+wait --id provider-model-shown:claude-fixture --contains "0" --never 2
+shot provider-models-one-left
+back
+wait --id provider-models-shown:claudeAgent --contains "1 of 2" --timeout 10
+tap --id provider-models-shown:claudeAgent
+hold --id provider-model-shown:claude-fixture-small --x-fraction 0.87 --seconds 0.15
+wait --id provider-model-shown:claude-fixture-small --contains "1" --timeout 10
+back
+wait --id provider-models-shown:claudeAgent --contains "2 of 2" --timeout 10
+shot provider-models-all

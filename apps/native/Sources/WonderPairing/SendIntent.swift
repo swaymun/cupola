@@ -13,6 +13,9 @@ public struct SendRequest: Codable, Sendable {
     /// Send now on a thread another app on the computer has open: the computer
     /// stops that app's process for the thread instead of waiting for it.
     public var takeOver: Bool? = nil
+    /// The attached files' records, so a computer that serves T3 can name
+    /// each one in `message.dispatch` (`T3Composer.attachments`).
+    public var attachmentFiles: [ConversationFile]? = nil
 }
 
 public struct SendReceipt: Codable, Sendable {
@@ -24,6 +27,16 @@ public struct SendReceipt: Codable, Sendable {
     /// Whether the message waits in the conversation's queue rather than being
     /// sent now; absent from Macs that do not decide it.
     public var queued: Bool? = nil
+
+    public init(clientMessageId: String, wonderMessageId: String, bodySha256: String, conversationId: String,
+                deliveryState: String, queued: Bool? = nil) {
+        self.clientMessageId = clientMessageId
+        self.wonderMessageId = wonderMessageId
+        self.bodySha256 = bodySha256
+        self.conversationId = conversationId
+        self.deliveryState = deliveryState
+        self.queued = queued
+    }
 }
 
 public enum SendFailure: Error { case empty, tooLarge, pending, receiptMismatch }
@@ -148,8 +161,10 @@ public struct ComposerIntent: Codable, Sendable {
         guard draft.utf8.count <= 65536 else { throw SendFailure.tooLarge }
         guard attachmentCount <= 4 else { throw FileFailure.tooLarge }
         guard (stagedFiles ?? []).allSatisfy({ $0.uploaded != nil }) else { throw FileFailure.notUploaded }
+        let uploaded = (stagedFiles ?? []).compactMap(\.uploaded)
         pending = PendingSend(request: SendRequest(deviceId: device, clientMessageId: clientMessageID,
-            body: draft, attachmentIds: (stagedFiles ?? []).compactMap { $0.uploaded?.id } + (draftAttachmentIds ?? []), codexSkills: CodexSkillSelection.retaining(codexSkills, in: draft), expectedTurnId: expectedTurnId, projectModel: projectModel, takeOver: takeOver ? true : nil), createdAt: ISO8601DateFormatter().string(from: Date()))
+            body: draft, attachmentIds: uploaded.map(\.id) + (draftAttachmentIds ?? []), codexSkills: CodexSkillSelection.retaining(codexSkills, in: draft), expectedTurnId: expectedTurnId, projectModel: projectModel, takeOver: takeOver ? true : nil,
+            attachmentFiles: uploaded.isEmpty ? nil : uploaded), createdAt: ISO8601DateFormatter().string(from: Date()))
         draft = ""
         stagedFiles = nil
         draftAttachmentIds = nil

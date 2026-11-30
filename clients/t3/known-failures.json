@@ -1,0 +1,29 @@
+{
+  "//": "Upstream T3 tests that cannot pass in our environment. Rules: scripts/test-report.ts (an unlisted failure fails the check; an `expect: fail` entry that passes fails the check; `flaky` may do either). Never list a Cupola test here.",
+  "failures": [
+    {
+      "suite": "server",
+      "file": "src/triage/triagePrompt.test.ts",
+      "test": "stays byte-identical to .github/triage/PLAYBOOK.md",
+      "expect": "fail",
+      "error": "Error: ENOENT: no such file or directory, open '<repo>/clients/t3/upstream/.github/triage/PLAYBOOK.md'",
+      "reason": "The test compares a prompt in the server with upstream's .github/triage/PLAYBOOK.md. `.github/` is not imported (upstream.json), so the file it reads is absent. The server code under test is unchanged; in an unmodified clone at the same commit the test passes."
+    },
+    {
+      "suite": "ssh",
+      "file": "src/tunnel.test.ts",
+      "test": "ssh tunnel scripts concurrent launches on one remote home record the server that owns it",
+      "expect": "flaky",
+      "error": "Error: Test timed out in 5000ms.",
+      "reason": "Timing. In an unmodified clone of v0.1.9 on the Boat box it timed out once (6303 ms against the test's 5000 ms limit) and passed on the next run; it starts two shell launchers with a 1500 ms publish delay. Nothing in our import touches it."
+    },
+    {
+      "suite": "provider-opencode",
+      "file": "src/server/driver.test.ts",
+      "test": "OpenCodeDriver runtime selection Go usage recovery recovers without restarting a ready catalog",
+      "expect": "flaky",
+      "error": "AssertionError: expected [ { displayName: 'OpenCode', …(17) } ] to deeply equal [ { displayName: 'OpenCode', …(18) } ]",
+      "reason": "Timing. Seen once on the Boat box (W0-DIFF, 2026-11-16) while other host processes ran beside the check: the snapshot was read before the driver's background version check had added `versionAdvisory` (the one missing key). The same suite alone passed 6 runs of 6 (185 tests each). Nothing in our import or in cupola/ touches this package; upstream/ passed the integrity step in the same run."
+    }
+  ]
+}

@@ -1215,13 +1215,8 @@ enum ReadTimestamp {
 public struct ReadRow: Identifiable, Sendable {
     /// The name of a provider as T3 Code records it in a timeline item's ID.
     public static func providerName(_ provider: String) -> String {
-        switch provider {
-        case "claudeAgent": "Claude"
-        case "opencode": "OpenCode" // provider identity
-        case "cursor": "Cursor"
-        case "codex": "Codex" // provider identity
-        default: provider.prefix(1).uppercased() + provider.dropFirst()
-        }
+        // T3 Code names Claude `claudeAgent`; every other provider id is the family's.
+        AgentFamily(host: provider == "claudeAgent" ? AgentFamily.claude.rawValue : provider).title
     }
     public let attachmentIds: [String]
     /// Set on the owner's message when the Mac did not deliver it.

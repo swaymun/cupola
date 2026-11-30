@@ -2,8 +2,8 @@
 launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-pull-requests --arg=-diagnostics-pull-requests-attention
 wait --id open-sidebar --timeout 30
 sidebar open
-wait --id pinned-thread:claude:read-fixture --timeout 20
-tap --id pinned-thread:claude:read-fixture
+wait --id pinned-thread:codex:fixture-parent-conversation --timeout 20
+tap --id pinned-thread:codex:fixture-parent-conversation
 wait --id conversation-title-menu --timeout 20
 wait --id composer-pill-row --gone --timeout 5
 shot cover-pills-bar

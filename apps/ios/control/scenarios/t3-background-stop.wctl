@@ -1,0 +1,40 @@
+# devices: iphone ipad duo
+# On a computer that serves T3, a chat's Chats row and its agent task list tell work the agent waits on (Waiting:
+# an agent task, a monitor it marked awaited) from work it only left running (Running: a dev server), as T3 does
+# (backgroundWorkHoldsCompletion). The task list offers one Stop for all of it, T3's thread.stop, because the
+# computer's config offers it (environment.capabilities.threadStop); the rows then end and the chat's row clears.
+# Scripted T3 server only, no model.
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,workspace,background-work,providers
+assert --path t3wire.live --equals true --timeout 20
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+# Waiting (spinner) and Running (no spinner) read differently in the Chats list.
+wait --id project-thread:claude:thread:fixture:workspace --contains "Waiting on background work" --timeout 20
+wait --id project-thread:claude:thread:fixture:preview --contains "Running in the background" --timeout 10
+shot background-rows
+tap --id project-thread:claude:thread:fixture:workspace
+wait --id project-subagent-status-pill --timeout 15
+driver on
+assert --path t3wire.open.thread:fixture:workspace.backgroundWork --equals '["background:bfixturedev running","background:bfixturelog waiting"]' --timeout 15
+assert --path t3wire.open.thread:fixture:workspace.backgroundStop --equals '"ready"' --timeout 10
+driver off
+tap --id project-subagent-status-pill
+wait --id "project-subagent-roster:background:bfixturedev" --contains "Running" --timeout 10
+wait --id "project-subagent-roster:background:bfixturelog" --contains "Waiting" --timeout 5
+wait --id project-background-stop --timeout 5
+shot background-tasks
+tap --id project-background-stop
+wait --id project-background-stop-confirm --timeout 5
+shot background-stop-confirm
+tap --id project-background-stop-confirm --nth 0
+wait --id "project-subagent-roster:background:bfixturedev" --gone --timeout 15
+wait --id "project-subagent-roster:background:bfixturelog" --gone --timeout 5
+wait --id project-background-stop --gone --timeout 5
+driver on
+assert --path t3wire.threadStops --equals '["thread:fixture:workspace"]' --timeout 10
+assert --path t3wire.open.thread:fixture:workspace.backgroundWork --equals '[]' --timeout 10
+assert --path t3wire.open.thread:fixture:workspace.agentTasks --equals '["thread:fixture:workspace:task interrupted","subagent:fixture:workspace:audit completed"]' --timeout 10
+driver off
+shot background-stopped

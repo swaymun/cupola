@@ -32,16 +32,25 @@ struct ProjectShortcutAddress: Equatable, Sendable {
             detail.family == family && detail.isArchived != true
     }
 
+    /// T3 names Projects and chats with colons (`project:…`, `thread:cupola:…`);
+    /// the address keeps them whole. A slash would split the address.
+    static func validID(_ value: String) -> Bool {
+        !value.isEmpty && value.utf8.count <= 128 && value.utf8.allSatisfy {
+            (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95 || $0 == 58
+        }
+    }
+
     init?(id: String) {
         guard id.utf8.count <= 640 else { return nil }
         let parts = id.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-        guard (parts.count == 3 || parts.count == 5), parts.prefix(3).allSatisfy(WonderDeepLink.validID) else { return nil }
+        guard (parts.count == 3 || parts.count == 5), parts.prefix(2).allSatisfy(WonderDeepLink.validID),
+              Self.validID(parts[2]) else { return nil }
         host = parts[0]; device = parts[1]; project = parts[2]
         if parts.count == 5 {
             guard let family = AgentFamily(rawValue: parts[3]) else { return nil }
-            let reference = parts[4].split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+            let reference = parts[4].split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
             guard reference.count == 2, [family.rawValue, "wonder"].contains(reference[0]),
-                  WonderDeepLink.validID(reference[1]) else { return nil }
+                  Self.validID(reference[1]) else { return nil }
             if reference[0] != "wonder" {
                 guard reference[1].utf8.allSatisfy({
                     (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) || $0 == 45
@@ -225,40 +234,23 @@ struct CheckProjectIntent: AppIntent {
 }
 
 enum ShortcutThreadState: String, Sendable {
-    case needsInput = "Needs input", working = "Working", idle = "Idle", unavailable = "Status unavailable"
+    case needsInput = "Needs input", working = "Working", idle = "Idle"
 }
 
 private struct ShortcutThreadResult: Sendable {
     let title: String
     let state: ShortcutThreadState
-    var inputKnown = true
-    var display: String {
-        let suffix = inputKnown ? "" : "; input status unavailable"
-        return "\(String(title.prefix(160))): \(state.rawValue)\(suffix)"
-    }
-}
+    var display: String { "\(String(title.prefix(160))): \(state.rawValue)" }
 
-/// Native process state and turn outcomes are different: a completed reply does
-/// not prove that the session's background work has stopped.
-struct ShortcutThreadActivity: Decodable, Sendable {
-    let latestTurnStatus: String
-    let runningElsewhere: Bool
-    let tasksOnMac: Bool?
-    let threadStatus: NativeThreadStatus?
-
-    var awaitsInput: Bool {
-        threadStatus?.type == "active" && (threadStatus?.activeFlags ?? []).contains {
-            ["waitingOnApproval", "waitingOnUserInput"].contains($0)
-        }
-    }
-
-    func status(needsInput: Bool) throws -> ShortcutThreadState {
-        if needsInput || awaitsInput { return .needsInput }
-        if threadStatus?.isWorking == true || latestTurnStatus == "inProgress" || runningElsewhere || tasksOnMac == true {
-            return .working
-        }
-        guard threadStatus?.isWorking == false else { throw ProjectShortcutFailure.status }
-        return .idle
+    /// A chat's state as T3's chat list says it: a request waiting on the
+    /// owner (an approval or a question) is input; a run or background task
+    /// still going is work; anything else is idle.
+    init(_ row: T3ThreadShell) {
+        let summary = T3Projection.projectThread(row)
+        title = row.title.isEmpty ? "Untitled chat" : String(row.title.prefix(160))
+        if row.pendingRuntimeRequest != nil { state = .needsInput }
+        else if summary.isRunning { state = .working }
+        else { state = .idle }
     }
 }
 
@@ -313,17 +305,22 @@ extension ConnectionLibrary {
 
     private func sendShortcut(_ address: ProjectShortcutAddress, model: ConnectionModel,
                               family: AgentFamily, message: String) async throws -> String {
-        let fence = try await readyShortcutFence(address, model: model)
+        let (fence, _) = try await readyShortcutShell(address, model: model)
         func validate() throws { try validateShortcut(address, model: model, fence: fence) }
-        async let catalog: ProjectsResponse = model.manage("/api/v1/projects")
-        async let options: AgentOptions = model.manage("/api/v1/agent-options")
-        let (projects, choices) = try await (catalog, options)
+        // The Project comes from T3's chat list; its agents and their models
+        // from T3's server config, which the started streams read next.
+        let deadline = ContinuousClock.now + .seconds(10)
+        while model.projects.t3Providers == nil || !model.projects.includedProjects.contains(where: { $0.id == address.project }) {
+            guard ContinuousClock.now < deadline else { break }
+            try await Task.sleep(for: .milliseconds(100))
+            try validate()
+        }
         try validate()
-        guard let project = projects.projects.first(where: { $0.id == address.project && $0.isIncluded }),
+        guard let project = model.projects.includedProjects.first(where: { $0.id == address.project }),
               project.primaryFolder?.isAvailable == true else { throw ProjectShortcutFailure.project }
-        guard projects.families.contains(where: { $0.family == family && $0.available }) else { throw ProjectShortcutFailure.agent }
+        guard model.projects.families.contains(where: { $0.family == family && $0.available }) else { throw ProjectShortcutFailure.agent }
         var draft = NewChatDraft(destination: .project(id: project.id), text: message, family: family)
-        draft.ensureModel(among: choices.models.filter { $0.family == family && !$0.hidden })
+        draft.ensureModel(among: (model.projects.options?.models ?? []).filter { $0.family == family && !$0.hidden })
         guard draft.model != nil else { throw ProjectShortcutFailure.agent }
         draft.folderId = project.primaryFolder?.id
         draft.rootsRevision = project.rootsRevision
@@ -443,56 +440,57 @@ extension ConnectionLibrary {
                                   subtitle: "\(detail.family.title) · \(detail.projectName) · \(model.macName)")
     }
 
-    /// One deadline covers validation plus three independent native reads. No
-    /// catalog paging, session attachment, history hydration, or cached answer.
+    /// One deadline covers the connection and T3's chat list; the chat's row
+    /// there says whether it waits on the owner or is working. Nothing is
+    /// opened, subscribed or marked read.
     func shortcutStatus(_ address: ProjectShortcutAddress, timeout: Duration = .seconds(20)) async throws -> String {
         guard let conversation = address.conversationID else { throw ProjectShortcutFailure.thread }
         let model = try shortcutModel(address)
-        do {
-            return try await withThrowingTaskGroup(of: String.self) { group in
-                defer { group.cancelAll() }
-                group.addTask {
-                    try await Task.sleep(for: timeout)
-                    throw ProjectShortcutFailure.timedOut
-                }
-                group.addTask {
-                    let fence = try await self.readyShortcutFence(address, model: model)
-                    return try await self.readShortcutStatus(address, model: model, conversation: conversation, fence: fence).display
-                }
-                guard let result = try await group.next() else { throw ProjectShortcutFailure.status }
-                return result
+        return try await shortcutRead(model, timeout: timeout, failure: .status) {
+            let (fence, shell) = try await self.readyShortcutShell(address, model: model)
+            guard let row = shell.threads.first(where: { $0.id == conversation }), row.archivedAt == nil, row.deletedAt == nil,
+                  row.projectId == address.project, T3Projection.family(row.providerInstanceId) == address.family else {
+                throw ProjectShortcutFailure.thread
             }
-        } catch let failure as ProjectShortcutFailure { throw failure }
-        catch is CancellationError { throw CancellationError() }
-        catch { throw ProjectShortcutFailure.connection(model.macName) }
+            try self.validateShortcut(address, model: model, fence: fence)
+            return ShortcutThreadResult(row).display
+        }
     }
 
-    private func readShortcutStatus(_ address: ProjectShortcutAddress, model: ConnectionModel, conversation: String,
-                                    fence: String, sharedRequests: [AttentionRequest]? = nil) async throws -> ShortcutThreadResult {
-        let detail = try await model.projects.loadDetail(conversation)
-        guard address.matches(detail, conversation: conversation) else { throw ProjectShortcutFailure.thread }
-        async let activity: ShortcutThreadActivity = model.manage("/api/v1/conversations/\(ConnectionModel.escape(conversation))/history/activity")
-        async let questions: [AsyncQuestion] = model.manage("/api/v1/conversations/\(ConnectionModel.escape(conversation))/questions")
-        let requests: [AttentionRequest]
-        if let sharedRequests { requests = sharedRequests }
-        else { requests = try await model.manage("/api/v1/approvals") }
-        let values = try await (activity, questions)
-        try validateShortcut(address, model: model, fence: fence)
-        let needsInput = SidebarSessionFilter.awaitsInput(conversation: conversation, requests: requests,
-            questions: values.1, now: UInt64(Date().timeIntervalSince1970 * 1000))
-        // The current questions API returns at most 100 rows. A full page may
-        // omit an older unanswered question, so it cannot establish all-clear.
-        guard needsInput || values.0.awaitsInput || values.1.count < 100 else { throw ProjectShortcutFailure.status }
-        let label = try values.0.status(needsInput: needsInput)
-        let title = detail.title.isEmpty ? "Untitled chat" : String(detail.title.prefix(160))
-        return ShortcutThreadResult(title: title, state: label)
-    }
-
-    /// Read the whole current catalog, with one deadline and at most four saved
-    /// chats in flight. A quiet desktop row alone never establishes all-clear.
+    /// Every chat of the Project from one read of T3's chat list, which
+    /// holds them all: the counts are complete, never a partial page.
     func shortcutProjectStatus(_ address: ProjectShortcutAddress, timeout: Duration = .seconds(30)) async throws -> String {
         guard address.family == nil, address.reference == nil else { throw ProjectShortcutFailure.project }
         let model = try shortcutModel(address)
+        return try await shortcutRead(model, timeout: timeout, failure: .projectStatus) {
+            let (fence, shell) = try await self.readyShortcutShell(address, model: model)
+            let catalog = T3Projection.catalog(shell)
+            guard let project = catalog.projects.first(where: { $0.id == address.project && $0.isIncluded }) else {
+                throw ProjectShortcutFailure.project
+            }
+            let rows = Dictionary(shell.threads.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let results = (catalog.threads[address.project] ?? []).compactMap { $0.conversationId.flatMap { rows[$0] } }
+                .map(ShortcutThreadResult.init)
+            try self.validateShortcut(address, model: model, fence: fence)
+            return Self.projectStatusLines(project.name, results)
+        }
+    }
+
+    private static func projectStatusLines(_ name: String, _ results: [ShortcutThreadResult]) -> String {
+        let working = results.filter { $0.state == .working }
+        let input = results.filter { $0.state == .needsInput }
+        let idle = results.filter { $0.state == .idle }.count
+        let inputVerb = input.count == 1 ? "needs" : "need"
+        var lines = ["\(String(name.prefix(160))): \(working.count) working, \(input.count) \(inputVerb) input, \(idle) idle."]
+        let attention = input + working
+        lines += attention.prefix(12).map(\.display)
+        if attention.count > 12 { lines.append("\(attention.count - 12) more chats. Open the Project in Cupola to see them.") }
+        return lines.joined(separator: "\n")
+    }
+
+    /// One deadline over a status read; failures other than the shortcut's own say which computer to check.
+    private func shortcutRead(_ model: ConnectionModel, timeout: Duration, failure: ProjectShortcutFailure,
+                              _ read: @escaping @MainActor () async throws -> String) async throws -> String {
         do {
             return try await withThrowingTaskGroup(of: String.self) { group in
                 defer { group.cancelAll() }
@@ -500,11 +498,8 @@ extension ConnectionLibrary {
                     try await Task.sleep(for: timeout)
                     throw ProjectShortcutFailure.timedOut
                 }
-                group.addTask {
-                    let fence = try await self.readyShortcutFence(address, model: model)
-                    return try await self.readProjectShortcutStatus(address, model: model, fence: fence)
-                }
-                guard let result = try await group.next() else { throw ProjectShortcutFailure.projectStatus }
+                group.addTask { try await read() }
+                guard let result = try await group.next() else { throw failure }
                 return result
             }
         } catch let failure as ProjectShortcutFailure { throw failure }
@@ -512,81 +507,16 @@ extension ConnectionLibrary {
         catch { throw ProjectShortcutFailure.connection(model.macName) }
     }
 
-    private func readProjectShortcutStatus(_ address: ProjectShortcutAddress, model: ConnectionModel,
-                                           fence: String) async throws -> String {
-        func validate() throws { try validateShortcut(address, model: model, fence: fence) }
-        async let catalog: ProjectsResponse = model.manage("/api/v1/projects")
-        async let approvals: [AttentionRequest] = model.manage("/api/v1/approvals")
-        let (projects, requests) = try await (catalog, approvals)
-        try validate()
-        guard let project = projects.projects.first(where: { $0.id == address.project && $0.isIncluded }) else {
-            throw ProjectShortcutFailure.project
+    /// The connection, then T3's chat list caught up (started for this read
+    /// when the app is in the background).
+    private func readyShortcutShell(_ address: ProjectShortcutAddress, model: ConnectionModel) async throws -> (String, T3ShellSnapshot) {
+        let fence = try await readyShortcutFence(address, model: model)
+        guard let shell = await model.t3ShortcutShell() else {
+            try Task.checkCancellation()
+            throw ProjectShortcutFailure.connection(model.macName)
         }
-        var rows: [ProjectThreadSummary] = []
-        var seen = Set<String>(), cursors = Set<String>()
-        var cursor: String?
-        for _ in 0..<10 {
-            var path = "/api/v1/projects/\(ConnectionModel.escape(address.project))/threads?limit=30"
-            if let cursor { path += "&cursor=" + ConnectionModel.escape(cursor) }
-            let page: ProjectThreadsPage = try await model.manage(path)
-            try validate()
-            guard page.partial.isEmpty else { throw ProjectShortcutFailure.projectStatus }
-            for row in page.threads {
-                let key = row.conversationId.map { "wonder:" + $0 } ?? row.reference
-                if seen.insert(key).inserted { rows.append(row) }
-            }
-            guard rows.count <= 300 else { throw ProjectShortcutFailure.projectStatus }
-            cursor = page.nextCursor
-            guard let cursor else { break }
-            guard !cursor.isEmpty, cursor.utf8.count <= 4096, cursors.insert(cursor).inserted else {
-                throw ProjectShortcutFailure.projectStatus
-            }
-        }
-        guard cursor == nil else { throw ProjectShortcutFailure.projectStatus }
-        var results: [ShortcutThreadResult] = []
-        for start in stride(from: 0, to: rows.count, by: 4) {
-            let batch = rows[start..<min(start + 4, rows.count)]
-            let checked = try await withThrowingTaskGroup(of: (Int, ShortcutThreadResult).self) { group in
-                for (index, row) in batch.enumerated() {
-                    group.addTask {
-                        let title = row.title.isEmpty ? "Untitled chat" : row.title
-                        guard let conversation = row.conversationId else {
-                            return (index, ShortcutThreadResult(title: title, state: row.isWorking ? .working : .unavailable,
-                                                                inputKnown: !row.isWorking))
-                        }
-                        let target = ProjectShortcutAddress(host: address.host, device: address.device, project: address.project,
-                                                            family: row.family, reference: "wonder:" + conversation)
-                        do {
-                            _ = try await self.shortcutModel(target)
-                            return (index, try await self.readShortcutStatus(target, model: model, conversation: conversation,
-                                                                             fence: fence, sharedRequests: requests))
-                        } catch is CancellationError { throw CancellationError() }
-                        catch { return (index, ShortcutThreadResult(title: title, state: .unavailable)) }
-                    }
-                }
-                var batchResults: [(Int, ShortcutThreadResult)] = []
-                for try await result in group { batchResults.append(result) }
-                return batchResults.sorted { $0.0 < $1.0 }.map(\.1)
-            }
-            try validate()
-            results += checked
-        }
-        try validate()
-        let working = results.filter { $0.state == .working }.count
-        let input = results.filter { $0.state == .needsInput }.count
-        let idle = results.filter { $0.state == .idle }.count
-        let unknown = results.filter { $0.state == .unavailable || !$0.inputKnown }.count
-        let inputVerb = input == 1 ? "needs" : "need"
-        var lines = ["\(String(project.name.prefix(160))): \(working) working, \(input) \(inputVerb) input, \(idle) idle."]
-        if unknown > 0 {
-            let noun = unknown == 1 ? "chat" : "chats"
-            lines.append("Status incomplete for \(unknown) \(noun).")
-        }
-        let attention = results.filter { $0.state == .needsInput } + results.filter { $0.state == .working } +
-            results.filter { $0.state == .unavailable }
-        lines += attention.prefix(12).map(\.display)
-        if attention.count > 12 { lines.append("\(attention.count - 12) more chats. Open the Project in Cupola to see them.") }
-        return lines.joined(separator: "\n")
+        try validateShortcut(address, model: model, fence: fence)
+        return (fence, shell)
     }
 
     /// Each operation establishes the connection once: a cold launch or a moved
@@ -633,7 +563,7 @@ extension ConnectionLibrary {
             model.projects.pinned.filter { $0.projectId == address.project }.map(\.thread)
         guard let thread = rows.first(where: { $0.reference == reference && $0.family == family }),
               !threadIsUnavailable(thread, model: model) else { throw ProjectShortcutFailure.thread }
-        if let conversation = thread.conversationId, WonderDeepLink.validID(conversation) {
+        if let conversation = thread.conversationId, ProjectShortcutAddress.validID(conversation) {
             return .chat(host: address.host, id: conversation)
         }
         // A provider without nativeSessions exposes Wonder-created

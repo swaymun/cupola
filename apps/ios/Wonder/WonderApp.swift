@@ -71,6 +71,7 @@ private struct WonderRoot: View {
             }
             .task { await LiveActivityProbe.showRequestedFixture() }
             .task { DiagnosticTestDriver.shared.start() }
+            .task { await DiagnosticT3Fixture.watchLiveAttachSignals(library) }
             .onChange(of: driverPhase) { _, phase in
                 if phase == .active { DiagnosticTestDriver.shared.start() }
                 else if phase == .background { DiagnosticTestDriver.shared.stop() }
@@ -81,9 +82,9 @@ private struct WonderRoot: View {
     @ViewBuilder private var content: some View {
         #if WONDER_DIAGNOSTICS
         if ProcessInfo.processInfo.arguments.contains("-diagnostics-ux6-settings-fixture") { UX6SettingsFixtureView() }
+        else if DiagnosticT3Fixture.wire { DiagnosticT3WireFixtureView() }
+        else if DiagnosticT3Fixture.requested { DiagnosticT3FixtureView() }
         else if DiagnosticShareFixture.requested { DiagnosticShareFixtureView() }
-        else if ProcessInfo.processInfo.arguments.contains("-diagnostics-connected-apps") { DiagnosticConnectedAppsFixtureView() }
-        else if ProcessInfo.processInfo.arguments.contains("-diagnostics-automations-fixture") { DiagnosticAutomationsFixtureView() }
         else if DiagnosticSubagentFixture.chatLayoutFixture { DiagnosticChatLayoutFixtureView() }
         else if ProcessInfo.processInfo.arguments.contains("-diagnostics-subagent-fixture") { DiagnosticSubagentFixtureView() }
         else if ProcessInfo.processInfo.arguments.contains("-diagnostics-computer-session-fixture") { ComputerSessionDiagnosticFixtureView() }
@@ -195,33 +196,48 @@ struct ConnectionsView: View {
     @ObservedObject var library: ConnectionLibrary
     var isSheet = false
     var searchEnabled = true
+    /// Set when this is the root column of two-column Settings (iPad, unfolded Duo):
+    /// rows select the page shown beside the list instead of pushing it.
+    var splitSelection: Binding<SettingsPage?>? = nil
+    /// Bumped by ⌘F (ShellState.settingsSearchFocus): the search field takes focus.
+    var searchFocusRequest = 0
     @Environment(\.voiceScene) private var voiceScene
     var backToChats: (() -> Void)? = nil
     @Environment(\.wonderTheme) private var theme
     @State private var searchQuery = ""
     @FocusState private var searchFocused: Bool
+    /// Two-column root: the row with keyboard focus.
+    @FocusState private var rowFocus: SettingsPage?
     #if WONDER_DIAGNOSTICS
     @State private var seededSearch = false
     @State private var showingVoice = false
     #endif
     @State private var searchTarget: SettingsSearchTarget?
     #if WONDER_DIAGNOSTICS
-    private var vaultPreview: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-vault-settings") }
     #endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) private var dismiss
     @AppStorage(WonderTheme.storageKey) private var themeID = WonderThemeCatalog.defaultID
-    @AppStorage(TakeOverWarning.storageKey) private var warnBeforeTakeOver = true
     @AppStorage(FollowUpBehavior.storageKey) private var followUp = FollowUpBehavior.defaultChoice
-    @AppStorage(ActionConfirmation.archiveKey) private var confirmArchive = ActionConfirmation.archiveDefault
-    @AppStorage(ActionConfirmation.deleteKey) private var confirmDelete = ActionConfirmation.deleteDefault
-    @AppStorage(LinkOpening.storageKey) private var linkOpening = LinkOpening.standard
-    @Environment(\.wonderTypography) private var typography
-    private var fontSummary: String {
-        typography.code == .system ? typography.message.name : "\(typography.message.name), \(typography.code.name)"
-    }
     @State private var adding = false
     @State private var removingUnreadable = false
+    @ObservedObject private var push = PushNotifications.shared
+    @ObservedObject private var account = WonderAccount.shared
+    /// The root's Notifications value: what the switch on its page reads.
+    private var notificationsSummary: String {
+        account.isSignedIn && !library.paired.isEmpty && push.alertsEnabled ? "On" : "Off"
+    }
+    /// The installed agents of the computer in use: "Codex, Claude +2".
+    private var providersSummary: String {
+        guard let saved = library.activeComputer else { return "" }
+        let model = library.model(for: saved)
+        let families = model.projects.families
+        // On T3: the providers T3 lists that are installed, in its order, ACP agents included.
+        let installed = model.t3Active
+            ? (model.projects.t3Providers?.providers.filter(\.setup.installed).map(\.name) ?? [])
+            : AgentFamily.allCases.filter { !families.isNotInstalled($0) }.map(\.title)
+        return installed.count > 2 ? installed.prefix(2).joined(separator: ", ") + " +\(installed.count - 2)" : installed.joined(separator: ", ")
+    }
     var body: some View {
         if isSheet {
             NavigationStack {
@@ -229,13 +245,14 @@ struct ConnectionsView: View {
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("settings-done") } }
             }
         } else {
-            // One full-width page on every device: subsections push, with no list + detail split.
+            // One column: subsections push. iPad beside Chats and the unfolded Duo show
+            // SettingsSplitOverlay instead (list beside page), per DESIGN.md's max-space rule.
             content()
             .environment(\.settingsInlineNavigation, backToChats != nil)
             #if WONDER_DIAGNOSTICS
             .onAppear {
                 if ProcessInfo.processInfo.arguments.contains("-diagnostics-settings-voice") {
-                    showingVoice = true
+                    if let splitSelection { splitSelection.wrappedValue = .voice } else { showingVoice = true }
                 }
             }
             #endif
@@ -248,23 +265,34 @@ struct ConnectionsView: View {
             guard searchEnabled, !seededSearch else { return }
             seededSearch = true
             let args = ProcessInfo.processInfo.arguments
-            if vaultPreview { searchTarget = SettingsSearchTarget(rowID: "settings-secrets", hostID: library.paired.first?.credential.hostInstallationId) }
             if let flag = args.firstIndex(of: "-diagnostics-settings-search-query"), args.indices.contains(flag + 1) { searchQuery = args[flag + 1] }
             if let flag = args.firstIndex(of: "-diagnostics-settings-search-row"), args.indices.contains(flag + 1),
                let row = SettingsSearch.rows.first(where: { $0.id == args[flag + 1] }) {
-                searchTarget = SettingsSearchTarget(rowID: row.id, hostID: row.scope == .computer ? library.paired.first?.credential.hostInstallationId : nil)
+                open(SettingsSearchTarget(rowID: row.id, hostID: row.scope == .computer ? library.activeComputer?.credential.hostInstallationId : nil))
+            }
+            // Bare flag for preview recipes (no value): the active computer's own page.
+            if args.contains("-diagnostics-open-computer-settings") {
+                open(SettingsSearchTarget(rowID: "connection-rename", hostID: library.activeComputer?.credential.hostInstallationId))
+            }
+            if let splitSelection, let flag = args.firstIndex(of: "-diagnostics-settings-page"), args.indices.contains(flag + 1),
+               let page = SettingsPage.rootPages(library: library).first(where: { $0.diagnosticName == args[flag + 1] }) {
+                splitSelection.wrappedValue = page
             }
         }
         #endif
         .onChange(of: searchQuery) { _, query in
-            if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { searchTarget = nil }
+            if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { open(nil) }
         }
         .onReceive(voiceScene?.$settingsRowRequest.compactMap { $0 }.receive(on: DispatchQueue.main).eraseToAnyPublisher()
                     ?? Empty<String, Never>().eraseToAnyPublisher()) { request in
             // Voice named a page: the same destination a search result opens.
             guard let row = SettingsSearch.rows.first(where: { $0.id == request }) else { return }
             voiceScene?.settingsRowRequest = nil
-            searchTarget = SettingsSearchTarget(rowID: row.id, hostID: row.scope == .computer ? library.paired.first?.credential.hostInstallationId : nil)
+            open(SettingsSearchTarget(rowID: row.id, hostID: row.scope == .computer ? library.activeComputer?.credential.hostInstallationId : nil))
+        }
+        // ⌘F while Settings shows searches Settings.
+        .onChange(of: searchFocusRequest) { _, _ in
+            if searchEnabled { searchFocused = true }
         }
         .navigationDestination(item: Binding(
             get: { searchTarget },
@@ -273,6 +301,20 @@ struct ConnectionsView: View {
         #if WONDER_DIAGNOSTICS
         .navigationDestination(isPresented: $showingVoice) { VoiceSettingsView(library: library) }
         #endif
+    }
+    /// A search result's page: pushed in one column, shown beside the list in two.
+    private func open(_ target: SettingsSearchTarget?) {
+        guard let splitSelection else { searchTarget = target; return }
+        if let target { splitSelection.wrappedValue = .search(target) }
+        else if case .search = splitSelection.wrappedValue { splitSelection.wrappedValue = nil }
+    }
+    /// The two-column root's next or previous row, as ↑/↓ in the system's Settings.
+    private func moveSelection(_ step: Int) {
+        guard let splitSelection else { return }
+        let pages = SettingsPage.rootPages(library: library)
+        guard !pages.isEmpty else { return }
+        let current = splitSelection.wrappedValue.flatMap { pages.firstIndex(of: $0) } ?? 0
+        splitSelection.wrappedValue = pages[min(pages.count - 1, max(0, current + step))]
     }
     private func settingsList(backAction: (() -> Void)?) -> some View {
         WonderList {
@@ -286,7 +328,7 @@ struct ConnectionsView: View {
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
                             .accessibilityIdentifier("settings-search-field")
                         if !searchQuery.isEmpty {
-                            Button { searchQuery = ""; searchTarget = nil } label: { Image(systemName: "xmark.circle.fill") }
+                            Button { searchQuery = ""; open(nil) } label: { Image(systemName: "xmark.circle.fill") }
                                 .foregroundStyle(.secondary).accessibilityLabel("Clear search")
                                 .accessibilityIdentifier("settings-search-clear")
                         }
@@ -300,6 +342,22 @@ struct ConnectionsView: View {
             }
         }
         .contentMargins(.top, 8, for: .scrollContent)
+        .environment(\.settingsSplit, splitSelection.map { selection in
+            SettingsSplitContext(selected: selection.wrappedValue, select: { selection.wrappedValue = $0 }, focus: $rowFocus)
+        })
+        // ↑/↓ start from the selected row rather than the search field, and the selection follows focus.
+        .defaultFocus($rowFocus, splitSelection?.wrappedValue)
+        .onChange(of: rowFocus) { _, page in if let page, let splitSelection { splitSelection.wrappedValue = page } }
+        .background {
+            if splitSelection != nil {
+                // ↑/↓ move the selection while no list or field has keyboard focus.
+                ZStack {
+                    Button("Previous Setting") { moveSelection(-1) }.keyboardShortcut(.upArrow, modifiers: [])
+                    Button("Next Setting") { moveSelection(1) }.keyboardShortcut(.downArrow, modifiers: [])
+                }
+                .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
+            }
+        }
         .accessibilityIdentifier("settings-root-list")
         .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { drag in
             guard !isSheet, drag.startLocation.x < 28, drag.translation.width > 70,
@@ -357,8 +415,11 @@ struct ConnectionsView: View {
         }
         if !computers.isEmpty {
             ForEach(library.paired, id: \.credential.hostInstallationId) { saved in
-                Section(SettingsSearch.scopeLabel(.computer, computer: library.model(for: saved).macName)) {
-                    ForEach(computers) { row in searchResult(row, host: saved.credential.hostInstallationId) }
+                let model = library.model(for: saved)
+                Section(SettingsSearch.scopeLabel(.computer, computer: model.macName)) {
+                    ForEach(computers.filter { SettingsSearch.offered($0, t3: model.t3Active) }) { row in
+                        searchResult(row, host: saved.credential.hostInstallationId)
+                    }
                 }
             }
         }
@@ -367,12 +428,12 @@ struct ConnectionsView: View {
         Button {
             searchFocused = false
             let target = SettingsSearchTarget(rowID: row.id, hostID: host)
-            if reduceMotion { var transaction = Transaction(); transaction.disablesAnimations = true; withTransaction(transaction) { searchTarget = target } }
-            else { searchTarget = target }
+            if reduceMotion { var transaction = Transaction(); transaction.disablesAnimations = true; withTransaction(transaction) { open(target) } }
+            else { open(target) }
         } label: {
             VStack(alignment: .leading, spacing: 3) {
                 Text(row.title).foregroundStyle(.primary)
-                Text(row.path).font(.caption).foregroundStyle(.secondary)
+                Text(ThisDevice.path(row.path)).font(.caption).foregroundStyle(.secondary)
             }.frame(maxWidth: .infinity, alignment: .leading).frame(minHeight: 44)
                 .contentShape(Rectangle())
         }
@@ -386,12 +447,12 @@ struct ConnectionsView: View {
                     .accessibilityIdentifier("settings-remove-unreadable-computers")
             } else if !library.loaded { Button("Try again") { library.load() } }
         }
-        // Computer-owned settings live under that computer. Only app-wide
-        // preferences belong alongside the Computers list.
+        // Three kinds of settings: each computer's connection, the agents that
+        // run on computers, and this device's own preferences.
         Section {
             ForEach(library.paired, id: \.credential.hostInstallationId) { saved in
-                SettingsDestinationLink {
-                    ConnectionDetail(model: library.model(for: saved), library: library)
+                SettingsDestinationLink(page: .computer(saved.credential.hostInstallationId)) {
+                    SettingsPageView(library: library, page: .computer(saved.credential.hostInstallationId))
                 } label: {
                     ComputerRow(model: library.model(for: saved), savedName: library.saved.name(for: saved))
                 }
@@ -399,11 +460,12 @@ struct ConnectionsView: View {
             }
             if let demo = library.demo {
                 // The demo computer is not paired: its page offers its providers and the ways out.
-                SettingsDestinationLink {
+                SettingsDestinationLink(page: .demo) {
                     DemoComputerSettings(model: demo, addComputer: { adding = true }, leave: { Task { await library.leaveDemo() } })
                 } label: {
                     HStack(spacing: 12) {
-                        Image(systemName: ConceptSymbol.computer).font(.title3).foregroundStyle(.secondary).frame(width: 28)
+                        Image(systemName: ConceptSymbol.computer).font(.title3).foregroundStyle(.secondary)
+                            .dynamicTypeSize(...DynamicTypeSize.accessibility1).frame(width: 28)
                             .accessibilityHidden(true)
                         Text(DemoMode.computerName).lineLimit(1)
                         DemoBadge()
@@ -414,102 +476,264 @@ struct ConnectionsView: View {
             }
             Button("Add computer", systemImage: "plus") { adding = true }.disabled(!library.loaded).accessibilityIdentifier("settings-add-computer").settingsRow("settings-add-computer")
         } header: { Text("Computers") }.id(SettingsSearch.Anchor.computers.id)
-        NotificationsSettingsSection(library: library)
         if !library.paired.isEmpty {
+            // What runs on a computer. With several computers, each page's title picks one.
             Section {
-                SettingsDestinationLink("Secrets") { SecretsSettingsView(models: library.paired.map { library.model(for: $0) }) }
-                    .accessibilityIdentifier("settings-secrets").settingsRow("settings-secrets")
-                SettingsDestinationLink("Default models") { AppDefaultModelProvidersView(library: library) }
-                    .accessibilityIdentifier("settings-default-models").settingsRow("settings-default-models")
-            } header: {
-                Text(SettingsSearch.computersScopeLabel(library.paired.map { library.model(for: $0).macName }))
-            }
+                SettingsDestinationLink(page: .providers) {
+                    SettingsPageView(library: library, page: .providers)
+                } label: {
+                    // With nothing to summarize yet the row still needs its name for VoiceOver:
+                    // LabeledContent with an empty value reads as an unlabelled button.
+                    if providersSummary.isEmpty { Text("Providers") } else { LabeledContent("Providers", value: providersSummary) }
+                }
+                .accessibilityIdentifier("settings-agents-providers").settingsRow("settings-agents-providers")
+                // The summaries are those of the computer in use, as each page opens on it.
+                let first = library.model(for: library.activeComputer ?? library.paired[0])
+                SettingsDestinationLink(page: .newChats) {
+                    SettingsPageView(library: library, page: .newChats)
+                } label: {
+                    T3AgentSettingsSummary(model: first, title: "New chats") { $0.newChatsSummary }
+                }
+                .accessibilityIdentifier("settings-new-chats").settingsRow("settings-new-chats")
+                SettingsDestinationLink(page: .keepWorking) {
+                    SettingsPageView(library: library, page: .keepWorking)
+                } label: {
+                    T3AgentSettingsSummary(model: first, title: "Keep working") { $0.keepWorkingSummary }
+                }
+                .accessibilityIdentifier("settings-keep-working").settingsRow("settings-keep-working")
+                // A computer's archived chats: the one place they are listed, as in T3.
+                SettingsDestinationLink("Archive", page: .archive) { SettingsPageView(library: library, page: .archive) }
+                    .accessibilityIdentifier("settings-archive").settingsRow("settings-archive")
+            } header: { Text("Agents") }.id(SettingsSearch.Anchor.agents.id)
         }
         Section {
-            Picker("Default send behavior", selection: $followUp) {
-                Text("Queue").tag(FollowUpBehavior.queue)
-                Text("Steer").tag(FollowUpBehavior.steer)
+            SettingsDestinationLink(page: .notifications) { SettingsPageView(library: library, page: .notifications) } label: {
+                LabeledContent("Notifications", value: notificationsSummary)
             }
-            .accessibilityIdentifier("settings-follow-up").settingsRow("settings-follow-up")
-            Toggle("Warn before taking over", isOn: $warnBeforeTakeOver)
-                .systemSwitch()
-                .accessibilityIdentifier("settings-take-over-warning").settingsRow("settings-take-over-warning")
-            Picker("Open links", selection: $linkOpening) {
-                ForEach(LinkOpening.allCases, id: \.self) { Text($0.title).tag($0) }
+            .accessibilityIdentifier("settings-notifications-row").settingsRow("settings-notifications-row")
+            SettingsDestinationLink(page: .chats) { SettingsPageView(library: library, page: .chats) } label: {
+                LabeledContent("Chats", value: followUp == FollowUpBehavior.queue ? "Queue" : "Steer")
             }
-            .accessibilityIdentifier("settings-open-links").settingsRow("settings-open-links")
-            SettingsDestinationLink("Pills") { PillsSettingsView() }
-                .accessibilityIdentifier("settings-pills").settingsRow("settings-pills")
-        } header: {
-            Text("Chats")
-        } footer: {
-            Text("Touch and hold Send for the other choice. Taking over a chat open in another app on your computer stops it there and continues it here.")
-        }.id(SettingsSearch.Anchor.chats.id)
-        Section {
-            SettingsDestinationLink("Voice") { VoiceSettingsView(library: library) }
+            .accessibilityIdentifier("settings-chats").settingsRow("settings-chats")
+            SettingsDestinationLink("Voice", page: .voice) { SettingsPageView(library: library, page: .voice) }
                 .accessibilityIdentifier("settings-voice").settingsRow("settings-voice")
-        }
-        Section {
-            Toggle("Confirm before archiving", isOn: $confirmArchive)
-                .systemSwitch()
-                .accessibilityIdentifier("settings-confirm-archive").settingsRow("settings-confirm-archive")
-            Toggle("Confirm before deleting automations", isOn: $confirmDelete)
-                .systemSwitch()
-                .accessibilityIdentifier("settings-confirm-delete").settingsRow("settings-confirm-delete")
-        } header: {
-            Text("Confirmations")
-        } footer: {
-            Text("Archiving several chats always asks first.")
-        }.id(SettingsSearch.Anchor.confirmations.id)
-        Section {
-            SettingsDestinationLink { ThemePickerView() } label: {
-                LabeledContent("Theme", value: WonderThemeCatalog.theme(id: ProcessInfo.processInfo.diagnosticThemeOverride ?? themeID).name)
+            SettingsDestinationLink(page: .appearance) { SettingsPageView(library: library, page: .appearance) } label: {
+                LabeledContent("Appearance", value: WonderThemeCatalog.theme(id: ProcessInfo.processInfo.diagnosticThemeOverride ?? themeID).name)
             }
-            .accessibilityIdentifier("settings-theme").settingsRow("settings-theme")
-            SettingsDestinationLink { FontPickerView() } label: {
-                LabeledContent("Font", value: fontSummary)
+            .accessibilityIdentifier("settings-appearance").settingsRow("settings-appearance")
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                SettingsDestinationLink("Computer view", page: .computerView) { SettingsPageView(library: library, page: .computerView) }
+                    .accessibilityIdentifier("settings-computer-view")
             }
-            .accessibilityIdentifier("settings-font").settingsRow("settings-font")
-        } header: { Text("Appearance") }
+        } header: { Text(ThisDevice.title) }.id(SettingsSearch.Anchor.thisDevice.id)
         Section {
-            Link("Something not working?", destination: AppInfo.triageURL)
-                .accessibilityIdentifier("settings-triage").settingsRow("settings-triage")
-        } footer: {
-            Text("On your computer, run `cupola triage`, then give the result to a coding agent. TRIAGE.md has the steps.")
-        }
-        // Testers report the version and build shown here.
-        Section {
-            LabeledContent("Version", value: AppInfo.versionLabel)
-                .accessibilityIdentifier("settings-version").settingsRow("settings-version")
-            Link("Privacy policy", destination: AppInfo.privacyURL)
-                .accessibilityIdentifier("settings-privacy").settingsRow("settings-privacy")
-            SettingsDestinationLink("Acknowledgements") { AcknowledgementsView() }
-                .accessibilityIdentifier("settings-acknowledgements").settingsRow("settings-acknowledgements")
-        } header: { Text("About") }.id(SettingsSearch.Anchor.about.id)
+            SettingsDestinationLink(page: .helpAbout) { SettingsPageView(library: library, page: .helpAbout) } label: {
+                LabeledContent("Help & About", value: AppInfo.versionLabel)
+            }
+            .accessibilityIdentifier("settings-help-about").settingsRow("settings-help-about")
+        }.id(SettingsSearch.Anchor.helpAbout.id)
         #if WONDER_DIAGNOSTICS
-        Section { SettingsDestinationLink("Diagnostics") { DiagnosticsView(library: library) }.accessibilityIdentifier("diagnostics-settings") }
+        Section { SettingsDestinationLink("Diagnostics", page: .diagnostics) { SettingsPageView(library: library, page: .diagnostics) }.accessibilityIdentifier("diagnostics-settings") }
             header: { Text("Developer details") }
         #endif
     }
 }
 
-/// Settings links push onto the page's navigation stack on every device.
+/// Settings links push onto the page's navigation stack. A root row (one with a
+/// `page`) in two-column Settings is a selectable row of the root's List instead.
 struct SettingsDestinationLink<Destination: View, Label: View>: View {
+    var page: SettingsPage? = nil
     let destination: Destination
     let label: Label
-    init(@ViewBuilder destination: () -> Destination, @ViewBuilder label: () -> Label) {
-        self.destination = destination(); self.label = label()
+    @Environment(\.settingsSplit) private var split
+    @Environment(\.wonderTheme) private var theme
+    init(page: SettingsPage? = nil, @ViewBuilder destination: () -> Destination, @ViewBuilder label: () -> Label) {
+        self.page = page; self.destination = destination(); self.label = label()
     }
-    init(_ title: String, @ViewBuilder destination: () -> Destination) where Label == Text {
-        self.destination = destination(); self.label = Text(title)
+    init(_ title: String, page: SettingsPage? = nil, @ViewBuilder destination: () -> Destination) where Label == Text {
+        self.page = page; self.destination = destination(); self.label = Text(title)
     }
     var body: some View {
-        NavigationLink { destination } label: { label }
+        if let page, let split {
+            // The two-column root: the row selects its page beside the list and keeps the selection fill.
+            let selected = split.selected == page
+            label.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                // The sidebar's selection fill, drawn to the row's edges inside its card.
+                .background {
+                    if selected {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous).fill(SidebarSelection.fill(theme))
+                            .padding(.horizontal, -12).padding(.vertical, -6)
+                    }
+                }
+                .onTapGesture { split.select(page) }
+                // Hardware keyboard: ↑/↓ move focus between rows and the selection follows it.
+                .focusable()
+                .focused(split.focus, equals: page)
+                .focusEffectDisabled()
+                // One element per row, as a NavigationLink row is.
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+                .accessibilityAction { split.select(page) }
+        } else {
+            NavigationLink { destination } label: { label }
+        }
+    }
+}
+
+/// Two-column Settings (iPad beside Chats, unfolded Duo): the root in Chats' column and the
+/// selected page beside it in its own navigation stack, so a page's pushes stay in its column
+/// and both stay visible. Shown over the shell, which stays mounted underneath.
+struct SettingsSplitOverlay: View {
+    @ObservedObject var library: ConnectionLibrary
+    @ObservedObject var shell: ShellState
+    /// The root's column (Chats' width; an unfolded Duo's leading display) and the page's.
+    let root: CGRect
+    let page: CGRect
+    /// The unfolded Duo: each column's title is an inline row at the same height (the page column's bar is
+    /// hidden), so the two titles line up across the hinge; pushes keep Back beside the title, as folded.
+    var inlineTitles = false
+    @Environment(\.wonderTheme) private var theme
+    var body: some View {
+        let pages = SettingsPage.rootPages(library: library)
+        let selected: SettingsPage? = {
+            guard let chosen = shell.settingsSelection else { return pages.first }
+            if case .search = chosen { return chosen }
+            return pages.contains(chosen) ? chosen : pages.first
+        }()
+        // Each column's colour reaches the middle of any gap between them (the Duo's hinge).
+        let middle = (root.maxX + page.minX) / 2
+        ZStack(alignment: .topLeading) {
+            theme.page.ignoresSafeArea()
+            theme.sidebar.frame(width: max(0, middle)).frame(maxHeight: .infinity).ignoresSafeArea()
+            ConnectionsView(library: library,
+                            splitSelection: Binding(get: { selected }, set: { shell.settingsSelection = $0 }),
+                            searchFocusRequest: shell.settingsSearchFocus,
+                            backToChats: { shell.page = nil })
+                .frame(width: root.width).frame(maxHeight: .infinity)
+                .offset(x: root.minX)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("settings-split-root")
+            NavigationStack { // theme-exempt: the page column's own stack; its pages theme themselves
+                if let selected { SettingsPageView(library: library, page: selected) }
+            }
+            .environment(\.settingsInlineNavigation, inlineTitles)
+            .environment(\.settingsHidesBar, inlineTitles)
+            // Another row starts its page afresh, without the previous page's pushes.
+            .id(selected)
+            .frame(width: page.width).frame(maxHeight: .infinity)
+            .offset(x: page.minX)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("settings-split-page")
+        }
+    }
+}
+
+/// The two-column root's selected page and how a row selects its own. Equal when the selection is,
+/// so rows redraw their fill when it changes.
+struct SettingsSplitContext: Equatable {
+    let selected: SettingsPage?
+    let select: (SettingsPage) -> Void
+    /// The row with keyboard focus; the selection follows it.
+    let focus: FocusState<SettingsPage?>.Binding
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.selected == rhs.selected }
+}
+
+/// One Settings root row's page. Rows push it in one column; two-column Settings
+/// (iPad, unfolded Duo) shows the selected one beside the list.
+enum SettingsPage: Hashable {
+    case computer(String)
+    case demo
+    case providers, newChats, keepWorking, archive
+    case notifications, chats, voice, appearance, computerView, helpAbout
+    case diagnostics
+    /// A search result or a page voice asked for.
+    case search(SettingsSearchTarget)
+
+    /// The root's selectable rows, top to bottom: ↑/↓ order and the first page shown.
+    @MainActor static func rootPages(library: ConnectionLibrary) -> [SettingsPage] {
+        var pages = library.paired.map { SettingsPage.computer($0.credential.hostInstallationId) }
+        if library.demo != nil { pages.append(.demo) }
+        if !library.paired.isEmpty {
+            pages += [.providers, .newChats, .keepWorking, .archive]
+        }
+        pages += [.notifications, .chats, .voice, .appearance]
+        if UIDevice.current.userInterfaceIdiom == .pad { pages.append(.computerView) }
+        pages.append(.helpAbout)
+        #if WONDER_DIAGNOSTICS
+        pages.append(.diagnostics)
+        #endif
+        return pages
+    }
+    /// The `-diagnostics-settings-page` name that selects it.
+    var diagnosticName: String {
+        switch self {
+        case .computer: "computer"
+        case .demo: "demo"
+        case .providers: "providers"
+        case .newChats: "new-chats"
+        case .keepWorking: "keep-working"
+        case .archive: "archive"
+        case .notifications: "notifications"
+        case .chats: "chats"
+        case .voice: "voice"
+        case .appearance: "appearance"
+        case .computerView: "computer-view"
+        case .helpAbout: "help-about"
+        case .diagnostics: "diagnostics"
+        case .search: "search"
+        }
+    }
+}
+
+/// The page a Settings root row opens, pushed or beside the list.
+struct SettingsPageView: View {
+    @ObservedObject var library: ConnectionLibrary
+    let page: SettingsPage
+    @State private var adding = false
+    var body: some View {
+        switch page {
+        case .computer(let host):
+            if let saved = library.paired.first(where: { $0.credential.hostInstallationId == host }) {
+                ConnectionDetail(model: library.model(for: saved), library: library)
+            } else {
+                ContentUnavailableView("Computer removed", systemImage: ConceptSymbol.computer)
+            }
+        case .demo:
+            if let demo = library.demo {
+                DemoComputerSettings(model: demo, addComputer: { adding = true }, leave: { Task { await library.leaveDemo() } })
+                    .sheet(isPresented: $adding) { PairComputerView(model: library.pairingModel()) }
+            }
+        case .providers:
+            AgentsComputerPage(library: library, title: "Providers") { model in AgentsProvidersList(model: model, library: library) }
+        case .newChats:
+            AgentsComputerPage(library: library, title: "New chats") { model in AgentsNewChatsPage(model: model) }
+        case .keepWorking:
+            AgentsComputerPage(library: library, title: "Keep working") { model in AgentsKeepWorkingList(model: model, projects: model.projects) }
+        case .archive:
+            AgentsComputerPage(library: library, title: "Archive") { model in ArchivedThreadsView(model: model, library: model.projects) }
+        case .notifications: SettingsNotificationsPage(library: library)
+        case .chats: SettingsChatsPage()
+        case .voice: VoiceSettingsView(library: library)
+        case .appearance: SettingsAppearancePage()
+        case .computerView: SettingsComputerViewPage()
+        case .helpAbout: SettingsHelpAboutPage()
+        case .diagnostics:
+            #if WONDER_DIAGNOSTICS
+            DiagnosticsView(library: library)
+            #else
+            EmptyView()
+            #endif
+        case .search(let target): SettingsSearchDestination(library: library, target: target)
+        }
     }
 }
 
 extension EnvironmentValues {
     @Entry var settingsInlineNavigation = false
+    /// Settings pages hide their navigation bar: the unfolded Duo's page column, whose titles are inline rows.
+    @Entry var settingsHidesBar = false
+    /// The two-column root's selection; nil in one-column Settings and on every pushed page.
+    @Entry var settingsSplit: SettingsSplitContext? = nil
 }
 
 /// The Duo puts native navigation controls in its side rail. Settings keeps
@@ -518,16 +742,21 @@ private struct SettingsNavigationTitle: ViewModifier {
     let title: String
     /// A page action (Save). In the Duo's title row it shares the Back row; elsewhere it is the toolbar's.
     var trailing: AnyView?
+    /// Replaces the title text: Agents pages' computer menu ("Studio Mac ⌄").
+    var menu: AnyView?
     @Environment(\.settingsInlineNavigation) private var inline
+    @Environment(\.settingsHidesBar) private var hidesBar
     @Environment(\.isPresented) private var isPresented
     @Environment(\.dismiss) private var dismiss
 
     func body(content: Content) -> some View {
         content
+            .toolbar(hidesBar ? .hidden : .automatic, for: .navigationBar)
             .navigationTitle(inline ? "" : title)
             .navigationBarBackButtonHidden(inline)
             .toolbar {
                 if !inline, let trailing { ToolbarItem(placement: .confirmationAction) { trailing } }
+                if !inline, let menu { ToolbarItem(placement: .principal) { menu } }
             }
             .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { drag in
                 guard inline, isPresented, drag.startLocation.x < 28, drag.translation.width > 70,
@@ -535,7 +764,26 @@ private struct SettingsNavigationTitle: ViewModifier {
                 dismiss()
             })
             .safeAreaBar(edge: .top, spacing: 0) {
-                if inline {
+                if inline, let menu {
+                    // The menu takes the title's place, so Back is the arrow alone.
+                    HStack(spacing: 8) {
+                        if isPresented {
+                            Button { dismiss() } label: {
+                                Image(systemName: "chevron.left").font(.body.weight(.semibold))
+                                    .frame(width: 44, height: 52).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Back")
+                            .accessibilityIdentifier("settings-subsection-back")
+                        }
+                        menu
+                        Spacer(minLength: 0)
+                        if let trailing { trailing }
+                    }
+                    .frame(minHeight: 44)
+                    .padding(.horizontal, 8)
+                    .background { ThemeBackdrop() }
+                } else if inline {
                     // The whole title row is the Back target, and the left-edge swipe
                     // (which hiding the system back button removes) goes back too.
                     let row = HStack(spacing: 8) {
@@ -561,7 +809,8 @@ private struct SettingsNavigationTitle: ViewModifier {
                         }
                         if let trailing { trailing }
                     }
-                    .frame(minHeight: 44)
+                    // As tall as Settings' own title row, so the two columns' titles line up on the unfolded Duo.
+                    .frame(minHeight: 52)
                     .padding(.horizontal, 8)
                     .background { ThemeBackdrop() }
                 }
@@ -572,6 +821,10 @@ private struct SettingsNavigationTitle: ViewModifier {
 extension View {
     func settingsNavigationTitle(_ title: String) -> some View {
         modifier(SettingsNavigationTitle(title: title))
+    }
+    /// With a menu in the title's place (nil shows the plain title).
+    func settingsNavigationTitle(_ title: String, menu: AnyView?) -> some View {
+        modifier(SettingsNavigationTitle(title: title, menu: menu))
     }
     /// With a page action that sits in the title row on the Duo and in the toolbar elsewhere.
     func settingsNavigationTitle<Trailing: View>(_ title: String, @ViewBuilder trailing: () -> Trailing) -> some View {
@@ -746,22 +999,31 @@ struct ConnectionDetail: View {
     @State private var renaming = false
     @State private var connectionName = ""
     @State private var renameError: String?
-    /// Control this computer, on Connected apps: kept here so leaving that page
-    /// mid-save neither loses the result nor reloads a stale value over it.
-    @StateObject private var computerControl = ComputerUseSettingsModel()
-    @AppStorage(ComputerLandscapePreference.padLayoutKey) private var experimentalPadLayout = false
-    /// Cupola on the computer, from the providers read; nil from a computer older than this app needs.
+    /// Import chats from T3 Code: the computer's offer and the running import.
+    @StateObject private var t3Import = T3ImportOffer()
+    /// The computer's status, permissions and paired devices, as it reports them.
+    @StateObject private var hostControls = HostControlsState()
+    /// Read from the computer itself: never a demo, a preview or a computer that is away.
+    private var showsHostControls: Bool {
+        model.connection != nil && !model.isDemo && !model.previewMode && model.macConnected == true
+    }
+    /// Cupola on the computer: its own update entry, or from the providers read of an earlier Cupola;
+    /// nil from a computer older than this app needs.
     @State private var cupola: MacHostCupola?
     @State private var cupolaLoaded = false
     @State private var noCupolaList = false
     private func loadCupola() async {
         guard !model.previewMode, model.connection != nil else { return }
+        // A T3-era Cupola answers for itself and has no providers list: asking only that list read
+        // every such computer as older than this app needs.
         do {
-            let response: MacProvidersResponse = try await model.manage("/api/v1/providers")
-            cupola = response.host; noCupolaList = false; cupolaLoaded = true
+            cupola = try await model.manage("/api/v1/host/update") as MacHostCupola
+            noCupolaList = false; cupolaLoaded = true
+            return
         } catch is CancellationError {
             return
         } catch PairingFailure.response(404) {
+            // An earlier Cupola, older than this app needs.
             noCupolaList = true; cupolaLoaded = true
         } catch {
             // Unread: show nothing rather than a wrong "older than needed".
@@ -772,6 +1034,9 @@ struct ConnectionDetail: View {
         WonderForm {
             Section {
                 ComputerHeader(model: model)
+                if showsHostControls { HostHealthRows(health: hostControls.health, macName: model.macName) }
+                // Cupola on the computer: its version, and the update command only when it is outdated.
+                if model.connection != nil, !model.isDemo { ComputerCupolaSection(macName: model.macName, host: cupola, loaded: cupolaLoaded, noProviderList: noCupolaList) }
                 if model.connection != nil {
                     Button {
                         connectionName = model.connection?.hostName ?? ""
@@ -805,15 +1070,6 @@ struct ConnectionDetail: View {
                     Text("Your computer and your other devices show this name too.")
                 }
             }.id(SettingsSearch.Anchor.computer.id)
-            if UIDevice.current.userInterfaceIdiom == .pad {
-                Section {
-                    Toggle("Experimental iPad layout", isOn: $experimentalPadLayout)
-                        .systemSwitch()
-                        .accessibilityIdentifier("computer-experimental-ipad-layout")
-                } footer: {
-                    Text("In landscape, the computer view puts a trackpad on one side and a one-hand keyboard on the other. Portrait is unchanged.")
-                }
-            }
             if model.connection != nil, !model.isDemo, !model.previewMode {
                 RemoteAccessSection(computer: model.macName, usingRelay: model.usingRelay, origin: model.connection?.origin,
                                     keyPinned: model.connection?.hostKeyPin != nil,
@@ -822,47 +1078,13 @@ struct ConnectionDetail: View {
                                     enable: { [model] account in try await model.enableRelay(account: account) },
                                     failureText: { [model] error in model.relayFailure(error) })
             }
-            ComputerNewChatDefaultSection(model: model).id(model.assignmentScope)
-                .id(SettingsSearch.Anchor.newChatDefault.id)
-            // Once, on the computer's page, above its providers.
-            if model.connection != nil, !model.isDemo { ComputerCupolaSection(macName: model.macName, host: cupola, loaded: cupolaLoaded, noProviderList: noCupolaList) }
-            Section {
-                ForEach(AgentFamily.allCases, id: \.settingsProviderID) { family in
-                    // Not installed: greyed, and its page says how to install it.
-                    let missing = model.projects.families.isNotInstalled(family)
-                    NavigationLink { ProviderSettingsView(model: model, family: family) } label: {
-                        HStack(spacing: 12) {
-                            ProviderIcon(family: family, size: 22).frame(width: 28).accessibilityHidden(true)
-                                .opacity(missing ? 0.5 : 1)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(family.title)
-                                if missing { Text("Not installed").font(.footnote) }
-                            }
-                            .foregroundStyle(missing ? .secondary : .primary)
-                        }
-                        .frame(minHeight: 36)
-                    }
-                    .accessibilityIdentifier("settings-provider:" + family.rawValue).settingsRow("settings-provider:" + family.rawValue)
-                }
-            } header: {
-                Text("Providers")
+            if showsHostControls {
+                MacPermissionsSection(permissions: hostControls.permissions, macName: model.macName)
+                PairedDevicesLink(model: model, state: hostControls)
             }
-            Section {
-                // T3 Code, Control this computer and the apps each agent can use.
-                NavigationLink("Connected apps") { ConnectedAppsView(model: model, computerControl: computerControl) }
-                    .accessibilityIdentifier("connection-connected-apps").settingsRow("connection-connected-apps")
-            }.id(SettingsSearch.Anchor.connectedApps.id)
-            Section {
-                NavigationLink("Manage Projects") { ManageProjectsView(models: library.saved.connections.map { library.model(for: $0) }, embedded: true) }
-                    .accessibilityIdentifier("connection-projects").settingsRow("connection-projects")
-                ProjectWorktreeSetting(library: model.projects, accessEnded: model.accessEnded)
-            } header: {
-                Text("Projects")
-            }.id(SettingsSearch.Anchor.projects.id)
-            // Saved values stay readable after access ends; changes would not reach the computer.
-            AutoArchiveSection(library: model.projects, computer: model.macName).disabled(model.accessEnded).id(SettingsSearch.Anchor.autoArchive.id)
-            ContinuationSection(library: model.projects, computer: model.macName).disabled(model.accessEnded).id(SettingsSearch.Anchor.continuation.id)
-            WonderSkillsSection(model: model)
+            if t3Import.answer?.offered == true {
+                Section { T3ImportRow(offer: t3Import, model: model) }.id(SettingsSearch.Anchor.t3Import.id)
+            }
             if model.connection != nil {
                 // Routes, relay and the paired key: transport detail, kept out of the page above.
                 Section {
@@ -880,6 +1102,9 @@ struct ConnectionDetail: View {
         .accessibilityIdentifier("connection-settings")
         .settingsNavigationTitle(model.macName).navigationBarTitleDisplayMode(.inline)
         .task(id: model.assignmentScope) { await loadCupola() }
+        .task(id: model.assignmentScope + ":\(model.macConnected == true)") { await t3Import.load(model) }
+        .task(id: model.assignmentScope + ":hosts:\(model.macConnected == true)") { await hostControls.load(model) }
+        .onDisappear { t3Import.stop() }
         .task {
             await model.check()
         }
@@ -901,7 +1126,6 @@ struct ConnectionDetail: View {
             Text(renameError ?? "")
         }
         .onChange(of: model.connection == nil) { _, removed in if removed { dismiss() } }
-        .onChange(of: model.assignmentScope) { _, _ in computerControl.invalidate() }
         .sheet(isPresented: $pairing, onDismiss: {
             if let host = model.connection?.credential.hostInstallationId,
                let latest = library.saved.connections.first(where: { $0.credential.hostInstallationId == host }),
@@ -911,7 +1135,7 @@ struct ConnectionDetail: View {
             Button("Cancel", role: .cancel) { }
             Button("Remove connection", role: .destructive) { Task { await model.forget() } }
         } message: {
-            Text("This removes this computer’s saved chats, drafts and credentials from this device, and asks the computer to disconnect it. Other connections stay saved. If the computer can’t be reached or can’t prove its security key, remove this device there with cupola devices.")
+            Text("This removes this computer’s saved chats, drafts and credentials from this device, and asks the computer to disconnect it. Other connections stay saved. If the computer can’t be reached or can’t prove its security key, remove this device there in Cupola’s Settings → Connections.")
         }
     }
 
@@ -1103,42 +1327,15 @@ struct ConnectionRoutesDetail: View {
     }
 }
 
-/// Phone-wide choices to confirm before archiving one chat or deleting an
-/// automation, as T3 Code offers. Archive asks nothing by default.
+/// The phone-wide choice to confirm before deleting an automation, as T3 Code offers.
 enum ActionConfirmation {
-    static let archiveKey = "wonder.confirm.archive"
-    static let archiveDefault = false
     static let deleteKey = "wonder.confirm.delete"
     static let deleteDefault = true
 }
 
-/// The computer's auto-archive rule, for every Project without its own. Hidden
-/// on hosts that have no auto-archive.
-private struct AutoArchiveSection: View {
-    @ObservedObject var library: ProjectLibrary
-    let computer: String
-    var body: some View {
-        if let rule = library.autoArchive {
-            Section {
-                AutoArchiveRuleFields(rule: rule, saving: library.savingAutoArchive) { changed in
-                    Task { await library.setAutoArchive(changed) }
-                }
-                if let failure = library.autoArchiveFailure {
-                    Text(failure).font(.caption).foregroundStyle(.secondary)
-                        .accessibilityIdentifier("auto-archive-error")
-                }
-            } header: {
-                Text("Auto-archive")
-            } footer: {
-                Text("Pinned chats and chats that are working or waiting for you stay. A Project can have its own rule.")
-            }
-        }
-    }
-}
-
 /// Whether the computer continues work without the owner. Hidden on hosts
 /// that cannot.
-private struct ContinuationSection: View {
+struct ContinuationSection: View {
     @ObservedObject var library: ProjectLibrary
     let computer: String
     var body: some View {
@@ -1172,88 +1369,6 @@ private struct ContinuationSection: View {
             } footer: {
                 Text("A chat stopped by a usage limit, a crash or a restart continues where it stopped. You can cancel that in the chat.")
             }
-        }
-    }
-}
-
-/// The days picker and merge switch, shared by Settings and a Project's editor.
-struct AutoArchiveRuleFields: View {
-    let rule: AutoArchiveRule
-    var saving = false
-    var identifier = "auto-archive"
-    let change: (AutoArchiveRule) -> Void
-    private var choices: [Int] {
-        AutoArchiveRule.dayChoices.contains(rule.idleDays)
-            ? AutoArchiveRule.dayChoices : (AutoArchiveRule.dayChoices + [rule.idleDays]).sorted()
-    }
-    var body: some View {
-        Picker(selection: Binding(get: { rule.idleDays }, set: { change(AutoArchiveRule(idleDays: $0, onMerge: rule.onMerge)) })) {
-            ForEach(choices, id: \.self) { Text(AutoArchiveRule.daysLabel($0)).tag($0) }
-        } label: {
-            HStack {
-                Text("Archive idle chats")
-                if saving { ProgressView().controlSize(.small) }
-            }
-        }
-        .disabled(saving)
-        .accessibilityIdentifier(identifier + "-days").settingsRow(identifier + "-days")
-        Toggle("Archive when the pull request merges", isOn: Binding(get: { rule.onMerge }, set: {
-            change(AutoArchiveRule(idleDays: rule.idleDays, onMerge: $0))
-        }))
-        .systemSwitch()
-        .disabled(saving)
-        .accessibilityIdentifier(identifier + "-on-merge").settingsRow(identifier + "-on-merge")
-    }
-}
-
-/// What the Worktree chats row shows. A computer that no longer accepts this
-/// device never answers the read, so its row says how to recover instead of
-/// waiting for it.
-struct WorktreeSettingPresentation: Equatable {
-    let isOn: Bool
-    let isEnabled: Bool
-    let isLoading: Bool
-    let note: String?
-    let canRetry: Bool
-
-    init(includeWorktrees: Bool?, saving: Bool, failure: String?, accessEnded: Bool) {
-        isOn = includeWorktrees ?? true
-        if accessEnded {
-            isEnabled = false; isLoading = false; note = "Pair again to change this."; canRetry = false
-        } else {
-            isEnabled = includeWorktrees != nil && !saving
-            isLoading = saving || (includeWorktrees == nil && failure == nil)
-            note = failure; canRetry = failure != nil
-        }
-    }
-}
-
-/// One choice for every Project/provider on the connected host.
-private struct ProjectWorktreeSetting: View {
-    @ObservedObject var library: ProjectLibrary
-    let accessEnded: Bool
-    var body: some View {
-        let shown = WorktreeSettingPresentation(includeWorktrees: library.includeWorktrees, saving: library.savingWorktrees,
-                                                failure: library.worktreesFailure, accessEnded: accessEnded)
-        Toggle(isOn: Binding(get: { shown.isOn }, set: { value in
-            Task { await library.setIncludeWorktrees(value) }
-        })) {
-            HStack {
-                Text("Worktree chats")
-                if shown.isLoading { ProgressView().controlSize(.small) }
-            }
-        }
-        .systemSwitch()
-        .disabled(!shown.isEnabled)
-        .accessibilityIdentifier("include-worktrees-chats").settingsRow("include-worktrees-chats")
-        .task(id: accessEnded) { if !accessEnded { await library.refreshWorktreeSettings() } }
-        if let note = shown.note {
-            Text(note).font(.caption).foregroundStyle(.secondary)
-                .accessibilityIdentifier(accessEnded ? "worktrees-settings-pair-again" : "worktrees-settings-error")
-        }
-        if shown.canRetry {
-            Button("Try again") { Task { await library.refreshWorktreeSettings() } }
-                .accessibilityIdentifier("worktrees-settings-retry")
         }
     }
 }
@@ -1294,7 +1409,9 @@ private struct ComputerRow: View {
         let state = ComputerState(model)
         let name = model.connection?.hostName ?? savedName
         HStack(spacing: 12) {
-            Image(systemName: ConceptSymbol.computer).font(.title3).foregroundStyle(.secondary).frame(width: 28)
+            // The 28 pt column holds the glyph up to AX1; beyond it the glyph drew over the name and status.
+            Image(systemName: ConceptSymbol.computer).font(.title3).foregroundStyle(.secondary)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1).frame(width: 28)
             VStack(alignment: .leading, spacing: 2) {
                 Text(name).lineLimit(1)
                 HStack(spacing: 4) {
@@ -1334,197 +1451,23 @@ private struct ComputerHeader: View {
     }
 }
 
-/// This setting is read and written on the selected computer, alongside its
-/// model preferences; it is independent of the shared model picker.
-private struct ComputerNewChatDefaultSection: View {
-    @ObservedObject var model: ConnectionModel
-    @State private var confirmed: Bool?
-    @State private var pending: Bool?
-    @State private var loading = false
-    @State private var readID = UUID()
-    @State private var failure: String?
-
-    var body: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 8) {
-                Toggle(isOn: Binding(
-                    get: { pending ?? confirmed ?? false },
-                    set: { value in Task { await save(value) } }
-                )) {
-                    Text("Start new chats in T3 Code")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            let next = !(pending ?? confirmed ?? false)
-                            Task { await save(next) }
-                        }
-                }
-                .disabled(confirmed == nil || loading || pending != nil || model.accessEnded)
-                .systemSwitch()
-                .accessibilityIdentifier("computer-start-new-chats-in-t3").settingsRow("computer-start-new-chats-in-t3")
-                if loading || pending != nil { ProgressView().controlSize(.small).accessibilityIdentifier("computer-new-chat-default-loading") }
-                if let failure {
-                    Text(failure).font(.caption).foregroundStyle(.secondary)
-                        .accessibilityIdentifier("computer-new-chat-default-error")
-                    Button { Task { await load() } } label: {
-                        Text("Try again").frame(minHeight: 44).contentShape(Rectangle())
-                    }.accessibilityIdentifier("computer-new-chat-default-retry")
-                }
-            }
-            .task(id: model.assignmentScope + (model.macConnected == true ? ":ready" : ":waiting")) { await load() }
-        }
-    }
-
-    private func load() async {
-        guard pending == nil else { return }
-        let scope = model.assignmentScope, requestID = UUID()
-        readID = requestID
-        loading = true; failure = nil
-        defer { if readID == requestID { loading = false } }
-        do {
-            let defaults: DefaultModelPreferences = try await model.manage("/api/v1/settings/default-models")
-            guard !Task.isCancelled, scope == model.assignmentScope else { return }
-            guard readID == requestID else { return }
-            confirmed = defaults.startsInT3Code == true
-        } catch {
-            guard !Task.isCancelled, scope == model.assignmentScope, readID == requestID else { return }
-            confirmed = nil; failure = "Couldn’t read this computer’s default. Try again."
-        }
-    }
-
-    private func save(_ enabled: Bool) async {
-        guard pending == nil, confirmed != nil, !loading, !model.accessEnded else { return }
-        let scope = model.assignmentScope
-        readID = UUID(); loading = false
-        pending = enabled; failure = nil
-        defer { pending = nil }
-        do {
-            let body = try JSONSerialization.data(withJSONObject: ["startsInT3Code": enabled])
-            let defaults: DefaultModelPreferences = try await model.manage("/api/v1/settings/default-models", method: "PUT", body: body)
-            guard !Task.isCancelled, scope == model.assignmentScope else { return }
-            confirmed = defaults.startsInT3Code == true
-        } catch {
-            guard !Task.isCancelled, scope == model.assignmentScope else { return }
-            failure = "Couldn’t save this computer’s default. Try again."
-        }
-    }
-}
-
-/// Shared chooser for defaults stored on each compatible paired computer.
-struct AppDefaultModelProvidersView: View {
-    @ObservedObject var library: ConnectionLibrary
-    var body: some View {
-        WonderList {
-            Section {
-                ForEach(AgentFamily.allCases, id: \.settingsDefaultProviderID) { family in
-                    NavigationLink {
-                        AppDefaultModelsView(library: library, family: family)
-                    } label: {
-                        Label { Text(family.title) } icon: { ProviderIcon(family: family).accessibilityHidden(true) }
-                    }
-                    .accessibilityIdentifier("provider-default-model:" + family.rawValue).settingsRow("provider-default-model:" + family.rawValue)
-                }
-            } header: {
-                Text(SettingsSearch.computersScopeLabel(library.paired.map { library.model(for: $0).macName }))
-            }.id(SettingsSearch.Anchor.defaultProviders.id)
-        }
-        .settingsNavigationTitle("Default models").navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-/// Settings > a named computer > a provider. Every read and action uses this
-/// computer's model; the shared defaults chooser has a separate Settings path.
+/// Agents › Providers › a provider, on one computer: T3's provider page.
+/// Every read and action uses this computer's model.
 struct ProviderSettingsView: View {
     @ObservedObject var model: ConnectionModel
     let family: AgentFamily
-    /// The computer did not answer the last chat detail read.
-    @State private var chatDetailUnread = false
+    /// Default models are saved on this device for every computer; without a library the row is left out.
+    var library: ConnectionLibrary?
     var body: some View {
-        WonderForm {
-            MacProvidersSection(model: model, family: family, title: SettingsSearch.scopeLabel(.computer, computer: model.macName))
-            if model.projects.capabilities(family).usageLimits {
-                SettingsProviderUsageSection(model: model, family: family)
+        // Search results and links land here too.
+        if model.t3Active, let provider = model.projects.t3Providers?.settingsProvider(family) {
+            T3ProviderPage(model: model, instanceId: provider.instanceId, library: library)
+        } else {
+            WonderForm {
+                Text(model.t3Active ? "\(family.title) isn’t set up on \(model.macName)." : "Connect to \(model.macName) to see \(family.title).")
+                    .foregroundStyle(.secondary).accessibilityIdentifier("provider-missing:" + family.rawValue)
             }
-            Section {
-                ChatDetailRow(model: model, projects: model.projects, family: family, unread: chatDetailUnread)
-            } header: {
-                Text("Chat detail")
-            }.id(SettingsSearch.Anchor.chatDetail.id)
-        }
-        .task(id: model.assignmentScope) { chatDetailUnread = !(await model.projects.refreshChatDetail()) }
-        .settingsNavigationTitle(family.title).navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-/// One computer's chat detail for a provider: Conversation, Commentary &
-/// tools or Thinking, each with its one-line description. That Mac stores the
-/// choice, so this reads it there when the page opens and saves it there;
-/// offline, the last answer shows and the choices wait for the connection.
-private struct ChatDetailRow: View {
-    @ObservedObject var model: ConnectionModel
-    @ObservedObject var projects: ProjectLibrary
-    let family: AgentFamily
-    let unread: Bool
-    @State private var pending: ChatDetailLevel?
-    @State private var failure: String?
-    @Environment(\.wonderTheme) private var theme
-
-    private struct Choice: Identifiable {
-        let family: AgentFamily
-        let level: ChatDetailLevel
-        var id: String { "provider-chat-detail:" + family.rawValue + ":" + level.rawValue }
-    }
-    var body: some View {
-        let current = projects.chatDetail?.detail(for: family)
-        let selected = pending ?? current ?? .everything
-        // The lazy list must know the search anchor before it creates the row.
-        ForEach(ChatDetailLevel.allCases.map { Choice(family: family, level: $0) }) { choice in
-            let level = choice.level
-            HStack(spacing: 10) {
-                Button {
-                    Task { await save(level) }
-                } label: {
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(level.title).foregroundStyle(.primary)
-                            Text(level.summary).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 8)
-                        Image(systemName: "checkmark")
-                            .font(.body.weight(.semibold)).foregroundStyle(theme.accent)
-                            .opacity(level == selected ? 1 : 0)
-                    }
-                    .frame(minHeight: 44).contentShape(Rectangle())
-                }
-                .disabled(pending != nil || current == nil || model.accessEnded)
-                .accessibilityValue(level == selected ? "Selected" : "")
-                .accessibilityIdentifier("provider-chat-detail:" + family.rawValue + ":" + level.rawValue).settingsRow(choice.id)
-                if pending == level {
-                    ProgressView().accessibilityLabel("Saving")
-                        .accessibilityIdentifier("provider-chat-detail-saving:" + family.rawValue)
-                }
-            }
-        }
-        if let failure {
-            Text(failure).font(.caption).foregroundStyle(.red)
-                .accessibilityIdentifier("provider-chat-detail-failure:" + family.rawValue)
-        } else if current == nil, unread {
-            Text("Connect to \(model.macName) to choose.").font(.caption).foregroundStyle(.secondary)
-        }
-    }
-
-    private func save(_ detail: ChatDetailLevel) async {
-        guard pending == nil, detail != projects.chatDetail?.detail(for: family) else { return }
-        pending = detail; failure = nil
-        defer { pending = nil }
-        do {
-            try await projects.setChatDetail(family, detail)
-        } catch is CancellationError {
-            return
-        } catch PairingFailure.hostMessage(_, let message) {
-            failure = message
-        } catch {
-            failure = "\(model.macName) didn’t save the change. Try again."
+            .settingsNavigationTitle(family.title).navigationBarTitleDisplayMode(.inline)
         }
     }
 }
@@ -1547,533 +1490,6 @@ enum UsageAutoRefresh {
     }
 }
 
-/// A setting a Mac may not offer: nil when it has none or the read fails. A
-/// cancelled read keeps what the page shows: the update check's task ends as
-/// soon as its own read reports the finished update, mid-way through these.
-enum OptionalHostSetting {
-    @MainActor static func read<T>(keeping current: T?, _ read: @MainActor () async throws -> T) async -> T? {
-        do { return try await read() } catch {
-            let cancelled = Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled
-            return cancelled ? current : nil
-        }
-    }
-}
-
-/// Codex and Claude on this Mac, as wonder providers reports them, with
-/// the Mac's Reconnect when what Wonder runs is out of step with what is
-/// installed. Sign-in uses the provider's own setup on this computer.
-private struct MacProvidersSection: View {
-    @ObservedObject var model: ConnectionModel
-    /// The provider a provider page shows.
-    let family: AgentFamily
-    var title = "Status"
-    @State private var providers: [MacProviderStatus] = []
-    /// The computer answered the providers list with "not found": an earlier Cupola.
-    @State private var noProviderList = false
-    @State private var loading = false
-    @State private var loaded = false
-    @State private var failure: String?
-    @State private var reconnecting: String?
-    /// With `reconnecting`: the request starts an update rather than a reconnect.
-    @State private var installing = false
-    @State private var messages: [String: (text: String, failed: Bool)] = [:]
-    /// File backups for Edit from here; nil until read, or on a Mac without them.
-    @State private var fileRestore: FileRestoreSettings?
-    /// Claude's Claude app setting; nil until read, or on a Mac without it.
-    @State private var claudeApp: ClaudeAppSettings?
-    /// What this Mac adds to the turns Cupola runs; nil until read, or on a Mac without them.
-    @State private var customInstructions: CustomInstructionSettings?
-    @State private var threadTools: ThreadToolSettings?
-    /// The program, arguments and environment this Mac starts providers with; nil until read, or on a Mac without them.
-    @State private var runtimeSettings: ProviderRuntimeSettings?
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    var body: some View {
-        let providers = providers.filter { $0.family == family }
-        Group {
-            Section {
-                if noProviderList {
-                    Text("\(family.title)’s status can’t be read until Cupola is updated on \(model.macName).").foregroundStyle(.secondary)
-                        .accessibilityIdentifier("provider-status-unavailable")
-                } else if providers.isEmpty && loaded {
-                    Text("\(family.title) isn’t set up on \(model.macName).").foregroundStyle(.secondary)
-                        .accessibilityIdentifier("provider-missing:" + family.rawValue)
-                } else if providers.isEmpty {
-                    if let failure {
-                        Text(failure).foregroundStyle(.secondary).accessibilityIdentifier("providers-failure")
-                        Button("Try again") { Task { await load(refresh: true) } }.disabled(loading)
-                    } else {
-                        ProgressView("Checking providers…").accessibilityIdentifier("providers-loading")
-                    }
-                }
-                ForEach(providers) { provider in
-                    row(provider)
-                }
-            } header: {
-                HStack {
-                    Text(title).accessibilityIdentifier("provider-computer")
-                    Spacer()
-                    if loading && !providers.isEmpty { ProgressView().controlSize(.small).accessibilityLabel("Checking providers") }
-                }
-            }.id(SettingsSearch.Anchor.providerStatus.id)
-            // Runtime holds the Claude app and Rewind settings too; a Mac without runtime
-            // settings keeps them here.
-            let runtimeHome = !providers.isEmpty && runtimeSettings?.entry(family) != nil
-            if runtimeHome {
-                Section { ProviderRuntimeRow(model: model, family: family, settings: $runtimeSettings,
-                                             claudeApp: $claudeApp, fileRestore: $fileRestore) }
-                    .id(SettingsSearch.Anchor.runtime.id)
-            } else if !providers.isEmpty {
-                ProviderRuntimeExtras(model: model, family: family, claudeApp: $claudeApp, fileRestore: $fileRestore)
-            }
-            if !providers.isEmpty, customInstructions?.provider(family) != nil || threadTools?.enabled(family) != nil {
-                Section {
-                    AgentAdditionRows(model: model, family: family, instructions: $customInstructions, threadTools: $threadTools)
-                } header: {
-                    Text("Added by Cupola")
-                } footer: {
-                    Text("Applies only to chats Cupola runs, not to sessions you start in \(family.title)’s own apps.")
-                }.id(SettingsSearch.Anchor.providerAdditions.id)
-            }
-        }
-        .task(id: model.assignmentScope) { await load(refresh: false) }
-        // The installer runs on the Mac; check until it finishes while this page is open.
-        .task(id: updating) {
-            while updating, !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(2))
-                if Task.isCancelled || !updating { break }
-                await load(refresh: false)
-            }
-        }
-    }
-
-    private var updating: Bool {
-        providers.contains { $0.family == family && $0.update?.status == "updating" }
-    }
-
-    @ViewBuilder private func row(_ provider: MacProviderStatus) -> some View {
-        let presented = MacProviderRow(provider, macName: model.macName)
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            if let family = provider.family { ProviderIcon(family: family).accessibilityHidden(true) }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(provider.name).font(.body.weight(.semibold))
-                Text(reconnecting == provider.id ? (installing ? "Starting the update…" : "Reconnecting…") : presented.status)
-                    .foregroundStyle(presented.needsAttention ? Color.orange : Color.secondary)
-                // Runtime startup/update status must not hide this computer's sign-in.
-                if provider.state == "signedIn", provider.updatePending || provider.starting == true {
-                    Text(provider.account.isEmpty ? "Signed in on this computer" : "Signed in with \(provider.account)")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                if let detail = presented.detail, reconnecting != provider.id {
-                    Text(detail).font(.caption).foregroundStyle(.secondary)
-                }
-                if let versions = presented.versions {
-                    Text(versions).font(.caption).foregroundStyle(.secondary)
-                        .accessibilityIdentifier("provider-versions:" + provider.id)
-                }
-                if let warning = presented.warning, reconnecting != provider.id {
-                    Text(warning).font(.caption).foregroundStyle(.secondary)
-                        .accessibilityIdentifier("provider-warning:" + provider.id)
-                }
-                if let note = presented.updateNote, reconnecting != provider.id {
-                    HStack(spacing: 6) {
-                        if presented.updating { ProgressView().controlSize(.mini).accessibilityHidden(true) }
-                        Text(note).font(.caption).foregroundStyle(presented.updateFailed ? Color.red : Color.secondary)
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("provider-update:" + provider.id)
-                }
-                // Notes about the provider sit in its text column, under its name.
-                if let blocked = presented.blocked, reconnecting == nil {
-                    Text(blocked).font(.caption).foregroundStyle(.secondary)
-                        .accessibilityIdentifier("provider-blocked:" + provider.id)
-                }
-                if let message = messages[provider.id] {
-                    Text(message.text).font(.caption).foregroundStyle(message.failed ? Color.red : Color.secondary)
-                        .accessibilityIdentifier("provider-message:" + provider.id)
-                }
-                // Accessibility sizes: the action sits under the text, which keeps the
-                // column's width instead of breaking every word.
-                if typeSize.isAccessibilitySize { action(provider, presented).padding(.top, 4) }
-            }
-            if !typeSize.isAccessibilitySize {
-                Spacer(minLength: 8)
-                action(provider, presented)
-            }
-        }
-        .padding(.vertical, 2)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("provider:" + provider.id).settingsRow("provider:" + provider.id)
-    }
-
-    @ViewBuilder private func action(_ provider: MacProviderStatus, _ presented: MacProviderRow) -> some View {
-        if reconnecting == provider.id {
-            ProgressView()
-        } else if let action = presented.action {
-            Button(MacProviderRow.title(action)) {
-                switch action {
-                case .checkAgain: Task { await load(refresh: true) }
-                case .install: Task { await install(provider) }
-                case .reconnect, .update: Task { await reconnect(provider) }
-                }
-            }
-            .buttonStyle(.bordered)
-            .disabled(presented.blocked != nil || reconnecting != nil || loading || model.accessEnded || model.macConnected != true)
-            .accessibilityIdentifier("provider-action:" + provider.id)
-        }
-    }
-
-    private func load(refresh: Bool) async {
-        guard !model.previewMode, !loading else { return }
-        loading = true; defer { loading = false }
-        do {
-            let response: MacProvidersResponse = try await model.manage("/api/v1/providers" + (refresh ? "?refresh=true" : ""))
-            providers = response.providers; noProviderList = false; failure = nil; loaded = true
-            // A Mac without the setting (404) or a failed read shows no switch.
-            fileRestore = await OptionalHostSetting.read(keeping: fileRestore) { try await model.projects.fileRestoreSettings() }
-            if family == .claude { // provider identity: Claude app setting
-                claudeApp = await OptionalHostSetting.read(keeping: claudeApp) { try await model.manage(ClaudeAppSettings.path) }
-            }
-            customInstructions = await OptionalHostSetting.read(keeping: customInstructions) { try await model.manage(CustomInstructionSettings.path) }
-            threadTools = await OptionalHostSetting.read(keeping: threadTools) { try await model.manage(ThreadToolSettings.path) }
-            runtimeSettings = await OptionalHostSetting.read(keeping: runtimeSettings) { try await model.manage(ProviderRuntimeSettings.path) }
-        } catch is CancellationError {
-            return
-        } catch PairingFailure.response(404) {
-            // An earlier Cupola has no providers list; say what to do, not "couldn't read".
-            noProviderList = true; loaded = true; failure = nil
-        } catch {
-            failure = model.macConnected == true ? "Cupola couldn’t read providers on \(model.macName)." : "Connect to \(model.macName) to see its providers."
-        }
-    }
-
-    /// Starts the provider's installer on the Mac; the row then shows its
-    /// progress and result (`update.status`) from later reads.
-    private func install(_ provider: MacProviderStatus) async {
-        struct Started: Decodable, Sendable { let update: MacProviderUpdate? }
-        reconnecting = provider.id; installing = true; messages[provider.id] = nil
-        defer { reconnecting = nil; installing = false }
-        do {
-            let _: Started = try await model.manage(
-                "/api/v1/providers/\(ConnectionModel.escape(provider.id))/update", method: "POST", body: Data("{}".utf8))
-            await load(refresh: false)
-        } catch PairingFailure.hostMessage(_, let detail) {
-            messages[provider.id] = (detail, true)
-            await load(refresh: false)
-        } catch is CancellationError {
-            return
-        } catch {
-            messages[provider.id] = ("\(provider.name) couldn’t start updating. \(managementError(error))", true)
-        }
-    }
-
-    private func reconnect(_ provider: MacProviderStatus) async {
-        reconnecting = provider.id; messages[provider.id] = nil
-        defer { reconnecting = nil }
-        do {
-            let updated: MacProviderStatus = try await model.manage(
-                "/api/v1/providers/\(ConnectionModel.escape(provider.id))/reconnect", method: "POST", body: Data("{}".utf8))
-            if let index = providers.firstIndex(where: { $0.id == updated.id }) { providers[index] = updated }
-            messages[provider.id] = ("\(provider.name) reconnected.", false)
-        } catch PairingFailure.hostMessage(_, let detail) {
-            messages[provider.id] = (detail, true)
-            await load(refresh: true)
-        } catch is CancellationError {
-            return
-        } catch let error as URLError where error.code == .timedOut {
-            // The Mac may still finish; show what it reports now rather than a failure.
-            messages[provider.id] = ("\(provider.name) is taking longer than usual to reconnect on your computer. Check again in a moment.", true)
-            await load(refresh: false)
-        } catch {
-            messages[provider.id] = ("\(provider.name) could not reconnect. \(managementError(error))", true)
-        }
-    }
-}
-
-/// Settings > computer > provider: file backups for Edit from here, for providers that
-/// can restore files. The Mac lists exactly those (its `rewindFiles`
-/// capability); a Mac without the setting answers 404 and shows nothing. Off
-/// by default; the Mac stores the choice and it applies to later replies.
-struct FileRestoreRows: View {
-    @ObservedObject var model: ConnectionModel
-    @Binding var settings: FileRestoreSettings?
-    let providers: [FileRestoreSettings.Provider]
-    @State private var saving: AgentFamily?
-    @State private var saveFailure: (family: AgentFamily, message: String)?
-
-    var body: some View {
-        ForEach(providers) { provider in row(provider.family, enabled: provider.enabled) }
-    }
-
-    @ViewBuilder private func row(_ family: AgentFamily, enabled: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Let \(family.title) restore files when you rewind")
-                    Text("\(family.title) keeps backups of the files it edits. Applies to later replies.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                .accessibilityElement(children: .combine)
-                Spacer(minLength: 8)
-                if saving == family {
-                    ProgressView().accessibilityLabel("Saving")
-                        .accessibilityIdentifier("file-restore-saving:" + family.rawValue)
-                } else {
-                    Toggle("Let \(family.title) restore files when you rewind", isOn: Binding(get: { enabled }, set: { value in
-                        Task { await save(family, enabled: value) }
-                    }))
-                    .labelsHidden()
-                    .systemSwitch()
-                    .disabled(saving != nil || model.accessEnded || model.previewMode)
-                    .accessibilityIdentifier("file-restore:" + family.rawValue).settingsRow("file-restore:" + family.rawValue)
-                }
-            }
-            if let saveFailure, saveFailure.family == family {
-                Text(saveFailure.message).font(.caption).foregroundStyle(.red)
-                    .accessibilityIdentifier("file-restore-save-failure:" + family.rawValue)
-            }
-        }
-        .padding(.vertical, 2)
-    }
-
-    private func save(_ family: AgentFamily, enabled: Bool) async {
-        guard saving == nil else { return }
-        saving = family; saveFailure = nil
-        defer { saving = nil }
-        do {
-            settings = try await model.projects.setFileRestore(family, enabled: enabled)
-        } catch is CancellationError {
-            return
-        } catch PairingFailure.hostMessage(_, let detail) {
-            saveFailure = (family, detail)
-        } catch {
-            saveFailure = (family, (enabled ? "Couldn’t turn this on. " : "Couldn’t turn this off. ") + "\(model.macName) didn’t save the change. Try again.")
-        }
-    }
-}
-
-/// Settings > computer > Claude: the Claude app setting (`ClaudeAppSettings`),
-/// off by default. It saves at once; the Mac applies it from the next send.
-struct ClaudeAppRow: View {
-    @ObservedObject var model: ConnectionModel
-    @Binding var settings: ClaudeAppSettings?
-    @State private var saving = false
-    @State private var failure: String?
-
-    var body: some View {
-        if let settings {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .center) {
-                    Text(ClaudeAppSettings.title)
-                    Spacer(minLength: 8)
-                    if saving {
-                        ProgressView().accessibilityLabel("Saving").accessibilityIdentifier("claude-app-saving")
-                    } else {
-                        Toggle(ClaudeAppSettings.title, isOn: Binding(get: { settings.enabled }, set: { value in
-                            Task { await save(value) }
-                        }))
-                        .labelsHidden()
-                        .systemSwitch()
-                        .disabled(!settings.appInstalled && !settings.enabled || model.accessEnded || model.previewMode
-                                  || model.macConnected != true)
-                        .accessibilityIdentifier("claude-app-sync").settingsRow("claude-app-sync")
-                    }
-                }
-                Text(settings.explanation(computer: model.macName))
-                    .font(.caption).foregroundStyle(.secondary)
-                    .accessibilityIdentifier("claude-app-explanation")
-                if let failure {
-                    Text(failure).font(.caption).foregroundStyle(.red).accessibilityIdentifier("claude-app-failure")
-                }
-            }
-            .padding(.vertical, 2)
-        }
-    }
-
-    private func save(_ enabled: Bool) async {
-        guard !saving else { return }
-        saving = true; failure = nil
-        defer { saving = false }
-        do {
-            settings = try await model.manage(ClaudeAppSettings.path, method: "PUT", body: ClaudeAppSettings.body(enabled: enabled))
-        } catch is CancellationError {
-            return
-        } catch {
-            failure = (enabled ? "Couldn’t turn this on. " : "Couldn’t turn this off. ") + "\(model.macName) didn’t save the change. Try again."
-        }
-    }
-}
-
-/// Settings > computer > provider > Added by Cupola: the custom instruction
-/// the Mac adds to each turn Cupola runs for this provider (a row that opens
-/// its editor) and the Cupola thread tools switch. The Mac lists only the
-/// providers that can take each; the switch saves at once.
-private struct AgentAdditionRows: View {
-    @ObservedObject var model: ConnectionModel
-    let family: AgentFamily
-    @Binding var instructions: CustomInstructionSettings?
-    @Binding var threadTools: ThreadToolSettings?
-    @State private var saving = false
-    @State private var failure: String?
-
-    var body: some View {
-        if let instruction = instructions?.provider(family) {
-            NavigationLink {
-                CustomInstructionEditor(model: model, family: family, settings: $instructions)
-            } label: {
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Custom instruction")
-                        Text(CustomInstructionSettings.preview(instruction.text) ?? "None")
-                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    Spacer(minLength: 8)
-                    Text(instruction.enabled ? "On" : "Off").foregroundStyle(.secondary)
-                }
-            }
-            .accessibilityIdentifier("custom-instruction:" + family.rawValue).settingsRow("custom-instruction:" + family.rawValue)
-        }
-        if let enabled = threadTools?.enabled(family) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .center) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Cupola thread tools")
-                        Text("Lets \(family.title) read and message your other chats and hand work to another agent.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    .accessibilityElement(children: .combine)
-                    Spacer(minLength: 8)
-                    if saving {
-                        ProgressView().accessibilityLabel("Saving")
-                            .accessibilityIdentifier("thread-tools-saving:" + family.rawValue)
-                    } else {
-                        Toggle("Cupola thread tools", isOn: Binding(get: { enabled }, set: { value in
-                            Task { await save(value) }
-                        }))
-                        .labelsHidden()
-                        .systemSwitch()
-                        .disabled(model.accessEnded || model.previewMode)
-                        .accessibilityIdentifier("thread-tools:" + family.rawValue).settingsRow("thread-tools:" + family.rawValue)
-                    }
-                }
-                if let failure {
-                    Text(failure).font(.caption).foregroundStyle(.red)
-                        .accessibilityIdentifier("thread-tools-failure:" + family.rawValue)
-                }
-            }
-            .padding(.vertical, 2)
-        }
-    }
-
-    private func save(_ enabled: Bool) async {
-        guard !saving else { return }
-        saving = true; failure = nil
-        defer { saving = false }
-        do {
-            threadTools = try await model.manage(ThreadToolSettings.path(family), method: "PUT", body: ThreadToolSettings.request(enabled: enabled))
-        } catch is CancellationError {
-            return
-        } catch PairingFailure.hostMessage(_, let message) {
-            failure = message
-        } catch {
-            failure = (enabled ? "Couldn’t turn this on. " : "Couldn’t turn this off. ") + "\(model.macName) didn’t save the change. Try again."
-        }
-    }
-}
-
-/// Edits one provider's custom instruction on this Mac. Save writes the text
-/// and its switch together; the Mac keeps the text while it is off. A refused
-/// save stays open with the Mac's reason, and the saved instruction is unchanged.
-struct CustomInstructionEditor: View {
-    @ObservedObject var model: ConnectionModel
-    let family: AgentFamily
-    @Binding var settings: CustomInstructionSettings?
-    @State private var text: String
-    @State private var enabled: Bool
-    @State private var saving = false
-    @State private var failure: String?
-    @Environment(\.dismiss) private var dismiss
-
-    init(model: ConnectionModel, family: AgentFamily, settings: Binding<CustomInstructionSettings?>) {
-        self.model = model
-        self.family = family
-        _settings = settings
-        let saved = settings.wrappedValue?.provider(family)
-        _text = State(initialValue: saved?.text ?? "")
-        _enabled = State(initialValue: saved?.enabled ?? false)
-    }
-
-    private var maxLength: Int { settings?.maxLength ?? CustomInstructionSettings.defaultMaxLength }
-    private var length: Int { CustomInstructionSettings.length(text) }
-    private var changed: Bool {
-        let saved = settings?.provider(family)
-        return text != (saved?.text ?? "") || enabled != (saved?.enabled ?? false)
-    }
-    private var canSave: Bool {
-        changed && length <= maxLength && !saving && !model.accessEnded && !model.previewMode
-    }
-
-    var body: some View {
-        WonderForm {
-            Section {
-                Toggle("On", isOn: $enabled)
-                    .systemSwitch()
-                    .disabled(saving)
-                    .accessibilityIdentifier("custom-instruction-enabled:" + family.rawValue).settingsRow("custom-instruction-enabled:" + family.rawValue)
-            } header: { SettingsScopeHeader(title: "Custom instruction", scope: .computer, computer: model.macName) } footer: {
-                Text("\(family.title) gets this with every message Cupola sends it. Turning it off keeps the text.")
-            }.id(SettingsSearch.Anchor.instructionEnabled.id)
-            // The count and a refusal are rows of their own: in the section's
-            // footer (several views) custom-instruction.wctl never found the count.
-            Section {
-                TextEditor(text: $text)
-                    .frame(height: 180)
-                    .disabled(saving)
-                    .accessibilityLabel("Instruction")
-                    .accessibilityIdentifier("custom-instruction-text:" + family.rawValue).settingsRow("custom-instruction-text:" + family.rawValue)
-                Text("\(length.formatted()) of \(maxLength.formatted()) characters")
-                    .font(.caption).monospacedDigit()
-                    .foregroundStyle(length > maxLength ? Color.red : Color.secondary)
-                    .accessibilityIdentifier("custom-instruction-count:" + family.rawValue)
-                if let failure {
-                    Text(failure).font(.caption).foregroundStyle(.red)
-                        .accessibilityIdentifier("custom-instruction-failure:" + family.rawValue)
-                }
-            } header: { Text(SettingsSearch.scopeLabel(.computer, computer: model.macName)) }.id(SettingsSearch.Anchor.instructionText.id)
-        }
-        .settingsNavigationTitle("Custom instruction").navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                if saving {
-                    ProgressView().accessibilityLabel("Saving")
-                        .accessibilityIdentifier("custom-instruction-saving:" + family.rawValue)
-                } else {
-                    Button("Save") { Task { await save() } }
-                        .disabled(!canSave)
-                        .accessibilityIdentifier("custom-instruction-save:" + family.rawValue)
-                }
-            }
-        }
-    }
-
-    private func save() async {
-        guard canSave else { return }
-        saving = true; failure = nil
-        defer { saving = false }
-        do {
-            settings = try await model.manage(CustomInstructionSettings.path(family), method: "PUT",
-                                              body: CustomInstructionSettings.request(enabled: enabled, text: text))
-            dismiss()
-        } catch is CancellationError {
-            return
-        } catch PairingFailure.hostMessage(_, let message) {
-            failure = message
-        } catch {
-            failure = "\(model.macName) didn’t save the instruction. Try again."
-        }
-    }
-}
-
 struct PairComputerView: View {
     @StateObject var model: ConnectionModel
     @Environment(\.dismiss) private var dismiss
@@ -2092,8 +1508,9 @@ struct PairComputerView: View {
                     Section {
                         ProgressView(model.status)
                         if let verification = model.verification {
-                            Text(verification).font(.title2.monospaced()).textSelection(.enabled)
-                                .accessibilityLabel("Verification text \(verification.map(String.init).joined(separator: " "))")
+                            Text(Challenge.display(verification)).font(.title2.monospaced()).textSelection(.enabled)
+                                .accessibilityLabel("Verification code \(verification.map(String.init).joined(separator: " "))")
+                                .accessibilityIdentifier("pairing-verification")
                         }
                         Button("Stop pairing", role: .cancel) { model.cancel() }
                     }
@@ -2264,436 +1681,107 @@ struct ConnectedAppCacheEntry {
     let fetchedAt: Date
 }
 
-/// Settings > computer > Connected apps: whether a message to a thread open
-/// in T3 Code on the Mac goes into it there instead of waiting or stopping it.
-/// Connect is one tap: the Mac approves Cupola in T3 Code itself (and renews
-/// that sign-in); only a T3 Code it can't do that with opens the approval
-/// page in the Mac's browser ("waiting").
-/// Rows of the page's computer section: the first row carries the loads, since
-/// modifiers on several rows would run once per row.
-private struct T3CodeConnectionRows: View {
-    @ObservedObject var model: ConnectionModel
-    @Environment(\.dismiss) private var dismiss
-    @State private var status: T3CodeStatus?
-    @State private var loading = false
-    @State private var acting = false
-    @State private var failure: String?
-    @State private var confirmReconnect = false
-    @State private var showPairingFailure = false
+/// Settings > computer > Projects > Import chats from T3 Code: the computer's
+/// answer on `/api/v1/t3-code/import`, read when the page opens and every
+/// second while an import runs. A computer without T3 Code's chats, or one
+/// that does not serve the import (404), shows no row.
+@MainActor final class T3ImportOffer: ObservableObject {
+    @Published private(set) var answer: T3CodeImport?
+    @Published private(set) var starting = false
+    /// Why the last start or read failed, in words for the owner.
+    @Published private(set) var failure: String?
+    private var following: Task<Void, Never>?
+    private var scope: String?
 
-    var body: some View {
-        if status?.installed != false || status?.state.map({ $0 != "disconnected" }) == true || status?.pairingFailure != nil {
-            // One row whatever it shows: in a List each branch of `lead` is its
-            // own row, so a load that changed the branch restarted this task,
-            // and a failed check reloaded forever.
-            VStack(alignment: .leading, spacing: 0) { lead }
-                .task(id: model.assignmentScope + ":\(model.macConnected == true)") {
-                    if model.macConnected != true { status = nil }
-                    await load()
-                }
-                .sheet(isPresented: $showPairingFailure) { pairingFailureSheet }
-                #if WONDER_DIAGNOSTICS
-                .background(DiagnosticDriverSurface(surface: driverSurface))
-                #endif
-                // Approval happens on the Mac; check until it is decided while this page is open.
-                .task(id: state == "waiting") {
-                    while state == "waiting", !Task.isCancelled {
-                        try? await Task.sleep(for: .seconds(2))
-                        if Task.isCancelled || state != "waiting" { break }
-                        await load()
-                    }
-                }
-            actions
+    func load(_ model: ConnectionModel) async {
+        if scope != model.assignmentScope { scope = model.assignmentScope; answer = nil; failure = nil; stop() }
+        await read(model)
+        follow(model)
+    }
+
+    func start(_ model: ConnectionModel) {
+        guard !starting, answer?.canStart == true else { return }
+        starting = true; failure = nil
+        let scope = model.assignmentScope
+        Task {
+            defer { starting = false }
+            do {
+                let next: T3CodeImport = try await model.manage(T3CodeImport.path, method: "POST", body: Data("{}".utf8))
+                guard scope == model.assignmentScope else { return }
+                answer = next
+                follow(model)
+            } catch is CancellationError {
+            } catch {
+                failure = "The import didn’t start. " + managementError(error)
+            }
         }
     }
 
-    private var state: String? { status?.state }
-    private var busy: Bool { acting || loading || model.accessEnded || model.macConnected != true }
+    func stop() { following?.cancel(); following = nil }
 
-    @ViewBuilder private var lead: some View {
-        if let state {
-            HStack(spacing: 12) {
-                Image(systemName: "app.connected.to.app.below.fill")
-                    .frame(width: 32, height: 32).foregroundStyle(.secondary).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("T3 Code").font(.headline)
-                    if let status {
-                        Text(T3CodeSettingsText.label(status, computer: model.macName)).font(.subheadline)
-                            .foregroundStyle(status.wasRemoved ? Color.orange : Color.secondary)
-                        Text(T3CodeSettingsText.footer(status, computer: model.macName)).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
+    private func read(_ model: ConnectionModel) async {
+        guard model.connection != nil, !model.accessEnded else { answer = nil; return }
+        let scope = model.assignmentScope
+        do {
+            let next: T3CodeImport = try await model.manage(T3CodeImport.path)
+            guard scope == model.assignmentScope else { return }
+            answer = next; failure = nil
+        } catch is CancellationError {
+        } catch PairingFailure.response(let status) where [403, 404, 501].contains(status) {
+            answer = nil
+        } catch {
+            // Offline: the row keeps what it last said; the page reloads once the computer is back.
+        }
+    }
+
+    private func follow(_ model: ConnectionModel) {
+        guard following == nil, answer?.isRunning == true else { return }
+        following = Task { [weak self] in
+            while let self, !Task.isCancelled, self.answer?.isRunning == true {
+                do { try await Task.sleep(for: .seconds(1)) } catch { break }
+                await self.read(model)
+            }
+            self?.following = nil
+        }
+    }
+}
+
+/// The row: Import while T3 Code has new chats, a bar while it runs, and the
+/// last run's result under the title.
+struct T3ImportRow: View {
+    @ObservedObject var offer: T3ImportOffer
+    @ObservedObject var model: ConnectionModel
+
+    var body: some View {
+        if let answer = offer.answer, answer.offered {
+            // Tappable only when an import can start; otherwise the row reports, at full contrast.
+            if answer.canStart {
+                Button { offer.start(model) } label: { content(answer, title: .tint) }
+                    .disabled(offer.starting || model.accessEnded || model.macConnected != true)
+                    .accessibilityIdentifier("t3-import").settingsRow("t3-import")
+            } else {
+                content(answer, title: .primary)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("t3-import").settingsRow("t3-import")
+            }
+        }
+    }
+
+    private func content(_ answer: T3CodeImport, title: some ShapeStyle) -> some View {
+        let failed: Bool = { if case .failed = answer { return true }; return offer.failure != nil }()
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Text(answer.actionTitle).foregroundStyle(title)
                 Spacer(minLength: 8)
-                if state == "waiting" || loading { ProgressView().accessibilityHidden(true) }
+                if offer.starting { ProgressView().accessibilityHidden(true) }
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("t3code-status").settingsRow("t3code-status")
-        } else if loading {
-            ProgressView("Checking T3 Code…")
-        } else {
-            Text(failure ?? "Cupola couldn’t check T3 Code on \(model.macName).").foregroundStyle(.secondary)
-        }
-    }
-
-    @ViewBuilder private var actions: some View {
-        if let state {
-            if status?.running == false || status?.reachable == false {
-                Button("Check again") { Task { await load(refresh: true) } }
-                    .disabled(busy).accessibilityIdentifier("t3code-retry")
-            }
-            switch state {
-            case "connected":
-                Button("Disconnect", role: .destructive) {
-                    Task { await act("/api/v1/t3-code", method: "DELETE", failed: "T3 Code wasn’t disconnected.") }
-                }.disabled(busy).accessibilityIdentifier("t3code-disconnect")
-            case "waiting":
-                Button("Cancel") {
-                    Task { await act("/api/v1/t3-code", method: "DELETE", failed: "The sign-in wasn’t cancelled.") }
-                }.disabled(busy).accessibilityIdentifier("t3code-cancel")
-            default:
-                Button(status.map(T3CodeSettingsText.connectTitle) ?? "Connect T3 Code") {
-                    // The owner removed Cupola in T3 Code: ask before signing in there again.
-                    if status?.wasRemoved == true && status?.pairingFailure == nil { confirmReconnect = true } else { connect() }
-                }
-                .disabled(busy || status?.running == false).accessibilityIdentifier("t3code-connect")
-                .confirmationDialog(T3CodeSettingsText.reconnectQuestion, isPresented: $confirmReconnect, titleVisibility: .visible) {
-                    Button("Reconnect") { connect() }.accessibilityIdentifier("t3code-reconnect-confirm")
-                    Button("Not now", role: .cancel) {}
-                } message: {
-                    Text(T3CodeSettingsText.reconnectMessage(computer: model.macName))
-                }
-            }
-            if status?.pairingFailure != nil {
-                Button("Open approval on \(model.macName)") { openApproval() }
-                    .disabled(busy).accessibilityIdentifier("t3code-open-approval")
-            }
-            if acting { ProgressView("Connecting T3 Code…") }
-            if let message = failure ?? status?.error {
-                Text(message).font(.caption).foregroundStyle(status?.pairingFailure == nil ? Color.red : Color.primary).accessibilityIdentifier("t3code-message")
-            }
-        } else if !loading {
-            Button("Try again") { Task { await load() } }.disabled(busy).accessibilityIdentifier("t3code-retry")
-        }
-    }
-
-    #if WONDER_DIAGNOSTICS
-    /// Drives the mounted product rows and their actions on Duo's touchless rig.
-    private var driverSurface: DiagnosticTestDriver.Surface {
-        .init(priority: 300, state: {
-            ["route": "settings", "sheets": showPairingFailure ? ["t3-code-failure"] : []]
-        }, controls: {
-            if showPairingFailure {
-                return [.init(id: "t3code-failure-reason", label: status?.error ?? ""),
-                        .init(id: "t3code-failure-retry", label: "Try again", enabled: !busy,
-                              tap: { showPairingFailure = false; connect() }),
-                        .init(id: "t3code-failure-open", label: "Open approval on \(model.macName)", enabled: !busy,
-                              tap: { showPairingFailure = false; openApproval() })]
-            }
-            guard let status else { return [] }
-            var controls = [DiagnosticTestDriver.Control(id: "t3code-status", label: T3CodeSettingsText.label(status, computer: model.macName)),
-                            .init(id: "t3code-guidance", label: T3CodeSettingsText.footer(status, computer: model.macName))]
-            if status.running == false || status.reachable == false {
-                controls.append(.init(id: "t3code-retry", label: "Check again", enabled: !busy, tap: { Task { await load(refresh: true) } }))
-            }
-            switch status.state {
-            case "connected":
-                controls.append(.init(id: "t3code-disconnect", label: "Disconnect", enabled: !busy, tap: {
-                    Task { await act("/api/v1/t3-code", method: "DELETE", failed: "T3 Code wasn’t disconnected.") }
-                }))
-            case "waiting":
-                controls.append(.init(id: "t3code-cancel", label: "Cancel", enabled: !busy, tap: {
-                    Task { await act("/api/v1/t3-code", method: "DELETE", failed: "The sign-in wasn’t cancelled.") }
-                }))
-            default:
-                controls.append(.init(id: "t3code-connect", label: T3CodeSettingsText.connectTitle(status),
-                                      enabled: !busy && status.running != false, tap: {
-                    if status.wasRemoved && status.pairingFailure == nil { confirmReconnect = true } else { connect() }
-                }))
-            }
-            if status.pairingFailure != nil {
-                controls.append(.init(id: "t3code-open-approval", label: "Open approval on \(model.macName)", enabled: !busy, tap: { openApproval() }))
-            }
-            if let message = failure ?? status.error { controls.append(.init(id: "t3code-message", label: message)) }
-            return controls
-        }, actions: ["dismiss": { _ in
-            if showPairingFailure { showPairingFailure = false } else { dismiss() }
-        }])
-    }
-    #endif
-
-    private var pairingFailureSheet: some View {
-        NavigationStack {
-            WonderList {
-                Section {
-                    Text(status?.error ?? "T3 Code couldn’t approve Cupola on this computer.")
-                        .accessibilityIdentifier("t3code-failure-reason")
-                }
-                Section {
-                    Button("Try again") { showPairingFailure = false; connect() }
-                        .disabled(busy).accessibilityIdentifier("t3code-failure-retry")
-                    Button("Open approval on \(model.macName)") { showPairingFailure = false; openApproval() }
-                        .disabled(busy).accessibilityIdentifier("t3code-failure-open")
-                } footer: {
-                    Text("Browser approval opens on \(model.macName). You’ll need access to that computer to approve Cupola.")
-                        .foregroundStyle(Color.primary)
-                }
-            }
-            .navigationTitle("Couldn’t connect T3 Code")
-            .navigationBarTitleDisplayMode(.inline)
-        }
-        .presentationDragIndicator(.hidden)
-    }
-
-    private func openApproval() {
-        Task { await act("/api/v1/t3-code/connect?browser=true", method: "POST", failed: "Approval wasn’t opened on \(model.macName).") }
-    }
-
-    private func connect() {
-        Task { await act("/api/v1/t3-code/connect", method: "POST", failed: "T3 Code wasn’t connected.") }
-    }
-
-    private func load(refresh: Bool = false) async {
-        guard !loading, model.connection != nil, !model.accessEnded else { return }
-        loading = true; defer { loading = false }
-        do {
-            let next: T3CodeStatus = try await model.manage("/api/v1/t3-code" + (refresh ? "?refresh=true" : ""), decodingStatuses: [503])
-            if let detail = next.detail { failure = detail } else {
-                if next.pairingFailure != nil && status?.pairingFailure != next.pairingFailure { showPairingFailure = true }
-                status = next; if next.error == nil { failure = nil }
-            }
-        } catch is CancellationError {
-        } catch {
-            status = nil
-            failure = model.macConnected == false
-                ? "Computer offline. Reconnect to \(model.macName) to check T3 Code."
-                : "Cupola couldn’t check T3 Code on \(model.macName). \(managementError(error))"
-        }
-    }
-
-    private func act(_ path: String, method: String, failed: String) async {
-        acting = true; failure = nil
-        defer { acting = false }
-        do {
-            let next: T3CodeStatus = try await model.manage(path, method: method, decodingStatuses: [409, 502, 503])
-            if let detail = next.detail { failure = detail } else {
-                status = next
-                showPairingFailure = next.pairingFailure != nil
-            }
-        } catch is CancellationError {
-        } catch {
-            failure = "\(failed) \(managementError(error))"
-        }
-    }
-}
-
-/// Settings > computer > Connected apps: the computer-wide apps (T3 Code and
-/// control of the computer itself), with each agent's app list one level down.
-struct ConnectedAppsView: View {
-    @Environment(\.settingsInlineNavigation) private var inlineNavigation
-    @ObservedObject var model: ConnectionModel
-    @ObservedObject var computerControl: ComputerUseSettingsModel
-    var body: some View {
-        WonderList {
-            Section {
-                // A computer that is off is said once; its rows load when it is back.
-                if computerIsOffline(model) {
-                    ComputerOfflineRow(name: model.macName).frame(minHeight: 44)
-                } else {
-                    T3CodeConnectionRows(model: model)
-                    ComputerControlRows(model: model, state: computerControl)
-                }
-            } header: {
-                Text(SettingsSearch.scopeLabel(.computer, computer: model.macName))
-            }.id(SettingsSearch.Anchor.connectedApps.id)
-            if AgentFamily.allCases.contains(where: { model.projects.capabilities($0).connectedApps }) {
-                Section {
-                    NavigationLink("Apps agents can use") { AgentAppsView(model: model) }
-                        .accessibilityIdentifier("connected-apps-agent-apps").settingsRow("connected-apps-agent-apps")
-                }.id(SettingsSearch.Anchor.connectedAppsAgents.id)
+            Text(offer.failure ?? answer.detail).font(.footnote)
+                .foregroundStyle(failed ? Color.orange : Color.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if case .running(let done, let total) = answer, total > 0 {
+                ProgressView(value: Double(done), total: Double(total)).accessibilityHidden(true)
             }
         }
-        .settingsNavigationTitle("Connected apps")
-        .toolbar {
-            if !inlineNavigation {
-                ToolbarItem(placement: .principal) {
-                    Text("Connected apps").font(.headline).accessibilityIdentifier("connected-apps-title")
-                }
-            }
-        }
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-/// Settings > computer > Connected apps > Apps agents can use: each provider's
-/// apps on this Mac, account-wide. An inventory, so it sits behind its own row.
-struct AgentAppsView: View {
-    @ObservedObject var model: ConnectionModel
-    @State private var apps: [ConnectedApp] = []
-    @State private var cursor: String?
-    @State private var loading = false
-    @State private var failure: String?
-    /// An update or a provider without an app list can't be fixed by trying again.
-    @State private var retryable = true
-    @State private var warning: String?
-    @State private var visited: Set<String> = []
-    @State private var selectedFamily: AgentFamily = .codex
-    @State private var reportedFamily: AgentFamily?
-    @State private var loadingScope: String?
-    @State private var loadID = UUID()
-    /// A Connect page was opened; the next return to the app refreshes past the cache.
-    @State private var openedSetup = false
-    @Environment(\.openURL) private var openURL
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.scenePhase) private var scenePhase
-    var body: some View {
-        WonderList {
-            Picker("Agent", selection: $selectedFamily) {
-                ForEach(AgentFamily.allCases.filter { model.projects.capabilities($0).connectedApps }) { family in
-                    Text(family.title).tag(family)
-                }
-            }.pickerStyle(.segmented)
-            if let failure {
-                Section {
-                    Text(failure).foregroundStyle(.secondary)
-                    if retryable {
-                        Button("Try again") { Task { await load(refresh: true) } }
-                            .disabled(loading)
-                            .accessibilityIdentifier("connected-apps-retry")
-                    }
-                }
-            }
-            if let warning { Text(warning).foregroundStyle(.secondary) }
-            Section {
-                ForEach(apps) { app in
-                    HStack(alignment: .top, spacing: 12) {
-                        Group {
-                            if let icon = app.bundledIcon {
-                                Image(icon).resizable().scaledToFit()
-                            } else {
-                                AsyncImage(url: URL(string: (colorScheme == .dark ? app.logoUrlDark ?? app.logoUrl : app.logoUrl) ?? "")) { image in
-                                    image.resizable().scaledToFit()
-                                } placeholder: { Image(systemName: "puzzlepiece.extension.fill").resizable().scaledToFit().foregroundStyle(.secondary) }
-                            }
-                        }
-                        .frame(width: 32, height: 32).accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 4) {
-                            if dynamicTypeSize.isAccessibilitySize {
-                                Text(app.displayName).font(.headline)
-                                Text(failure == nil ? app.label : "Not verified").font(.subheadline).foregroundStyle(.secondary)
-                            } else {
-                                HStack { Text(app.displayName).font(.headline); Spacer(); Text(failure == nil ? app.label : "Not verified").font(.subheadline).foregroundStyle(.secondary) }
-                            }
-                            if let description = app.description { Text(description).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
-                            if dynamicTypeSize.isAccessibilitySize, failure == nil, let url = app.connectURL { connectButton(app, url) }
-                        }
-                        if !dynamicTypeSize.isAccessibilitySize, failure == nil, let url = app.connectURL { connectButton(app, url) }
-                    }.padding(.vertical, 4)
-                }
-                if loading { ProgressView("Checking apps…") }
-                else if cursor != nil { Button("Load more") { Task { await load(more: true) } } }
-                else if apps.isEmpty && failure == nil { Text("\(selectedFamily.title) has no apps on \(model.macName).").foregroundStyle(.secondary) }
-                if (reportedFamily ?? selectedFamily) == .claude { // provider identity: link to Claude's own connector settings
-                    Link(destination: URL(string: "https://claude.ai/settings/connectors")!) {
-                        HStack(spacing: 12) {
-                            Image(systemName: "slider.horizontal.3")
-                                .frame(width: 32, height: 32)
-                                .foregroundStyle(.secondary)
-                                .accessibilityHidden(true)
-                            Text("Manage Claude connections")
-                            Spacer(minLength: 8)
-                            Image(systemName: "arrow.up.right")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.tertiary)
-                                .accessibilityHidden(true)
-                        }
-                        .foregroundStyle(.primary)
-                    }
-                    .accessibilityIdentifier("connected-apps-manage-claude")
-                    .accessibilityHint("Opens claude.ai in your browser")
-                }
-            } footer: {
-                // Cupola's Claude turns load these connectors; each call asks
-                // the owner per the chat's access (claude-runtime permissions.mjs).
-                if (reportedFamily ?? selectedFamily) == .claude, !apps.isEmpty, failure == nil { // provider identity: describes Claude's own ask-before-use rule
-                    Text("Claude asks you before each use, except in chats with Full access.")
-                        .accessibilityIdentifier("connected-apps-claude-approval")
-                } else if (reportedFamily ?? selectedFamily) == .codex, failure == nil, apps.contains(where: { $0.connectURL != nil }) { // provider identity: Codex apps link through its ChatGPT account
-                    // Connect opens ChatGPT on this phone; the app only works
-                    // if that is the account Codex signed in with on the Mac.
-                    Text("Use the ChatGPT account Codex uses on \(model.macName).")
-                        .accessibilityIdentifier("connected-apps-codex-account")
-                }
-            }
-        }
-        .settingsNavigationTitle("Apps agents can use")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar { Button("Refresh", systemImage: "arrow.clockwise") { Task { await load(refresh: true) } }.disabled(loading) }
-        .task(id: scope) { apps = []; cursor = nil; visited = []; reportedFamily = nil; await load() }
-        .onChange(of: model.accessEnded) { _, ended in if ended { apps = []; cursor = nil; warning = nil; failure = "Access has ended. Reconnect in Settings." } }
-        .onChange(of: scenePhase) { _, next in
-            guard next == .active else { return }
-            // Back from a setup page: ask the computer again, past the cache.
-            // Opening the page never counts as connected; only the host says so.
-            let refresh = openedSetup
-            openedSetup = false
-            Task { await load(refresh: refresh) }
-        }
-    }
-    private func connectButton(_ app: ConnectedApp, _ url: URL) -> some View {
-        Button("Connect") { openedSetup = true; openURL(url) }
-            .buttonStyle(.bordered)
-            .font(.subheadline.weight(.semibold))
-            .accessibilityLabel("Connect \(app.displayName)")
-            .accessibilityHint(url.host() == "claude.ai" ? "Opens claude.ai in your browser" : "Opens ChatGPT")
-            .accessibilityIdentifier("connected-apps-connect:" + app.id)
-    }
-    private var scope: String { model.assignmentScope + ":host:" + selectedFamily.rawValue }
-    @MainActor private func load(more: Bool = false, refresh: Bool = false) async {
-        guard !loading || loadingScope != scope, let saved = model.connection, !model.accessEnded else { return }
-        let requestID = UUID(); loadID = requestID; loadingScope = scope
-        loading = true; failure = nil; retryable = true
-        defer { if loadID == requestID { loading = false } }
-        var components = URLComponents()
-        components.path = "/api/v1/connected-apps"
-        components.queryItems = [URLQueryItem(name: "refresh", value: refresh ? "true" : "false")]
-        components.queryItems?.append(URLQueryItem(name: "agentFamily", value: selectedFamily.rawValue))
-        if more, let cursor { components.queryItems?.append(URLQueryItem(name: "cursor", value: cursor)) }
-        let savedScope = scope
-        let cacheKey = savedScope + ":" + (more ? cursor ?? "" : "")
-        if !more, apps.isEmpty, let cached = model.connectedAppsCache[cacheKey] {
-            apps = cached.page.apps; cursor = cached.page.nextCursor; warning = cached.page.warning
-        }
-        do {
-            let page: ConnectedAppPage
-            if !refresh, let cached = model.connectedAppsCache[cacheKey], Date().timeIntervalSince(cached.fetchedAt) < 300 {
-                page = cached.page
-            } else {
-                page = try await model.api.request(components.string!, origin: saved.origin, credential: saved.credential)
-                guard savedScope == scope, page.hostInstallationId == saved.credential.hostInstallationId,
-                    page.conversationId == nil, !model.accessEnded else { return }
-                if refresh { model.connectedAppsCache = model.connectedAppsCache.filter { !$0.key.hasPrefix(savedScope + ":") } }
-                model.connectedAppsCache[cacheKey] = ConnectedAppCacheEntry(page: page, fetchedAt: Date())
-            }
-            guard savedScope == scope,
-                page.hostInstallationId == saved.credential.hostInstallationId, page.conversationId == nil,
-                !model.accessEnded else { return }
-            reportedFamily = AgentFamily(host: page.agentFamily)
-            if reportedFamily != selectedFamily { throw ReadFailure.resync }
-            if !more { apps = []; visited = [] }
-            var ids = Set(apps.map(\.id))
-            apps += page.apps.filter { ids.insert($0.id).inserted }
-            warning = page.warning
-            cursor = page.nextCursor
-            if let next = cursor, !visited.insert(next).inserted { cursor = nil; warning = "More apps could not be loaded. Refresh to try again." }
-        } catch {
-            guard savedScope == scope, !model.accessEnded else { return }
-            if case PairingFailure.response(501) = error {
-                failure = "\(selectedFamily.title) doesn’t list its apps in Cupola yet."
-                retryable = false
-            } else {
-                failure = "Apps could not be verified. Check Cupola on your computer."
-            }
-        }
+        .frame(minHeight: 36)
     }
 }

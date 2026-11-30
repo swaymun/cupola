@@ -1,0 +1,395 @@
+{
+  "checks": [
+    {
+      "about": "the primary key's proof",
+      "id": "verify.ok",
+      "nonce": "CbC1vtajsDLu9U4y6AHU-CsNJ00_htMz7BFnWUZ1iIA",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "proof": {
+        "hostKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w",
+        "signature": "CqGQQG3kKG6o5NpZsROPCbX6mPtro3IZ34HLNZOei32VB3eLvlDmjLWrPtGj9nwZgMT-RpI7z4IaFMas-QsbeQ"
+      },
+      "side": "both",
+      "valid": true
+    },
+    {
+      "about": "an origin of exactly 2048 bytes",
+      "id": "verify.originAtLimit",
+      "nonce": "CbC1vtajsDLu9U4y6AHU-CsNJ00_htMz7BFnWUZ1iIA",
+      "origin": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "proof": {
+        "hostKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w",
+        "signature": "IQKucav72bi8VUg-R5-EMZsAVI_hKnwbdRSRSj8-tqAbIHHcV9nSEeiEbccifsdqi3uQrJ_1oJCoRLd6NpWhoA"
+      },
+      "side": "both",
+      "valid": true
+    },
+    {
+      "about": "an origin of 2049 bytes",
+      "error": "invalidOrigin",
+      "id": "verify.originOverLimit",
+      "nonce": "CbC1vtajsDLu9U4y6AHU-CsNJ00_htMz7BFnWUZ1iIA",
+      "origin": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "proof": {
+        "hostKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w",
+        "signature": "CqGQQG3kKG6o5NpZsROPCbX6mPtro3IZ34HLNZOei32VB3eLvlDmjLWrPtGj9nwZgMT-RpI7z4IaFMas-QsbeQ"
+      },
+      "side": "both"
+    },
+    {
+      "about": "an origin of 1029 characters but 2049 UTF-8 bytes (the limit counts bytes)",
+      "error": "invalidOrigin",
+      "id": "verify.originMultibyteOverLimit",
+      "nonce": "CbC1vtajsDLu9U4y6AHU-CsNJ00_htMz7BFnWUZ1iIA",
+      "origin": "https://ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééa",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "proof": {
+        "hostKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w",
+        "signature": "CqGQQG3kKG6o5NpZsROPCbX6mPtro3IZ34HLNZOei32VB3eLvlDmjLWrPtGj9nwZgMT-RpI7z4IaFMas-QsbeQ"
+      },
+      "side": "both"
+    },
+    {
+      "about": "an empty origin",
+      "error": "invalidOrigin",
+      "id": "verify.originEmpty",
+      "nonce": "CbC1vtajsDLu9U4y6AHU-CsNJ00_htMz7BFnWUZ1iIA",
+      "origin": "",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "proof": {
+        "hostKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w",
+        "signature": "CqGQQG3kKG6o5NpZsROPCbX6mPtro3IZ34HLNZOei32VB3eLvlDmjLWrPtGj9nwZgMT-RpI7z4IaFMas-QsbeQ"
+      },
+      "side": "both"
+    },
+    {
+      "about": "an origin with a line feed",
+      "error": "invalidOrigin",
+      "id": "verify.originNewline",
+      "nonce": "CbC1vtajsDLu9U4y6AHU-CsNJ00_htMz7BFnWUZ1iIA",
+      "origin": "https://a\nb",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "proof": {
+        "hostKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w",
+        "signature": "CqGQQG3kKG6o5NpZsROPCbX6mPtro3IZ34HLNZOei32VB3eLvlDmjLWrPtGj9nwZgMT-RpI7z4IaFMas-QsbeQ"
+      },
+      "side": "both"
+    },
+    {
+      "about": "an origin with U+0085 (a C1 control)",
+      "error": "invalidOrigin",
+      "id": "verify.originC1Control",
+      "nonce": "CbC1vtajsDLu9U4y6AHU-CsNJ00_htMz7BFnWUZ1iIA",
+      "origin": "https://ab",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "proof": {
+        "hostKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w",
+        "signature": "CqGQQG3kKG6o5NpZsROPCbX6mPtro3IZ34HLNZOei32VB3eLvlDmjLWrPtGj9nwZgMT-RpI7z4IaFMas-QsbeQ"
+      },
+      "side": "both"
+    },
+    {
+      "about": "the proof checked for another origin",
+      "error": "invalidSignature",
+      "id": "verify.otherOrigin",
+      "nonce": "CbC1vtajsDLu9U4y6AHU-CsNJ00_htMz7BFnWUZ1iIA",
+      "origin": "https://other.example",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "proof": {
+        "hostKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w",
+        "signature": "CqGQQG3kKG6o5NpZsROPCbX6mPtro3IZ34HLNZOei32VB3eLvlDmjLWrPtGj9nwZgMT-RpI7z4IaFMas-QsbeQ"
+      },
+      "side": "both"
+    },
+    {
+      "about": "a 15-character nonce",
+      "error": "invalidNonce",
+      "id": "verify.nonceShort",
+      "nonce": "AAAAAAAAAAAAAAA",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "proof": {
+        "hostKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w",
+        "signature": "CqGQQG3kKG6o5NpZsROPCbX6mPtro3IZ34HLNZOei32VB3eLvlDmjLWrPtGj9nwZgMT-RpI7z4IaFMas-QsbeQ"
+      },
+      "side": "both"
+    },
+    {
+      "about": "a 129-character nonce",
+      "error": "invalidNonce",
+      "id": "verify.nonceLong",
+      "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "proof": {
+        "hostKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w",
+        "signature": "CqGQQG3kKG6o5NpZsROPCbX6mPtro3IZ34HLNZOei32VB3eLvlDmjLWrPtGj9nwZgMT-RpI7z4IaFMas-QsbeQ"
+      },
+      "side": "both"
+    },
+    {
+      "about": "a nonce with base64 padding",
+      "error": "invalidNonce",
+      "id": "verify.noncePadding",
+      "nonce": "CbC1vtajsDLu9U4y6AHU-CsNJ00_htMz7BFnWUZ1iIA=",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "proof": {
+        "hostKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w",
+        "signature": "CqGQQG3kKG6o5NpZsROPCbX6mPtro3IZ34HLNZOei32VB3eLvlDmjLWrPtGj9nwZgMT-RpI7z4IaFMas-QsbeQ"
+      },
+      "side": "both"
+    },
+    {
+      "about": "a nonce with '+'",
+      "error": "invalidNonce",
+      "id": "verify.nonceStandardAlphabet",
+      "nonce": "CbC1vtajsDLu9U4y6AHU+",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "proof": {
+        "hostKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w",
+        "signature": "CqGQQG3kKG6o5NpZsROPCbX6mPtro3IZ34HLNZOei32VB3eLvlDmjLWrPtGj9nwZgMT-RpI7z4IaFMas-QsbeQ"
+      },
+      "side": "both"
+    },
+    {
+      "about": "the proof checked for another nonce",
+      "error": "invalidSignature",
+      "id": "verify.otherNonce",
+      "nonce": "MXvHFUJB2bZMmwOC7WCPRnLqMA2kN3iqTpDYWrcP5ds",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "proof": {
+        "hostKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w",
+        "signature": "CqGQQG3kKG6o5NpZsROPCbX6mPtro3IZ34HLNZOei32VB3eLvlDmjLWrPtGj9nwZgMT-RpI7z4IaFMas-QsbeQ"
+      },
+      "side": "both"
+    },
+    {
+      "about": "hostKey with '+'",
+      "error": "invalidHostKey",
+      "id": "verify.hostKeyNotBase64",
+      "nonce": "CbC1vtajsDLu9U4y6AHU-CsNJ00_htMz7BFnWUZ1iIA",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "proof": {
+        "hostKey": "+FkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w",
+        "signature": "CqGQQG3kKG6o5NpZsROPCbX6mPtro3IZ34HLNZOei32VB3eLvlDmjLWrPtGj9nwZgMT-RpI7z4IaFMas-QsbeQ"
+      },
+      "side": "both"
+    },
+    {
+      "about": "hostKey without its first 3 bytes",
+      "error": "invalidHostKey",
+      "id": "verify.hostKeyTruncated",
+      "nonce": "CbC1vtajsDLu9U4y6AHU-CsNJ00_htMz7BFnWUZ1iIA",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "proof": {
+        "hostKey": "EwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w",
+        "signature": "CqGQQG3kKG6o5NpZsROPCbX6mPtro3IZ34HLNZOei32VB3eLvlDmjLWrPtGj9nwZgMT-RpI7z4IaFMas-QsbeQ"
+      },
+      "side": "both"
+    },
+    {
+      "about": "an SPKI whose DER header differs",
+      "error": "invalidHostKey",
+      "id": "verify.hostKeyWrongPrefix",
+      "nonce": "CbC1vtajsDLu9U4y6AHU-CsNJ00_htMz7BFnWUZ1iIA",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "CBUyEdFENHRUsduiNu08pVycWiUgoZwznYhTF3WjTdk",
+      "proof": {
+        "hostKey": "MVkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w",
+        "signature": "CqGQQG3kKG6o5NpZsROPCbX6mPtro3IZ34HLNZOei32VB3eLvlDmjLWrPtGj9nwZgMT-RpI7z4IaFMas-QsbeQ"
+      },
+      "side": "both"
+    },
+    {
+      "about": "an SPKI whose point is not on P-256, pinned as such",
+      "error": "invalidHostKey",
+      "id": "verify.hostKeyOffCurve",
+      "nonce": "CbC1vtajsDLu9U4y6AHU-CsNJ00_htMz7BFnWUZ1iIA",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "ZQOkuB7QeqPosUcjsBYSEcFRVjqwgiB2NRCrnExsyjw",
+      "proof": {
+        "hostKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3g",
+        "signature": "CqGQQG3kKG6o5NpZsROPCbX6mPtro3IZ34HLNZOei32VB3eLvlDmjLWrPtGj9nwZgMT-RpI7z4IaFMas-QsbeQ"
+      },
+      "side": "both"
+    },
+    {
+      "about": "a proof by the impostor key against the primary pin",
+      "error": "pinMismatch",
+      "id": "verify.pinMismatch",
+      "nonce": "CbC1vtajsDLu9U4y6AHU-CsNJ00_htMz7BFnWUZ1iIA",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "proof": {
+        "hostKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEZLK8FRwDug_GLGVHA4PpRJIqKh_5Oete09424d-1NHPMGqhAdYG9QwPVTpZ9gg6TgeUpMMyOUc86BxEprIsjQQ",
+        "signature": "vYqA-bo3lJsX-yg9FPrWLuhv-J3TDxeCfQgUdRjuIR1p-Mbwh6Ujp9S2gWxaEZMgkxErUX5NFgQNq_3K_fSwOQ"
+      },
+      "side": "both"
+    },
+    {
+      "about": "the primary proof against the impostor's pin",
+      "error": "pinMismatch",
+      "id": "verify.pinOfOtherKey",
+      "nonce": "CbC1vtajsDLu9U4y6AHU-CsNJ00_htMz7BFnWUZ1iIA",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "W0eCDcZVJIMWFe5sMtxVatsYOrCQWy9-vY0JwXxKvV0",
+      "proof": {
+        "hostKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w",
+        "signature": "CqGQQG3kKG6o5NpZsROPCbX6mPtro3IZ34HLNZOei32VB3eLvlDmjLWrPtGj9nwZgMT-RpI7z4IaFMas-QsbeQ"
+      },
+      "side": "both"
+    },
+    {
+      "about": "one signature bit flipped",
+      "error": "invalidSignature",
+      "id": "verify.signatureFlipped",
+      "nonce": "CbC1vtajsDLu9U4y6AHU-CsNJ00_htMz7BFnWUZ1iIA",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "proof": {
+        "hostKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w",
+        "signature": "CqGQQG3kKG6o5NtZsROPCbX6mPtro3IZ34HLNZOei32VB3eLvlDmjLWrPtGj9nwZgMT-RpI7z4IaFMas-QsbeQ"
+      },
+      "side": "both"
+    },
+    {
+      "about": "a 63-byte signature",
+      "error": "invalidSignature",
+      "id": "verify.signatureShort",
+      "nonce": "CbC1vtajsDLu9U4y6AHU-CsNJ00_htMz7BFnWUZ1iIA",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "proof": {
+        "hostKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w",
+        "signature": "CqGQQG3kKG6o5NpZsROPCbX6mPtro3IZ34HLNZOei32VB3eLvlDmjLWrPtGj9nwZgMT-RpI7z4IaFMas-Qsb"
+      },
+      "side": "both"
+    },
+    {
+      "about": "s = 0",
+      "error": "invalidSignature",
+      "id": "verify.signatureZeroS",
+      "nonce": "CbC1vtajsDLu9U4y6AHU-CsNJ00_htMz7BFnWUZ1iIA",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "proof": {
+        "hostKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w",
+        "signature": "CqGQQG3kKG6o5NpZsROPCbX6mPtro3IZ34HLNZOei30AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "side": "both"
+    },
+    {
+      "about": "a signature with '='",
+      "error": "invalidSignature",
+      "id": "verify.signatureNotBase64",
+      "nonce": "CbC1vtajsDLu9U4y6AHU-CsNJ00_htMz7BFnWUZ1iIA",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "proof": {
+        "hostKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w",
+        "signature": "CqGQQG3kKG6o5NpZsROPCbX6mPtro3IZ34HLNZOei32VB3eLvlDmjLWrPtGj9nwZgMT-RpI7z4IaFMas-QsbeQ="
+      },
+      "side": "both"
+    }
+  ],
+  "domain": "wonder-host-proof-v1",
+  "header": {
+    "covers": "the host key (P-256 from a 32-byte secret), its SPKI and pin, wonder-host-proof-v1 proofs (RFC 6979, byte-exact) and verify_host_proof's verdict for every refused input",
+    "file": "host-proof.json",
+    "format": "cupola-crypto-oracle-v1",
+    "generator": "crates/wonderd/tests/crypto_oracle.rs",
+    "regenerate": "not possible: the Rust host that generated these (crates/wonderd/tests/crypto_oracle.rs, last at main 664cd4636) is removed; the values are frozen",
+    "seeds": "scalar(label) = SHA-256(\"cupola-crypto-oracle-v1/\" || label)",
+    "sources": [
+      "crates/wonder-api/src/pairing_protocol.rs (HostKey, host_proof_transcript, verify_host_proof)"
+    ]
+  },
+  "keys": [
+    {
+      "hostKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w",
+      "label": "host/primary",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "pinOfSpki": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "secretHex": "7041a039688a25eb6a34959a91a8be9104f19cee1ae084e114f43855a808898e",
+      "spkiHex": "3059301306072a8648ce3d020106082a8648ce3d030107034200045925afd1a49ccb79e16fc386085ebf9f50112019615012d60a51ec29c997b6d13a023756e650f72421c613d8a422d372cf5b425174095fc5ea6c7158840c4ddf"
+    },
+    {
+      "hostKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEZLK8FRwDug_GLGVHA4PpRJIqKh_5Oete09424d-1NHPMGqhAdYG9QwPVTpZ9gg6TgeUpMMyOUc86BxEprIsjQQ",
+      "label": "host/impostor",
+      "pin": "W0eCDcZVJIMWFe5sMtxVatsYOrCQWy9-vY0JwXxKvV0",
+      "pinOfSpki": "W0eCDcZVJIMWFe5sMtxVatsYOrCQWy9-vY0JwXxKvV0",
+      "secretHex": "4a2f6e75414648c132289d3fd9890993df01eb1b9abec16830e4ff0c6c73b04c",
+      "spkiHex": "3059301306072a8648ce3d020106082a8648ce3d0301070342000464b2bc151c03ba0fc62c65470383e944922a2a1ff939eb5ed3de36e1dfb53473cc1aa8407581bd4303d54e967d820e9381e52930cc8e51cf3a071129ac8b2341"
+    }
+  ],
+  "proofs": [
+    {
+      "id": "proof.0",
+      "key": "host/primary",
+      "nonce": "CbC1vtajsDLu9U4y6AHU-CsNJ00_htMz7BFnWUZ1iIA",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "proof": {
+        "hostKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w",
+        "signature": "CqGQQG3kKG6o5NpZsROPCbX6mPtro3IZ34HLNZOei32VB3eLvlDmjLWrPtGj9nwZgMT-RpI7z4IaFMas-QsbeQ"
+      },
+      "side": "both",
+      "transcript": "wonder-host-proof-v1\nhttps://r-k7x2q.getcupola.app\nCbC1vtajsDLu9U4y6AHU-CsNJ00_htMz7BFnWUZ1iIA"
+    },
+    {
+      "id": "proof.1",
+      "key": "host/primary",
+      "nonce": "CbC1vtajsDLu9U4y6AHU-CsNJ00_htMz7BFnWUZ1iIA",
+      "origin": "https://studio.tail1234.ts.net",
+      "proof": {
+        "hostKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w",
+        "signature": "Ce4RZp7jzZHJ55xvn5oTrSMr5g42f2CrfbKpL_tlVIcV0JbztBbUdwzYM7HPtXqkGLJ7UEA6QWwJ95TzeWJ3XQ"
+      },
+      "side": "both",
+      "transcript": "wonder-host-proof-v1\nhttps://studio.tail1234.ts.net\nCbC1vtajsDLu9U4y6AHU-CsNJ00_htMz7BFnWUZ1iIA"
+    },
+    {
+      "id": "proof.2",
+      "key": "host/primary",
+      "nonce": "AAAAAAAAAAAAAAAA",
+      "origin": "https://100.64.1.2:3778",
+      "proof": {
+        "hostKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w",
+        "signature": "ny_Dr1C8IR8CaQr8vwL-_nIaLKlQostC7PH7s5xC89ubejF4kl6ZlIxx83Igle9AgGq5bhtThRyGVfzocRh4Vw"
+      },
+      "side": "both",
+      "transcript": "wonder-host-proof-v1\nhttps://100.64.1.2:3778\nAAAAAAAAAAAAAAAA"
+    },
+    {
+      "id": "proof.3",
+      "key": "host/primary",
+      "nonce": "________________________________________________________________________________________________________________________________",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "proof": {
+        "hostKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w",
+        "signature": "VJtyBfA4V_lHEv0PRVK-XfyWt4znVOlpdmjnV9imf6prBF7KJXIgTI6Epp5xaBMhngSxV01GMYag5bUHpLuO_A"
+      },
+      "side": "both",
+      "transcript": "wonder-host-proof-v1\nhttps://r-k7x2q.getcupola.app\n________________________________________________________________________________________________________________________________"
+    },
+    {
+      "id": "proof.4",
+      "key": "host/primary",
+      "nonce": "CbC1vtajsDLu9U4y6AHU-CsNJ00_htMz7BFnWUZ1iIA",
+      "origin": "https://é.example",
+      "proof": {
+        "hostKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w",
+        "signature": "Bf8PlV2z8iu2LQbRrzAj15ebOAyMsN0B6tjQ9rFH1bGHp_l3CPtyGNiDyX39nOP00irRAgQmEn-Tl3642BOmtA"
+      },
+      "side": "both",
+      "transcript": "wonder-host-proof-v1\nhttps://é.example\nCbC1vtajsDLu9U4y6AHU-CsNJ00_htMz7BFnWUZ1iIA"
+    }
+  ]
+}

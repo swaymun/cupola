@@ -5,7 +5,6 @@
 research/archive/** -whitespace
 
 # Preserve upstream license text exactly; hashes in the notices identify these bytes.
-licenses/RUST-NOTICES.txt -whitespace
 licenses/*-LICENSE.txt -whitespace
 licenses/upstream/*.txt -whitespace
 
@@ -15,4 +14,3 @@ licenses/upstream/*.txt -whitespace
 *.cmd text eol=crlf
 *.bat text eol=crlf
 apps/ios/Wonder/Fonts/*.txt -text
-licenses/RUST-NOTICES.txt -text

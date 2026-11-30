@@ -366,42 +366,8 @@ extension LiveEventStream {
     func abandon() async { close() }
 }
 
-final class SocketEventStream: LiveEventStream {
-    let task: URLSessionWebSocketTask
-    init(task: URLSessionWebSocketTask) { self.task = task }
-    func receiveFrame() async throws -> Data {
-        let message: URLSessionWebSocketTask.Message
-        do { message = try await task.receive() }
-        catch where task.closeCode != .invalid { throw LiveStreamEnded(code: task.closeCode.rawValue) }
-        switch message {
-        case .data(let data): return data
-        case .string(let value): return Data(value.utf8)
-        @unknown default: throw ReadFailure.resync
-        }
-    }
-    func acknowledge(hostEpoch: String, sequence: UInt64) async throws {
-        struct Ack: Encodable { let type = "ack"; let hostEpoch: String; let sequence: UInt64 }
-        let data = try JSONEncoder().encode(Ack(hostEpoch: hostEpoch, sequence: sequence))
-        try await task.send(.string(String(decoding: data, as: UTF8.self)))
-    }
-    func confirmAlive() async throws {
-        let task = task
-        try await ConnectionRoutePong.wait { task.sendPing(pongReceiveHandler: $0) }
-    }
-    func close() { task.cancel(with: .goingAway, reason: nil) }
-}
 
 #if WONDER_DIAGNOSTICS
-/// A test stream that stays open and delivers no events.
-final class DiagnosticIdleEventStream: LiveEventStream {
-    func receiveFrame() async throws -> Data {
-        try await Task.sleep(for: .seconds(86_400))
-        throw CancellationError()
-    }
-    func acknowledge(hostEpoch: String, sequence: UInt64) async throws {}
-    func confirmAlive() async throws {}
-    func close() {}
-}
 #endif
 
 /// One subscription on the relay's sealed connection. The connection stays
@@ -710,22 +676,42 @@ struct CodexUsageResponse: Decodable, Sendable {
     var accountLabel: String? = nil
 }
 
+extension CodexUsageResponse {
+    /// T3's limits for one provider in the shape the Usage page and the limit gate read.
+    init(t3 limits: T3UsageLimits, family: AgentFamily) {
+        func ms(_ date: Date) -> UInt64 { UInt64(max(date.timeIntervalSince1970, 0) * 1000) }
+        self.init(agentFamily: family.rawValue, checkedAtMs: limits.checkedAt.map(ms) ?? ms(Date()),
+                  windows: limits.windows.map {
+                      CodexUsageWindow(id: $0.id, label: $0.label, usedPercent: $0.usedPercent, remainingPercent: 100 - $0.usedPercent,
+                                       windowDurationMins: $0.windowDurationMins.map { UInt64(max($0, 0)) }, resetsAt: $0.resetsAt.map(ms))
+                  },
+                  accountKey: limits.accountEmail.map { family.rawValue + ":" + $0 }, accountLabel: limits.accountEmail)
+    }
+}
+
 struct CodexUsageCacheEntry: Sendable {
     let response: CodexUsageResponse
     let fetchedAt: Date
 
     func exhaustedWindow(model: String, now: Date = Date()) -> CodexUsageWindow? {
         guard now.timeIntervalSince(fetchedAt) < 300, response.additionalUsageAvailable != true else { return nil }
-        let name = model.lowercased()
         return response.windows.first { window in
             guard window.usedPercent >= 100, window.remainingPercent <= 0 else { return false }
             if window.hasReset(now: now) { return false }
-            switch window.id {
-            case "seven_day_sonnet": return name.contains("sonnet")
-            case "seven_day_opus": return name.contains("opus")
-            default: return true
-            }
+            return Self.window(window, limits: model)
         }
+    }
+
+    /// T3's rule (claudeUsageLimits.ts windowLimitsModel): a model-scoped weekly
+    /// window ("seven_day_<model>") blocks only its own model; every other
+    /// window is provider-wide. An unknown model is not blocked by a scoped one.
+    static func window(_ window: CodexUsageWindow, limits model: String) -> Bool {
+        let prefix = "seven_day_"
+        guard window.id.hasPrefix(prefix), window.id != "seven_day" else { return true }
+        let token = { (name: String) in
+            name.lowercased().replacingOccurrences(of: "[^a-z0-9]+", with: "_", options: .regularExpression)
+        }
+        return !model.isEmpty && token(model).contains(String(window.id.dropFirst(prefix.count)))
     }
 }
 
@@ -816,6 +802,21 @@ struct ConversationGoal: Decodable, Equatable, Sendable {
         case objective, status, createdAt, tokenBudget, tokensUsed, timeBudgetSeconds, timeUsedSeconds
     }
 
+    /// T3's record of the provider's goal. T3 states no start and no time limit.
+    init(_ goal: T3ProviderGoal) {
+        objective = goal.objective
+        status = switch goal.status {
+        case .usageLimited: "usageLimited"
+        case .budgetLimited: "budgetLimited"
+        default: goal.status.rawValue
+        }
+        createdAt = nil
+        tokenBudget = goal.tokenBudget
+        tokensUsed = goal.tokensUsed
+        timeBudgetSeconds = nil
+        timeUsedSeconds = goal.timeUsedSeconds
+    }
+
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         objective = try values.decode(String.self, forKey: .objective)
@@ -829,8 +830,6 @@ struct ConversationGoal: Decodable, Equatable, Sendable {
     }
 }
 
-private struct ConversationGoalResponse: Decodable, Sendable { let goal: ConversationGoal? }
-private struct EmptyGoalResponse: Decodable, Sendable {}
 private struct ChatNotificationsResponse: Decodable, Sendable { let notificationLevel: ChatNotificationLevel }
 
 /// The Mac's merge readiness, or its plain-language refusal.
@@ -909,15 +908,14 @@ private enum MergeStateReply: Decodable, Sendable {
             if oldValue?.credential.hostInstallationId != connection?.credential.hostInstallationId ||
                 oldValue?.credential.deviceId != connection?.credential.deviceId {
                 stopRouteMonitoring()
+                t3End()
                 homeNetworkDenied = false
                 hostPlatform = nil
-                resetNativeReadings(); nativeActivityRequests = [:]; nativeHistoryReadRevisions = [:]; nativeHistoryCompletedReads = [:]; conversationCompletedReads = [:]; settleRepairs = [:]; settleRepairsLoaded = []
-                // A refresh still running for the old pairing no longer clears its own marker (its scope check fails).
-                nativeHistoryRefreshing = []; nativeHistoryFailures = []; pendingCatchUp = []
+                resetNativeReadings(); nativeActivityRequests = [:]; settleRepairs = [:]; settleRepairsLoaded = []
                 cancelApprovalSettings()
                 connectedAppsCache = [:]
                 usageCache = [:]
-                goals = [:]; goalErrors = [:]; goalMutationTokens = [:]
+                goals = [:];
                 resetImagePreviews()
                 computerPictures.invalidate()
                 dictation.connectionChanged()
@@ -956,136 +954,8 @@ private enum MergeStateReply: Decodable, Sendable {
     /// Native provider history being re-read; Send waits so a new turn never
     /// follows a stale view of work done on the Mac.
     @Published private(set) var nativeHistoryRefreshing: Set<String> = []
-    /// Chats whose recovery catch-up found an import in flight; the import's cleanup rereads them.
-    private var pendingCatchUp: Set<String> = []
-    @Published private(set) var nativeHistoryFailures: Set<String> = []
-    /// `revision`: the provider's history revision read before this re-read;
-    /// a completed re-read makes the saved copy current at it.
-    func reloadNativeHistory(_ chat: ChatSummary, revision: String? = nil) async {
-        let scope = assignmentScope
-        let completed = nativeHistoryCompletedReads[chat.id]
-        try? await refreshCoordinator.read(.nativeHistory(chat.id)) { [self] in await performNativeHistoryReload(chat) }
-        // Joining an event-driven import also reads the opening caller's
-        // revision. Only a completed import plus canonical GET proves it read;
-        // timeouts, failures and a replaced pairing must not earn this marker.
-        if let revision, scope == assignmentScope, !Task.isCancelled,
-           let current = nativeHistoryCompletedReads[chat.id], current != completed {
-            nativeHistoryReadRevisions[chat.id] = revision
-        }
-    }
 
-    private func performNativeHistoryReload(_ chat: ChatSummary) async {
-        guard isProject(chat), !previewMode, !nativeHistoryRefreshing.contains(chat.id) else { return }
-        let scope = assignmentScope
-        nativeHistoryRefreshing.insert(chat.id)
-        #if WONDER_DIAGNOSTICS
-        LatencyHops.mark("reload.start", chat.id)
-        #endif
-        guard await connectionReady(), let saved = connection, !accessEnded, scope == assignmentScope else {
-            if scope == assignmentScope {
-                nativeHistoryRefreshing.remove(chat.id)
-                if !Task.isCancelled { nativeHistoryFailures.insert(chat.id) }
-            }
-            return
-        }
-        defer {
-            if scope == assignmentScope {
-                nativeHistoryRefreshing.remove(chat.id)
-                let caughtUp = pendingCatchUp.remove(chat.id) != nil
-                if projection.dirty.contains(chat.id) { scheduleConversationRefresh(chat, run: generation) }
-                else if caughtUp { rereadAfterRecovery(chat, run: generation) }
-            }
-        }
-        struct Status: Decodable, Sendable { let state: String }
-        let path = "/api/v1/conversations/\(Self.escape(chat.id))/history/refresh"
-        #if WONDER_DIAGNOSTICS
-        LatencyHops.mark("reload.ready", chat.id)
-        #endif
-        do {
-            let detail = try await projects.loadDetail(chat.id)
-            #if WONDER_DIAGNOSTICS
-            LatencyHops.mark("reload.detail", chat.id)
-            #endif
-            guard detail.hasNativeSession else {
-                nativeHistoryFailures.remove(chat.id)
-                // A chat started in T3 Code (OpenCode/Cursor) has no native
-                // session: the host already holds its history (read from T3
-                // Code), so read it here as a native chat's refresh ends,
-                // on a cold launch and after each new turn.
-                await refreshConversation(chat, afterCurrentRead: true)
-                return
-            }
-            #if WONDER_DIAGNOSTICS
-            LatencyHops.mark("refresh.post", chat.id)
-            #endif
-            var status: Status = try await api.request(path, origin: saved.origin, body: Data("{}".utf8), credential: saved.credential, decodingStatuses: [202])
-            #if WONDER_DIAGNOSTICS
-            LatencyHops.mark("refresh.posted", chat.id, "state=\(status.state)")
-            #endif
-            // Bounded wait; saved history stays on screen meanwhile. A long chat
-            // can take a while: one still refreshing is not a failure, and the
-            // open conversation's activity check picks up its result later.
-            // Short first waits: a small chat's import is done in tens of milliseconds, and a
-            // fixed 250 ms step added up to that much to every open and every wake.
-            var polls = 0
-            for _ in 0..<120 where status.state == "refreshing" {
-                try await Task.sleep(for: .milliseconds(min(250, 40 << min(polls, 3))))
-                polls += 1
-                guard scope == assignmentScope, !Task.isCancelled else { return }
-                status = try await api.request(path, origin: saved.origin, credential: saved.credential)
-            }
-            guard scope == assignmentScope else { return }
-            #if WONDER_DIAGNOSTICS
-            LatencyHops.mark("refresh.finished", chat.id, "state=\(status.state)")
-            #endif
-            if status.state == "refreshing" {
-                nativeHistoryFailures.remove(chat.id)
-                // A long native scan can already have saved newer messages.
-                // The wait limit must not keep the phone on its old snapshot.
-                await refreshConversation(chat, afterCurrentRead: true)
-                return
-            }
-            guard status.state == "completed" else { throw PairingFailure.response(503) }
-            nativeHistoryFailures.remove(chat.id)
-            // An older GET can finish while this waits. Its success cannot
-            // certify the canonical GET requested after this import.
-            let read = conversationCompletedReads[chat.id]
-            let olderRead = loadingTokens[chat.id]
-            await refreshConversation(chat, afterCurrentRead: true)
-            if scope == assignmentScope, !Task.isCancelled,
-               let current = conversationCompletedReads[chat.id], current != read, current != olderRead {
-                nativeHistoryCompletedReads[chat.id] = UUID()
-            }
-            // T3 Code queues a message behind its running reply and starts it
-            // later; its queue is read on the same check (the Mac reads T3
-            // Code's queue when asked, at most every few seconds).
-            if t3CodeSends(chat.id) || queues[chat.id]?.contains(where: { $0.waitsInT3Code == true }) == true {
-                try? await loadQueue(chat, afterCurrentRead: true)
-            }
-        } catch is CancellationError {
-        } catch PairingFailure.response(429) {
-            // Other history is refreshing on the Mac; the next check retries.
-        } catch {
-            guard scope == assignmentScope else { return }
-            nativeHistoryFailures.insert(chat.id)
-        }
-    }
-    /// Opening a chat asks the Mac to re-read its native history (and waits
-    /// for it) unless the saved copy was re-read at the provider's current
-    /// history revision this launch. Turn ID and status alone are not enough:
-    /// Claude adds to and revises a finished turn while the phone is away.
-    func reloadNativeHistoryIfBehind(_ chat: ChatSummary) async {
-        guard isProject(chat), !previewMode else { return }
-        let check = await nativeHistoryCurrent(chat)
-        if !check.current || check.revision == nil || nativeHistoryReadRevisions[chat.id] != check.revision {
-            await reloadNativeHistory(chat, revision: check.revision)
-        }
-        #if WONDER_DIAGNOSTICS
-        diagnosticOpenHistoryChecked.insert(chat.id)
-        #endif
-    }
     #if WONDER_DIAGNOSTICS
-    private var diagnosticOpenHistoryChecked: Set<String> = []
     #endif
     /// The provider history revision (`historyRevision`, its transcript's
     /// size and change time) each chat was last fully re-read at. In memory:
@@ -1095,47 +965,6 @@ private enum MergeStateReply: Decodable, Sendable {
     // UI errors deliberately stay hidden for a cached chat. Only installing a
     // successful canonical read issues a receipt that an import can rely on.
     private var conversationCompletedReads: [String: UUID] = [:]
-    /// Whether the shown history already ends with the newest native turn,
-    /// settled or still running live here. False whenever that cannot be
-    /// confirmed. Also returns the provider's history revision where the Mac
-    /// reports one.
-    private func nativeHistoryCurrent(_ chat: ChatSummary) async -> (current: Bool, revision: String?) {
-        guard isProject(chat), !previewMode, let saved = connection, !accessEnded,
-              !nativeActivityUnsupported.contains(assignmentScope), let snapshot = snapshots[chat.id] else { return (false, nil) }
-        struct Activity: Decodable, Sendable {
-            let latestTurnId: String?; let latestTurnStatus: String; let runningElsewhere: Bool; let threadStatus: NativeThreadStatus?
-            let historyRevision: String?
-        }
-        let scope = assignmentScope, requestID = UUID()
-        #if WONDER_DIAGNOSTICS
-        LatencyHops.mark("activity.request", chat.id)
-        defer { LatencyHops.mark("activity.done", chat.id) }
-        #endif
-        nativeActivityRequests[chat.id] = requestID
-        defer { if nativeActivityRequests[chat.id] == requestID { nativeActivityRequests.removeValue(forKey: chat.id) } }
-        guard let activity: Activity = try? await api.request("/api/v1/conversations/\(Self.escape(chat.id))/history/activity",
-            origin: saved.origin, credential: saved.credential), scope == assignmentScope, nativeActivityRequests[chat.id] == requestID, !accessEnded, !Task.isCancelled else {
-            if scope == assignmentScope, nativeActivityRequests[chat.id] == requestID { noteNativeThreadStatus(nil, chat: chat.id, failed: true) }
-            return (false, nil)
-        }
-        noteNativeThreadStatus(activity.threadStatus, chat: chat.id)
-        let settled = activity.threadStatus?.isWorking != true && snapshot.showsLatestNativeTurn(id: activity.latestTurnId, status: activity.latestTurnStatus,
-                                                                                                 runningElsewhere: activity.runningElsewhere)
-        // A reply this screen already follows live is as current as a re-read
-        // can make it: the re-read cannot settle a running turn, and a message
-        // sent now waits behind it. Only a history read this connection and
-        // kept current by the same open stream since counts; a saved copy (a
-        // cold load, a return from the background, a stream that ended and
-        // reopened, even if replaying what it missed) re-reads, as does a
-        // newer or foreign turn, or a finished one whose process still works
-        // (Claude background tasks).
-        let live = snapshots[chat.id]
-        let following = activity.latestTurnStatus == "inProgress" && !activity.runningElsewhere && activity.latestTurnId != nil
-            && eventStreamLive && historyReadOnStream[chat.id] == eventStreamBreaks
-            && !projection.dirty.contains(chat.id) && projection.snapshots[chat.id] != nil
-            && live?.activeTurnID == activity.latestTurnId && live?.activeTurnRunsElsewhere == false
-        return (settled || following, activity.historyRevision)
-    }
     /// Claude conversations another app on the Mac holds (Claude Code in a
     /// terminal, or an app still running background work there), which keeps
     /// Wonder's messages waiting until it lets go or Send now takes it over.
@@ -1145,12 +974,6 @@ private enum MergeStateReply: Decodable, Sendable {
     /// Claude on the Mac finished its reply but still runs agent tasks, commands
     /// or monitors in its own process for this chat; sending ends them.
     @Published private(set) var nativeTasksOnMac: Set<String> = []
-    /// Threads T3 Code started whose replies Cupola runs itself while T3 Code
-    /// isn't running on the Mac (`runsWithoutT3Code`), for the composer's note.
-    @Published private(set) var nativeRunsWithoutT3Code: Set<String> = []
-    /// Threads T3 Code started, not open there, whose waiting message T3 Code's
-    /// send can't carry (`t3CodeCantSend`: "attachments", "skills" or "model").
-    @Published private(set) var nativeT3CodeCantSend: [String: String] = [:]
     /// Chats whose Mac (Claude desktop or another Agent SDK app) is writing a
     /// reply that a message sent now stops: the last sender wins. The Mac
     /// decides; an older Mac never reports it and keeps queuing.
@@ -1167,32 +990,12 @@ private enum MergeStateReply: Decodable, Sendable {
     /// checked: the host's `native_history` wake-ups. The open screen waits on
     /// them, so they are not published.
     private let nativeWakes = NativeWakeSignal()
-    /// Whether the Mac woke this chat since the last call.
-    func takeNativeWake(_ chat: String) -> Bool { nativeWakes.take(chat) }
-    /// Waits for the Mac's next wake-up for this chat (true), or until the
-    /// deadline passes or the task is cancelled (false).
-    func waitForNativeWake(_ chat: String, until deadline: ContinuousClock.Instant) async -> Bool {
-        await nativeWakes.wait(chat, until: deadline)
-    }
     /// The thread header offers its context ring once the provider reported
     /// tokens, or once the computer said why it has not (the panel then says so
     /// plainly); before the first answer there is nothing to show. Plan limits
     /// are not here: Usage beside Settings is their one entry point.
     func showsContextButton(_ chat: ChatSummary) -> Bool {
         isProject(chat) && (nativeContextUsage[chat.id] != nil || nativeContextNote[chat.id] != nil)
-    }
-    /// A host reading replaces the saved one only when it is not older.
-    private func noteContextUsage(_ usage: ContextUsage?, note: String?, chat: String) {
-        if let usage = usage?.known {
-            if let current = nativeContextUsage[chat], (current.atMs ?? 0) > (usage.atMs ?? 0) { return }
-            guard nativeContextUsage[chat] != usage else { return }
-            nativeContextUsage[chat] = usage
-            nativeContextNote.removeValue(forKey: chat)
-            saveContextUsage()
-        } else if nativeContextUsage[chat] == nil {
-            // Nothing known: the host says why, and the button explains it.
-            if nativeContextNote[chat] != note { nativeContextNote[chat] = note }
-        }
     }
     private func saveContextUsage() {
         guard !previewMode else { return }
@@ -1210,23 +1013,6 @@ private enum MergeStateReply: Decodable, Sendable {
     /// current step read these. Only `publishNativeReadings` writes it.
     @Published private(set) var nativeThreadStatus: [String: NativeThreadStatus] = [:]
     private var nativeReadingExpiry: Task<Void, Never>?
-    /// Records one check's outcome. A failed check keeps the last answer and its
-    /// age (no flicker); an answer expires on its own (`ThreadActivity.hostReadingLifetime`).
-    private func noteNativeThreadStatus(_ status: NativeThreadStatus?, chat: String, failed: Bool = false) {
-        let now = Date()
-        if failed {
-            nativeReadings[chat] = (nativeReadings[chat] ?? ThreadActivity.HostReading(status: nil, answeredAt: now)).failing(at: now)
-        } else if let status {
-            nativeReadings[chat] = ThreadActivity.HostReading(status: status, answeredAt: now)
-        } else {
-            nativeReadings.removeValue(forKey: chat)
-        }
-        if nativeReadings.count > 64,
-           let oldest = nativeReadings.filter({ $0.key != chat }).min(by: { $0.value.answeredAt < $1.value.answeredAt })?.key {
-            nativeReadings.removeValue(forKey: oldest)
-        }
-        publishNativeReadings()
-    }
     private func forgetNativeReading(_ chat: String) {
         guard nativeReadings.removeValue(forKey: chat) != nil else { return }
         publishNativeReadings()
@@ -1267,84 +1053,7 @@ private enum MergeStateReply: Decodable, Sendable {
         guard let chat = thread.conversationId else { return thread.isWorking ? .working(.row, since: nil) : .idle }
         return threadActivity(chat, rowWorking: thread.isWorking)
     }
-    /// A provider can continue after a receipt ends. Keep checking its process
-    /// level without fabricating a turn ID for Guide or Stop.
-    func shouldPollNativeActivity(_ chat: String) -> Bool {
-        !conversationWorking(chat) || turnRunsElsewhere(chat) || activeTurn(chat) == nil
-    }
-    private var nativeActivity: [String: String] = [:]
     private var nativeTerminalActivity: Set<String> = []
-    func nativeHistoryNeedsPromptRefresh(_ chat: String) -> Bool { nativeTerminalActivity.contains(chat) }
-    private var nativeActivityUnsupported: Set<String> = []
-    /// Checks whether work on the Mac started, finished or moved on, without
-    /// re-reading history. Returns true when the conversation should reload.
-    /// `holderOnly` (while Cupola's own reply runs and turn polling pauses)
-    /// reads only which app on the Mac has the chat open: Cupola's turn says
-    /// nothing about that app, so the notices and Send now stay current.
-    func nativeActivityChanged(_ chat: ChatSummary, holderOnly: Bool = false) async -> Bool {
-        guard isProject(chat), !previewMode, let saved = connection, !accessEnded,
-              !nativeActivityUnsupported.contains(assignmentScope) else { return false }
-        struct Activity: Decodable, Sendable {
-            let latestTurnId: String?; let latestTurnStatus: String; let runningElsewhere: Bool; let openElsewhere: Bool?; let tasksOnMac: Bool?
-            let sendStopsMacReply: Bool?
-            let heldBy: MacHolder?
-            /// A thread T3 Code started, whose reply Cupola runs because T3 Code isn't running.
-            let runsWithoutT3Code: Bool?
-            /// What T3 Code's send can't carry in the waiting message to such a thread.
-            let t3CodeCantSend: String?
-            let threadStatus: NativeThreadStatus?
-            /// How full the context window is; absent or null while unknown.
-            let contextUsage: ContextUsage?
-            /// Why `contextUsage` is absent, in the provider's own words.
-            let contextUsageNote: String?
-            /// Claude can add to a finished turn: its own reply when a background task ends.
-            let latestTurnItems: Int?
-        }
-        let scope = assignmentScope, requestID = UUID()
-        nativeActivityRequests[chat.id] = requestID
-        defer { if nativeActivityRequests[chat.id] == requestID { nativeActivityRequests.removeValue(forKey: chat.id) } }
-        #if WONDER_DIAGNOSTICS
-        LatencyHops.mark("poll.activity.request", chat.id, holderOnly ? "holderOnly" : "")
-        defer { LatencyHops.mark("poll.activity.done", chat.id) }
-        #endif
-        do {
-            let activity: Activity = try await api.request("/api/v1/conversations/\(Self.escape(chat.id))/history/activity",
-                origin: saved.origin, credential: saved.credential)
-            guard scope == assignmentScope, nativeActivityRequests[chat.id] == requestID, !accessEnded, !Task.isCancelled else { return false }
-            setMember(\.nativeOpenElsewhere, chat.id, activity.openElsewhere == true)
-            if nativeHolders[chat.id] != activity.heldBy { nativeHolders[chat.id] = activity.heldBy }
-            setMember(\.nativeTasksOnMac, chat.id, activity.tasksOnMac == true)
-            setMember(\.nativeRunsWithoutT3Code, chat.id, activity.runsWithoutT3Code == true)
-            if nativeT3CodeCantSend[chat.id] != activity.t3CodeCantSend { nativeT3CodeCantSend[chat.id] = activity.t3CodeCantSend }
-            setMember(\.nativeStopsMacReply, chat.id, activity.sendStopsMacReply == true)
-            // An unmeasured read (a slow one, a transcript line without usage)
-            // says nothing new, so the ring keeps its value. The reading is the
-            // host's newest, so Cupola's own running reply updates it too.
-            noteContextUsage(activity.contextUsage, note: activity.contextUsageNote, chat: chat.id)
-            // Cupola's running turn owns its own status, history and baseline.
-            guard !holderOnly else { return false }
-            noteNativeThreadStatus(activity.threadStatus, chat: chat.id)
-            let signature = [activity.latestTurnId ?? "", activity.latestTurnStatus, String(activity.runningElsewhere),
-                             activity.latestTurnItems.map(String.init) ?? ""].joined(separator: "\u{1F}")
-            if ["completed", "failed", "interrupted", "cancelled"].contains(activity.latestTurnStatus),
-               !activity.runningElsewhere, activity.threadStatus?.isWorking != true {
-                nativeTerminalActivity.insert(chat.id)
-            } else { nativeTerminalActivity.remove(chat.id) }
-            let previous = nativeActivity.updateValue(signature, forKey: chat.id)
-            return previous != nil && previous != signature
-                || (previous == nil && activity.runningElsewhere != turnRunsElsewhere(chat.id))
-        } catch PairingFailure.response(404) {
-            // An older Mac without the check: keep the slower running refresh.
-            if scope == assignmentScope, nativeActivityRequests[chat.id] == requestID {
-                nativeActivityUnsupported.insert(scope)
-                if !holderOnly { forgetNativeReading(chat.id) }
-            }
-            return false
-        } catch {
-            if scope == assignmentScope, nativeActivityRequests[chat.id] == requestID, !holderOnly { noteNativeThreadStatus(nil, chat: chat.id, failed: true) }
-            return false
-        }
-    }
     /// Which app on the Mac holds a chat is known only while its screen checks
     /// (`nativeActivityChanged`). Once the check stops (the chat closed, Cupola
     /// went to the background, the pairing changed), the last answer can be
@@ -1358,13 +1067,11 @@ private enum MergeStateReply: Decodable, Sendable {
         setMember(\.nativeOpenElsewhere, chat, false)
         if nativeHolders[chat] != nil { nativeHolders.removeValue(forKey: chat) }
         setMember(\.nativeTasksOnMac, chat, false)
-        setMember(\.nativeRunsWithoutT3Code, chat, false)
-        if nativeT3CodeCantSend[chat] != nil { nativeT3CodeCantSend.removeValue(forKey: chat) }
         setMember(\.nativeStopsMacReply, chat, false)
     }
     private func forgetNativeHolders() {
-        for chat in nativeOpenElsewhere.union(nativeHolders.keys).union(nativeTasksOnMac).union(nativeRunsWithoutT3Code)
-            .union(nativeT3CodeCantSend.keys).union(nativeStopsMacReply) where chat != "preview" {
+        for chat in nativeOpenElsewhere.union(nativeHolders.keys).union(nativeTasksOnMac)
+            .union(nativeStopsMacReply) where chat != "preview" {
             forgetNativeHolder(chat)
         }
     }
@@ -1383,10 +1090,17 @@ private enum MergeStateReply: Decodable, Sendable {
     /// Why this computer can't be used until the owner acts, when that is
     /// known; nil while it is merely unreachable. `status` carries the words.
     @Published private(set) var connectionLoss: ConnectionLoss?
+    /// How the last check failed to reach the computer, while it is out of reach.
+    @Published private(set) var unreachable: ComputerUnreachable?
+    /// Why this computer can't be used right now, for every screen that says so.
+    var away: ComputerAway? {
+        ComputerAway(macConnected: macConnected, accessEnded: accessEnded, loss: connectionLoss, unreachable: unreachable)
+    }
+    var awaySentence: String? { away?.sentence(computer: macName) }
     @Published var busy = false
     @Published var verification: String?
     @Published var error: String?
-    @Published var accessEnded = false { didSet { noteListChange(); if accessEnded { computerPictures.invalidate(); resetNativeReadings(); nativeActivityRequests = [:]; cancelApprovalSettings(); connectedAppsCache = [:]; usageCache = [:]; goals = [:]; goalErrors = [:]; goalMutationTokens = [:]; chatNotifications.forgetAll(); chatNotificationReads = []; projectSubagents = [:]; pullRequests = [:]; pullRequestErrors = [:]; pullRequestLoadTokens = [:]; gitSummaries = [:]; gitSummaryLoadTokens = [:]; threadChangeCounts = [:]; threadChangeLoadTokens = [:]; devServers = [:]; devServerLoadTokens = [:]; threadRepositories = [:]; threadRepositoryLoadTokens = [:]; projectSubagentLookup = [:]; projectSubagentFreshIDs = [:]; projectSubagentAvailability = [:]; projectSubagentErrors = [:]; projectSubagentNextCurrentCursor = [:]; projectSubagentNextArchivedCursor = [:]; projectSubagentInitialCurrentCursor = [:]; projectSubagentInitialArchivedCursor = [:]; projectSubagentSeenCurrentCursors = [:]; projectSubagentSeenArchivedCursors = [:]; projectSubagentExpandedParents = []; projectSubagentPagingLimited = []; projectSubagentRefreshPending = []; projectSubagentPageRevision = [:]; loadingOlderProjectSubagents = []; projectSubagentLoadTokens = [:]; resetImagePreviews(); dictation.forget(); endVoice(); cameraContextID = UUID() } } }
+    @Published var accessEnded = false { didSet { noteListChange(); if accessEnded { computerPictures.invalidate(); resetNativeReadings(); nativeActivityRequests = [:]; cancelApprovalSettings(); connectedAppsCache = [:]; usageCache = [:]; goals = [:]; chatNotifications.forgetAll(); chatNotificationReads = []; chatNotificationsUnavailable = false; projectSubagents = [:]; pullRequests = [:]; pullRequestErrors = [:]; pullRequestLoadTokens = [:]; gitSummaries = [:]; gitSummaryLoadTokens = [:]; threadChangeCounts = [:]; threadChangeLoadTokens = [:]; devServers = [:]; devServerLoadTokens = [:]; threadRepositories = [:]; threadRepositoryLoadTokens = [:]; projectSubagentLookup = [:]; projectSubagentFreshIDs = [:]; projectSubagentAvailability = [:]; projectSubagentErrors = [:]; projectSubagentNextCurrentCursor = [:]; projectSubagentNextArchivedCursor = [:]; projectSubagentInitialCurrentCursor = [:]; projectSubagentInitialArchivedCursor = [:]; projectSubagentSeenCurrentCursors = [:]; projectSubagentSeenArchivedCursors = [:]; projectSubagentExpandedParents = []; projectSubagentPagingLimited = []; projectSubagentRefreshPending = []; projectSubagentPageRevision = [:]; loadingOlderProjectSubagents = []; projectSubagentLoadTokens = [:]; resetImagePreviews(); dictation.forget(); endVoice(); cameraContextID = UUID() } } }
     #if WONDER_DIAGNOSTICS
     @Published var chats: [ChatSummary] = []
     #endif
@@ -1427,6 +1141,8 @@ private enum MergeStateReply: Decodable, Sendable {
     /// Task IDs (tool-use IDs) with a Stop request in flight, per parent conversation.
     @Published var stoppingProjectSubagents: [String: Set<String>] = [:]
     @Published var projectSubagentStopErrors: [String: String] = [:]
+    /// Chats whose background work Stop was sent for (`thread.stop`), per parent conversation.
+    @Published var stoppingBackgroundWork: [String: BackgroundWorkStop] = [:]
     @Published var projectSubagentNextCurrentCursor: [String: String] = [:]
     @Published var projectSubagentNextArchivedCursor: [String: String] = [:]
     @Published var loadingOlderProjectSubagents: Set<String> = []
@@ -1440,11 +1156,12 @@ private enum MergeStateReply: Decodable, Sendable {
     private var projectSubagentRefreshPending: Set<String> = []
     private var projectSubagentPageRevision: [String: Int] = [:]
     @Published var goals: [String: ConversationGoal] = [:]
-    @Published var goalErrors: [String: String] = [:]
     /// Each chat's notification choice on this computer (`ChatNotificationChoices`).
     @Published var chatNotifications = ChatNotificationChoices()
+    /// This computer has no per-chat notification choices (it answers 404):
+    /// the chat menu says so instead of offering a choice it cannot keep.
+    @Published private(set) var chatNotificationsUnavailable = false
     private(set) var chatNotificationReads: Set<String> = []
-    private var goalMutationTokens: [String: UUID] = [:]
     @Published var savingComposerSettings: Set<String> = []
     /// A Project thread's model chosen from the other provider, carried by its next messages until the host has moved the thread.
     @Published var projectNextModels: [String: ProjectMessageModel] = [:]
@@ -1485,10 +1202,6 @@ private enum MergeStateReply: Decodable, Sendable {
     #if WONDER_DIAGNOSTICS
     /// Diagnostics: snapshot installs that announced a change, and those that stayed silent.
     private(set) var snapshotAnnouncements = (announced: 0, silent: 0)
-    /// Installs history as the live stream does (`publish(.snapshots)`).
-    func diagnosticInstallStreamedSnapshots(_ value: [String: ConversationSnapshot]) {
-        installSnapshots(value, announce: false)
-    }
     #endif
     /// Chats whose history shows work running; kept per changed chat.
     private var workingSnapshots: Set<String> = []
@@ -1517,7 +1230,6 @@ private enum MergeStateReply: Decodable, Sendable {
             else { workingSnapshots.remove(id) }
         }
         if hasSnapshotWork != !workingSnapshots.isEmpty { hasSnapshotWork = !workingSnapshots.isEmpty }
-        armWorkWatchdog()
     }
     private func snapshotsChanged(from oldValue: [String: ConversationSnapshot]) {
         // Prepare stream changes at the model boundary, before the view
@@ -1594,8 +1306,6 @@ private enum MergeStateReply: Decodable, Sendable {
     @Published private(set) var cameraContextID = UUID()
     @Published var searchFocus: SearchMessageFocus?
     private var searchFocusTask: Task<Void, Never>?
-    /// Guards overlapping list loads. Not published: nothing on screen reads it.
-    private var loadingChats = false
     /// Conversations with a history request in flight. Per conversation so a
     /// slow load cannot make a different chat look busy or empty.
     @Published private(set) var loadingConversationIDs: Set<String> = []
@@ -1685,10 +1395,91 @@ private enum MergeStateReply: Decodable, Sendable {
         case RelayEnableFailure.pairedWithCode: RemoteAccessPresentation.pairedWithCode(macName)
         case PairingFailure.wrongHost: "\(macName) couldn’t prove its security key. Pair it again, then try again."
         case PairingFailure.response(403):
-            "Reach from anywhere isn’t available for this Cupola account, or \(macName) doesn’t allow it. On \(macName), run `cupola relay on`, then try again."
-        case PairingFailure.response(409): "Your Cupola account already reaches five computers this way. On one of them, run `cupola relay off`."
+            "Reach from anywhere isn’t available for this Cupola account, or \(macName) doesn’t allow it. On \(macName), turn it on in Settings → Connections → Reach from anywhere in Cupola, then try again."
+        case PairingFailure.response(409): "Your Cupola account already reaches five computers this way. On one of them, turn it off in Settings → Connections → Reach from anywhere in Cupola."
         case PairingFailure.response(503), PairingFailure.response(429): "Cupola’s relay is busy right now. Try again in a few minutes."
         default: "Couldn’t turn on Reach from anywhere. Check the connection to \(macName) and try again."
+        }
+    }
+
+    // MARK: The computer's status, permissions and paired devices
+
+    /// Settings > this computer reads these only from the computer itself.
+    private func hostControlConnection() throws -> SavedConnection {
+        guard let saved = connection, !accessEnded, !isDemo, !previewMode else { throw CancellationError() }
+        return saved
+    }
+
+    /// Whether agents can run on the computer (`GET /api/v1/host/status`).
+    func hostHealth() async throws -> HostHealth {
+        let saved = try hostControlConnection()
+        return try await api.request(HostHealth.path, origin: saved.origin, credential: saved.credential)
+    }
+
+    /// Screen Recording and Accessibility on the computer (`GET /api/v1/computer/permissions`).
+    func macPermissions() async throws -> MacPermissions {
+        let saved = try hostControlConnection()
+        return try await api.request(MacPermissions.path, origin: saved.origin, credential: saved.credential)
+    }
+
+    /// The devices paired with the computer, this one first.
+    func pairedDevices() async throws -> [PairedDevice] {
+        let saved = try hostControlConnection()
+        let devices: [PairedDevice] = try await api.request(PairedDevice.path, origin: saved.origin, credential: saved.credential)
+        return PairedDevice.shown(devices, this: saved.credential.deviceId)
+    }
+
+    /// Phones that claimed a pairing offer and wait for the owner.
+    func waitingDevices() async throws -> [WaitingDevice] {
+        let saved = try hostControlConnection()
+        return try await api.request(WaitingDevice.path, origin: saved.origin, credential: saved.credential)
+    }
+
+    /// One signed step on the paired devices (`wonder-action-v1` over `values`).
+    private func signedDeviceStep(_ path: String, action: String, values: [String], fields: [String: Any] = [:],
+                                  saved: SavedConnection, decodingStatuses: Set<Int> = []) async throws -> DeviceStepAnswer {
+        let nonce = UUID().uuidString, issued = UInt64(Date().timeIntervalSince1970 * 1000)
+        let transcript = try SignedAction.transcript(action: action, path: path, values: values, nonce: nonce,
+                                                     connection: saved, issuedAtMs: issued)
+        let body = try SignedAction.body(fields: fields, nonce: nonce, issuedAtMs: issued,
+                                         signature: try await signingIdentity.sign(transcript))
+        return try await api.request(path, origin: saved.origin, body: body, credential: saved.credential,
+                                     decodingStatuses: decodingStatuses)
+    }
+
+    /// Removes another paired device, as the owner's revoke on the computer does.
+    func removePairedDevice(_ deviceId: String) async throws {
+        let saved = try hostControlConnection()
+        _ = try await signedDeviceStep(DeviceControl.removePath(deviceId), action: "device.remove", values: [], saved: saved)
+    }
+
+    /// Lets a waiting phone in with the six digits it shows. Throws
+    /// `DeviceStepFailure` with the computer's refusal in plain words.
+    func approveWaitingDevice(_ deviceId: String, code: String) async throws {
+        let saved = try hostControlConnection()
+        let answer: DeviceStepAnswer
+        do {
+            // A wrong code is a 403 with the host's reason in `error`.
+            answer = try await signedDeviceStep(DeviceControl.confirmPath(deviceId), action: "pairing.confirm", values: [code],
+                                                fields: ["code": code], saved: saved, decodingStatuses: [403])
+        } catch PairingFailure.response(let status) {
+            let failure = DeviceControl.approvalFailure(status: status, error: nil)
+            throw DeviceStepFailure(message: failure.message, ended: failure.ended)
+        }
+        if let error = answer.error {
+            let failure = DeviceControl.approvalFailure(status: 403, error: error)
+            throw DeviceStepFailure(message: failure.message, ended: failure.ended)
+        }
+    }
+
+    /// Refuses a waiting phone.
+    func declineWaitingDevice(_ deviceId: String) async throws {
+        let saved = try hostControlConnection()
+        do {
+            let _: DeviceStepAnswer = try await api.request(DeviceControl.rejectPath(deviceId), origin: saved.origin,
+                                                             body: Data(), credential: saved.credential, method: "POST")
+        } catch PairingFailure.response(404), PairingFailure.response(410) {
+            // Already gone: nothing waits anymore.
         }
     }
 
@@ -1928,8 +1719,6 @@ private enum MergeStateReply: Decodable, Sendable {
     @Published private(set) var awaitingAcceptance: [String: [String: SendAcceptance]] = [:]
     private var awaitingSince: [String: ContinuousClock.Instant] = [:]
     @Published var uploading: Set<String> = []
-    /// Computer and thread pairs whose removed draft uploads are being forgotten.
-    private var forgettingUploads: Set<String> = []
     @Published var loadingPhotos: Set<String> = []
     private var photoImportIDs: [String: UUID] = [:]
     @Published var files: [String: [ConversationFile]] = [:]
@@ -2000,17 +1789,6 @@ private enum MergeStateReply: Decodable, Sendable {
     private var loadingTokens: [String: UUID] = [:]
     private var enrollment: Task<Void, Never>?
     private var replay: Task<Void, Never>?
-    @Published private var socket: (any LiveEventStream)? {
-        didSet {
-            if socket == nil {
-                streamOwner = nil; streamConfirmedAt = nil
-                if oldValue != nil { eventStreamBreaks &+= 1 }
-            }
-        }
-    }
-    /// A stream is evidence only for the route and identity that opened it.
-    private var streamOwner: (run: UUID, saved: SavedConnection)?
-    private var streamConfirmedAt: ContinuousClock.Instant?
     private var refusedStreamSession: String?
 
     private func isCurrentConnection(_ saved: SavedConnection, run: UUID) -> Bool {
@@ -2023,59 +1801,10 @@ private enum MergeStateReply: Decodable, Sendable {
             && current.storageDeviceId == saved.storageDeviceId
     }
 
-    private var currentStreamEligible: Bool {
-        guard socket != nil, foreground, !accessEnded, !sessionLapsed,
-              let owner = streamOwner, refusedStreamSession != owner.saved.credential.sessionToken else { return false }
-        return isCurrentConnection(owner.saved, run: owner.run)
-    }
 
-    private var confirmedCurrentStream: Bool {
-        guard currentStreamEligible, let at = streamConfirmedAt else { return false }
-        return ContinuousClock.now - at <= ConnectionLiveness.quiet + ConnectionLiveness.deadline
-    }
 
-    /// Called only after a fresh, contiguous frame or an answered liveness check.
-    /// The false -> true transition owns pending writes; subsequent frames do not
-    /// restart a write's backoff or duplicate its in-flight request.
-    @discardableResult private func confirmStreamActivity(_ active: any LiveEventStream, run: UUID) -> Bool {
-        guard run == generation, active === socket, currentStreamEligible else { return false }
-        streamConfirmedAt = .now
-        recovery.succeeded()
-        routeChecks.forgetMiss()
-        setIfChanged(\.macConnected, true)
-        setIfChanged(\.status, connectedStatus)
-        setIfChanged(\.error, nil)
-        noteLoss(nil)
-        return true
-    }
 
-    /// The Mac's event stream is open, so its wake-ups (another app wrote a
-    /// chat, work there started or ended) arrive without polling.
-    var eventStreamLive: Bool { socket != nil }
-    /// Times the live stream ended this launch. A route or session handoff
-    /// keeps the old stream until the new one is live, so it is not an end.
-    private var eventStreamBreaks: UInt64 = 0
-    /// Per chat: the unbroken live stream (by `eventStreamBreaks`) its
-    /// history was last read under. A stream that reopened may still be
-    /// replaying what it missed, so history read before it ended is not
-    /// current until it is read again.
-    private var historyReadOnStream: [String: UInt64] = [:]
     #if WONDER_DIAGNOSTICS
-    /// Tests: an open event stream that delivers nothing (replay is off in
-    /// fixtures), so history the stream keeps current differs from a saved copy.
-    func diagnosticAttachIdleEventStream() { socket = DiagnosticIdleEventStream() }
-    /// Tests: the live stream ends and reopens, with what it missed not yet
-    /// replayed.
-    func diagnosticReopenIdleEventStream() {
-        socket?.close(); socket = nil
-        socket = DiagnosticIdleEventStream()
-    }
-    /// Tests: saved history is unverified, as after a cold load or a return
-    /// from the background.
-    func diagnosticMarkSavedHistoryStale() {
-        projection.invalidateAll()
-        cachedConversationIds = projection.dirty
-    }
     #endif
     private var routeMonitor: NWPathMonitor?
     private var routeMonitorID = UUID()
@@ -2103,6 +1832,9 @@ private enum MergeStateReply: Decodable, Sendable {
     /// The last full route check found no usable route and at least one
     /// answered with another security key.
     private var routeKeyChanged = false
+    /// The last full route check found no usable route and at least one
+    /// refused the connection: the computer is on, Cupola is not running.
+    private var routeRefused = false
     let refreshCoordinator = RefreshCoordinator()
     private var eventListConversations: Set<String> = []
     private var eventListDiscovery = false
@@ -2124,8 +1856,6 @@ private enum MergeStateReply: Decodable, Sendable {
     #if WONDER_DIAGNOSTICS
     private var diagnosticReplayEnabled = true
     private var diagnosticRouteAPI: PairingAPI?
-    /// Unit fixtures open live streams through this instead of a socket.
-    private var diagnosticEventStreamOpener: (@MainActor (SavedConnection) async throws -> any LiveEventStream)?
     private var diagnosticRouteTask: Task<Void, Never>?
     @Published private var diagnosticRouteCheckpoint: String?
     private var previewProjectFilesRootReads = 0
@@ -2566,22 +2296,11 @@ private enum MergeStateReply: Decodable, Sendable {
             if arguments.contains("-task-checklist-preview") {
                 snapshots["preview"] = DiagnosticTaskChecklistFixture.snapshot(legacyTodoWrite: arguments.contains("-task-checklist-legacy-preview"))
             }
-            if arguments.contains("-diagnostics-genui") {
-                let index = arguments.firstIndex(of: "-diagnostics-genui-component")
-                let component = index.flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
-                snapshots["preview"] = DiagnosticNativeUIFixture.snapshot(component: component)
-                composers["preview"] = ComposerIntent()
-            }
             if arguments.contains("-tool-actions-preview") {
                 snapshots["preview"] = DiagnosticToolActionFixture.snapshot(running: arguments.contains("-activity-running-preview"))
             }
             if arguments.contains("-html-render-preview") {
                 let fixture = DiagnosticPublishedPageFixture.make()
-                snapshots["preview"] = fixture.snapshot
-                previewBytes.merge(fixture.bytes) { _, new in new }
-            }
-            if arguments.contains("-visual-tool-preview") {
-                let fixture = DiagnosticShownVisualFixture.make()
                 snapshots["preview"] = fixture.snapshot
                 previewBytes.merge(fixture.bytes) { _, new in new }
             }
@@ -2820,6 +2539,18 @@ private enum MergeStateReply: Decodable, Sendable {
         guard let saved = connection, !accessEnded, projects.capabilities(family).usageLimits else { return }
         let scope = assignmentScope
         let origin = saved.origin
+        // On T3 the read is local and always current: no cache age applies.
+        if t3Active {
+            // T3 keeps each provider's limits on its provider snapshot; nothing to request.
+            switch T3UsageLimits.read(projects.t3Providers?.provider(family)) {
+            case .limits(let limits)?:
+                guard scope == assignmentScope, connection?.origin == origin, !accessEnded else { return }
+                usageCache[family, default: [:]][scope] = CodexUsageCacheEntry(response: CodexUsageResponse(t3: limits, family: family), fetchedAt: Date())
+                return
+            case .unsupported?, nil: throw PairingFailure.response(501)
+            case .unavailable?: throw PairingFailure.response(503)
+            }
+        }
         if !force, let cached = usageCache[family]?[scope], Date().timeIntervalSince(cached.fetchedAt) < maxAge {
             return
         }
@@ -2867,8 +2598,8 @@ private enum MergeStateReply: Decodable, Sendable {
         }
         #endif
 
-        // Hosts that predate the parameter answer with Codex usage.
-        let path = "/api/v1/account/usage" + (family == .codex ? "" : "?agentFamily=\(family.rawValue)") // provider identity
+        // Without the parameter the host lists every provider; with it, this family in this shape.
+        let path = "/api/v1/account/usage?agentFamily=\(family.rawValue)" // provider identity
         let response: CodexUsageResponse = try await api.request(path, origin: saved.origin, credential: saved.credential)
         guard scope == assignmentScope, connection?.origin == origin, !accessEnded else { return }
         guard AgentFamily(host: response.agentFamily) == family else { throw ReadFailure.resync }
@@ -2925,7 +2656,7 @@ private enum MergeStateReply: Decodable, Sendable {
                 try claim.challenge.validate(origin: origin, hostID: expectedHost, deviceID: claim.deviceId)
                 guard expectedOffer == nil || claim.challenge.offerId == expectedOffer else { throw PairingFailure.wrongHost }
                 verification = claim.challenge.verificationCode
-                status = "Confirm this device where cupola pair is running on your computer. Check that the verification text matches."
+                status = "Confirm this device where cupola pair is running on your computer. Check that the verification code matches."
                 struct Signed: Encodable { let challengeId: String; let signature: String }
                 let signature = try await signingIdentity.sign(claim.challenge.transcript, using: enrollmentIdentity)
                 try Task.checkCancellation()
@@ -3054,8 +2785,6 @@ private enum MergeStateReply: Decodable, Sendable {
             scheduleRenewal()
             Task { await loadChats(force: true) }
             #if WONDER_DIAGNOSTICS
-            startDiagnosticMacWaiting()
-            startDiagnosticMacArchive()
             startDiagnosticRouteSwitch()
             #endif
         }
@@ -3069,7 +2798,6 @@ private enum MergeStateReply: Decodable, Sendable {
         #endif
         cacheBackgroundTask?.finish(); cacheBackgroundTask = nil
         resetNativeReadings(); nativeActivityRequests = [:]
-        stopWorkWatchdog()
         nativeWakes.discardPending()
         nativeTerminalActivity.removeAll()
         forgetNativeHolders()
@@ -3079,7 +2807,8 @@ private enum MergeStateReply: Decodable, Sendable {
         renewalTimer?.cancel(); renewalTimer = nil
         accessRecovery?.task.cancel(); accessRecovery = nil
         replay?.cancel(); replay = nil
-        socket?.close(); socket = nil
+        t3?.stop(); t3LossCheck?.cancel(); t3LossCheck = nil
+        if t3Live { t3Live = false }
         // A relay connection is reopened when it is needed again. Only the
         // connections open now close: a later check may open a new one first.
         let ending = api.detachSealed()
@@ -3171,7 +2900,7 @@ private enum MergeStateReply: Decodable, Sendable {
         partition = key
         if storageFailure != nil { storageFailure = nil }
         cancelOutboxDrain()
-        stoppingProjectSubagents = [:]; projectSubagentStopErrors = [:]
+        stoppingProjectSubagents = [:]; projectSubagentStopErrors = [:]; stoppingBackgroundWork = [:]
         projectSubagentLoadTokens = [:]
         projectSubagentAvailability = [:]
         pullRequests = [:]; pullRequestErrors = [:]; pullRequestLoadTokens = [:]; refreshingPullRequests = []
@@ -3345,10 +3074,6 @@ private enum MergeStateReply: Decodable, Sendable {
     }
 
     func loadChats(force: Bool = false) async {
-        await loadChats(refreshVisibleConversation: true)
-    }
-
-    private func loadChats(refreshVisibleConversation: Bool) async {
         guard !previewMode else { return }
         // Startup and foreground reads must use the session established by the
         // shared check, not race renewal with the credential restored from disk.
@@ -3360,65 +3085,886 @@ private enum MergeStateReply: Decodable, Sendable {
             return
         }
         await prepare(saved)
-        if replay == nil && foreground { startReplay() }
-        guard !loadingChats else { return }
-        loadingChats = true
-        defer { loadingChats = false }
-        let run = generation
-        do {
-            try await refreshList(saved, run: run)
-            if refreshVisibleConversation, let chat = visibleChat {
-                let helpersDue = workspaceReadsDue(chat)
-                if let parent = selectedChat, helpersDue {
-                    if isProject(parent) { await loadProjectSubagents(parent) }
-                }
-                // The live stream keeps a current history current; it is read
-                // again only when stale (or the stream is down).
-                if !eventStreamLive || projection.dirty.contains(chat.id) || projection.snapshots[chat.id] == nil {
-                    await refreshConversation(chat)
-                }
-                if isProject(chat), helpersDue { Task { [weak self] in await self?.loadPullRequests(chat) }; Task { [weak self] in await self?.loadGitSummary(chat) }; Task { [weak self] in await self?.loadDevServers(chat) } }
-                await loadAsyncQuestions(chat)
-                if isProject(chat) { try? await loadQueue(chat) }
-                if composers[chat.id]?.pending != nil, composers[chat.id]?.pending?.receipt == nil {
-                    await deliver(chat)
-                }
-            }
-        }
-        catch { readFailed(error, run: run, origin: saved.origin, token: saved.credential.sessionToken) }
+        // The chats are T3's: its list, open chats and sends go through `t3`.
+        // A computer whose Cupola predates T3 shows the update screen instead.
+        if await t3Switch(saved), foreground { t3?.start() }
     }
 
     /// The open chat's helpers, pull requests, Git state and dev servers
     /// change with its work: the periodic refresh reads them again when the
     /// chat moved since their last read, otherwise every two minutes.
     private var workspaceReads: [String: (sequence: UInt64?, at: ContinuousClock.Instant)] = [:]
-    private func workspaceReadsDue(_ chat: ChatSummary) -> Bool {
-        let sequence = snapshots[chat.id]?.lastSequence
-        if let read = workspaceReads[chat.id], read.sequence == sequence, ContinuousClock.now - read.at < .seconds(120) { return false }
-        workspaceReads[chat.id] = (sequence, .now)
+
+    // MARK: T3 chats
+
+    /// Set while this connection's chats come from T3 (the computer advertises
+    /// `t3Socket`): the Chats list, open chats, Send and Stop go through
+    /// `T3ChatStore`, and none of today's chat routes are read. Nil for a
+    /// computer that does not serve T3, which keeps today's routes.
+    private(set) var t3: T3ChatWire?
+    var t3Active: Bool { t3 != nil }
+    #if WONDER_DIAGNOSTICS
+    /// A test's scripted T3 computer for this connection (`T3ScriptedPipe`).
+    var diagnosticT3Pipe: (any T3Pipe)?
+    #endif
+    /// One sealed `http.request` for T3's asset bytes (published pages), set with `t3`.
+    private var t3PageFetch: T3PageAsset.Fetch?
+    /// One chunk of an attachment upload to T3's link, over the sealed channel (`T3Upload`).
+    private(set) var t3UploadSend: T3Upload.Send?
+    /// The upgrade's "Moving your chats… n of m", from the computer's
+    /// `host_upgrade` events: T3's wire reads them on a T3 computer, the
+    /// replay loop on one that keeps today's routes.
+    let hostUpgrade = HostUpgradeState()
+    /// The chat list's stream is caught up, so the composer shows live state.
+    @Published private(set) var t3Live = false
+    /// Mode changes sent to T3 that the chat list has not said back yet, by
+    /// chat: the composer shows them meanwhile (`T3Wire.swift`).
+    @Published var t3ModeChanges: [String: T3ThreadModes] = [:]
+    /// T3's provider instances (its settings): which ACP registry agents
+    /// this computer has installed (`T3Wire.swift`, "ACP agents").
+    @Published private(set) var t3ProviderInstances: [String: T3ProviderInstanceRecord] = [:]
+    /// T3's agent settings (Settings › Agents › New chats and Keep working);
+    /// nil until T3's config stream says them.
+    @Published private(set) var t3AgentSettings: T3AgentSettings?
+    /// T3's server stops a chat's background work in one command (`thread.stop`,
+    /// `environment.capabilities.threadStop`); false until its config says so.
+    @Published private(set) var t3ThreadStop = false
+    /// The models the owner hid on T3, by provider instance; New chat leaves them out.
+    private(set) var t3HiddenModels: [String: [String]] = [:]
+    /// The model new chats on this computer start with (T3's `defaultModelSelection`)
+    /// and its provider instances as T3 keeps them.
+    @Published private(set) var t3ProviderSettings = T3ProviderSettings()
+    /// T3's last provider list, rebuilt into the catalog when hidden models change.
+    private var t3ProviderList: [T3ServerProvider?]?
+    /// T3's provider record for an open chat (its `/` commands and skills).
+    func t3Provider(_ chatID: String) -> T3ServerProvider? {
+        guard let instance = t3?.store.shell.snapshot?.threads.first(where: { $0.id == chatID })?.providerInstanceId else { return nil }
+        return t3ProviderList?.compactMap { $0 }.first { $0.instanceId == instance }
+    }
+    /// The last answer to "does this computer serve T3", per pairing. A no is
+    /// asked again after ten minutes (the computer may have been updated).
+    private var t3Decision: (key: String, on: Bool, at: ContinuousClock.Instant)?
+    private var t3Loading: [String: UUID] = [:]
+    private static func t3Key(_ saved: SavedConnection) -> String {
+        saved.credential.hostInstallationId + "|" + saved.credential.deviceId
+    }
+    /// A computer that served T3 once keeps its chats there; the phone never
+    /// goes back to the routes for it (docs/protocol/RPC.md, "Compatibility").
+    private static func t3Known(_ key: String) -> String { "wonder.t3.serves." + key }
+
+    /// Whether this connection's chats come from T3, creating its client the
+    /// first time. The capability is in the sealed channel's `initialize`, so
+    /// a computer not yet known to serve T3 is asked over a sealed connection
+    /// (closed again when it says no on a direct address). A computer that
+    /// says no has an older Cupola: the shell shows "Update Cupola on your
+    /// computer" for it (`olderHost`) and no chat is read from it. A failed
+    /// question is not a no; the caller asks again on its next read.
+    private func t3Switch(_ saved: SavedConnection, askAgain: Bool = false) async -> Bool {
+        let key = Self.t3Key(saved)
+        if t3 != nil, t3Decision?.key == key { return true }
+        var pipe: (any T3Pipe)?
+        var cache: T3ChatStoreCache?
+        var hostEvents: (@MainActor () async throws -> HostEventFeed)?
+        var pageFetch: T3PageAsset.Fetch?
+        var uploadSend: T3Upload.Send?
+        // The demo computer's T3 server runs inside the app (`DemoT3Server`):
+        // nothing to ask, nothing cached, no host events.
+        if isDemo {
+            pipe = DemoMode.pipe(); pageFetch = { path in await DemoMode.asset(path) }
+            uploadSend = { path, chunk, offset, total, _, contentType in
+                await DemoMode.upload(path, chunk: chunk, offset: offset, total: total, contentType: contentType)
+            }
+        }
+        #if WONDER_DIAGNOSTICS
+        if pipe == nil { pipe = diagnosticT3Pipe }
+        if pipe == nil { pipe = DiagnosticT3Fixture.signingWirePipe(sign: signingIdentity.sealedSign, credential: saved.credential) }
+        if pipe != nil, !isDemo {
+            hostEvents = DiagnosticT3Fixture.upgradeFeed; pageFetch = DiagnosticT3Fixture.pageFetch
+            uploadSend = DiagnosticT3Fixture.uploadSend
+        }
+        // A fixture's computer is synthetic: nothing to ask over a sealed
+        // connection. `-diagnostics-older-host` stands for a computer whose
+        // Cupola predates T3; any other fixture computer is a current one
+        // with no chats unless the scripted T3 server (`t3-wire`) serves them.
+        if pipe == nil, ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("-diagnostics-") }) {
+            setOlderHost(ProcessInfo.processInfo.arguments.contains("-diagnostics-older-host"), key: key)
+            return false
+        }
+        #endif
+        if pipe == nil {
+            guard !previewMode, let pin = saved.hostKeyPin else { return false }
+            let api = api, sign = signingIdentity.sealedSign
+            if !UserDefaults.standard.bool(forKey: Self.t3Known(key)) {
+                if !askAgain, let decision = t3Decision, decision.key == key, !decision.on,
+                   ContinuousClock.now - decision.at < .seconds(600) { return false }
+                guard let client = try? await api.sealedConnection(origin: saved.origin, credential: saved.credential, pin: pin, sign: sign) else { return false }
+                let advertised = await client.t3Socket != nil
+                if !advertised, !api.isRelay(saved.origin) { await api.closeSealed(origin: saved.origin) }
+                guard let current = connection, Self.t3Key(current) == key, !accessEnded else { return false }
+                t3Decision = (key, advertised, .now)
+                setOlderHost(!advertised, key: key)
+                guard advertised else { return false }
+                UserDefaults.standard.set(true, forKey: Self.t3Known(key))
+            }
+            // Each socket opens on the route in use when it connects.
+            pipe = T3SocketPipe(rpc: { [weak self] in
+                guard let current = await self?.connection, let pin = current.hostKeyPin else { throw T3PipeError.closed }
+                return try await api.sealedConnection(origin: current.origin, credential: current.credential, pin: pin, sign: sign)
+            }, approvals: T3ApprovalSigner(sign: sign))
+            // The host's own events, for the upgrade's progress (`events.subscribe` from now on).
+            hostEvents = { [weak self] in
+                guard let current = self?.connection, let pin = current.hostKeyPin else { throw T3PipeError.closed }
+                let client = try await api.sealedConnection(origin: current.origin, credential: current.credential, pin: pin, sign: sign)
+                let subscription = try await client.subscribe(hostEpoch: "", after: 0)
+                return HostEventFeed(frames: subscription.events, close: { await client.unsubscribe(subscription.id) })
+            }
+            // Asset bytes ride the sealed channel on any route; the host serves them nowhere else.
+            pageFetch = { [weak self] path in
+                guard let current = self?.connection, let pin = current.hostKeyPin else { throw T3PipeError.closed }
+                let client = try await api.sealedConnection(origin: current.origin, credential: current.credential, pin: pin, sign: sign)
+                guard let url = URL(string: try PairingLink.origin(current.origin) + path) else { throw PairingFailure.invalidLink }
+                let (data, response) = try await client.http(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60))
+                return (response.statusCode, response.value(forHTTPHeaderField: "Content-Type"),
+                        response.value(forHTTPHeaderField: T3Assets.sha256Header),
+                        response.value(forHTTPHeaderField: PairingAPI.errorCodeHeader), data)
+            }
+            // Attachment bytes too: chunks to T3's signed upload link.
+            uploadSend = { [weak self] path, chunk, offset, total, sha256, contentType in
+                guard let current = self?.connection, let pin = current.hostKeyPin else { throw T3PipeError.closed }
+                let client = try await api.sealedConnection(origin: current.origin, credential: current.credential, pin: pin, sign: sign)
+                return try await client.upload(path: path, chunk: chunk, offset: offset, totalBytes: total, sha256: sha256,
+                                               contentType: contentType)
+            }
+            cache = T3ChatStoreCache(root: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("Wonder/Hosts"), host: saved.credential.hostInstallationId, device: saved.storageDeviceId)
+        }
+        #if WONDER_DIAGNOSTICS
+        // `-diagnostics-t3-late-client`: the client appears only after the chat
+        // restored at launch has finished opening (both of `open`'s `t3Open`
+        // calls found no client), as on a real computer whose first read takes
+        // a moment (t3-wire-reopen).
+        if pipe != nil, t3 == nil, ProcessInfo.processInfo.arguments.contains("-diagnostics-t3-late-client") {
+            let deadline = ContinuousClock.now + .seconds(30)
+            while ContinuousClock.now < deadline,
+                  visibleChat.map({ diagnosticT3OpensBeforeClient[$0.id, default: 0] < 2 }) ?? true {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+        #endif
+        guard let pipe, t3 == nil else { return t3 != nil }
+        t3Decision = (key, true, .now)
+        setOlderHost(false, key: key)
+        t3 = T3ChatWire(pipe: pipe, cache: cache, apply: { [weak self] update in self?.t3Apply(update) },
+                        providers: { [weak self] read in self?.t3ApplyProviders(read) },
+                        hostEvents: hostEvents, upgrade: { [weak self] progress in self?.hostUpgrade.note(progress) },
+                        instances: { [weak self] instances in
+                            guard let self, self.t3 != nil, self.t3ProviderInstances != instances else { return }
+                            self.t3ProviderInstances = instances
+                        },
+                        hidden: { [weak self] hidden in
+                            guard let self, self.t3 != nil, self.t3HiddenModels != hidden else { return }
+                            self.t3HiddenModels = hidden
+                            // The picker and Settings follow at once, from the last list T3 sent.
+                            if let list = self.t3ProviderList { self.t3ApplyProviders(.success(list)) }
+                        },
+                        agentSettings: { [weak self] settings in
+                            guard let self, self.t3 != nil, self.t3AgentSettings != settings else { return }
+                            self.t3AgentSettings = settings
+                        },
+                        providerSettings: { [weak self] settings in
+                            guard let self, self.t3 != nil, self.t3ProviderSettings != settings else { return }
+                            let defaultChanged = self.t3ProviderSettings.defaultModel != settings.defaultModel
+                            self.t3ProviderSettings = settings
+                            // The default model marks its provider's default in the picker.
+                            if defaultChanged, let list = self.t3ProviderList { self.t3ApplyProviders(.success(list)) }
+                        },
+                        environment: { [weak self] capabilities in
+                            guard let self, self.t3 != nil, self.t3ThreadStop != capabilities.threadStop else { return }
+                            self.t3ThreadStop = capabilities.threadStop
+                        })
+        t3PageFetch = pageFetch
+        t3UploadSend = uploadSend
+        t3OpenShown()
         return true
     }
 
-    private func refreshList(_ saved: SavedConnection, run: UUID) async throws {
-        // A foreground/resync catalog read cannot be satisfied by a narrower
-        // event pass that only refreshed an affected Project's rows.
-        try await refreshCoordinator.read(.list, afterCurrent: true) { [self] in try await performListRefresh(saved, run: run) }
+    #if WONDER_DIAGNOSTICS
+    /// `t3Open` calls that found no T3 client yet, by chat (`-diagnostics-t3-late-client`).
+    private var diagnosticT3OpensBeforeClient: [String: Int] = [:]
+    #endif
+
+    /// Chats already on screen when the T3 client appears subscribe now. A
+    /// relaunch restores the last open chat, whose `open` runs before the
+    /// first chat list read has created `t3`; its `t3Open` found no client,
+    /// and tapping the same chat again does not open it a second time, so it
+    /// stayed on "Loading chat…".
+    private func t3OpenShown() {
+        var chats = [visibleChat].compactMap { $0 }
+        for id in Set(historyWindows.values) where !chats.contains(where: { $0.id == id }) {
+            if let chat = shownChat(in: id) { chats.append(chat) }
+        }
+        for chat in chats { t3Open(chat) }
     }
 
-    private func performListRefresh(_ saved: SavedConnection, run: UUID) async throws {
-        let cursor = projection.lastSequence
-        await projects.refresh()
-        guard run == generation, !Task.isCancelled else { throw CancellationError() }
-        var next = projection
-        next.listDirty = cursor != projection.lastSequence || projects.failure != nil
-        // Catalog retention and resident history are independent. A chat that
-        // falls out of the recent list still owns its offline body on disk.
-        try commit(next, publishing: .list)
-        // Reachability belongs to the authenticated check/stream, not a
-        // catalog refresh that can finish from cached or failed provider reads.
-        // The Mac's list replaced what this device could not read.
-        if storageFailure == .savedChatsUnreadable { storageFailure = nil }
+    /// The computer said whether its Cupola predates T3 (`HostUpdateRegistry`).
+    private func setOlderHost(_ older: Bool, key: String) {
+        guard let host = key.split(separator: "|").first.map(String.init) else { return }
+        HostUpdateRegistry.shared.set(host, older: older)
     }
+
+    /// "Check again" on the update screen: asks the computer at once instead
+    /// of waiting out the ten minutes a no is remembered.
+    func checkHostUpdated() async {
+        guard let saved = connection, !accessEnded else { return }
+        await check()
+        guard macConnected == true, connection?.credential.sessionToken == saved.credential.sessionToken else { return }
+        await prepare(saved)
+        if await t3Switch(saved, askAgain: true), foreground { t3?.start() }
+    }
+
+    /// T3's chat list, caught up, for a shortcut. A shortcut may run while the
+    /// app is in the background, where the streams are not started: it starts
+    /// them for its read. Nil when the computer is out of reach, does not
+    /// serve T3, or the list is not live within `timeout`.
+    func t3ShortcutShell(timeout: Duration = .seconds(15)) async -> T3ShellSnapshot? {
+        guard let saved = connection, !accessEnded, macConnected == true else { return nil }
+        await prepare(saved)
+        guard await t3Switch(saved), let wire = t3 else { return nil }
+        wire.start()
+        let deadline = ContinuousClock.now + timeout
+        while wire.store.shell.status != .live {
+            guard ContinuousClock.now < deadline, !Task.isCancelled, t3 === wire else { return nil }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return wire.store.shell.snapshot
+    }
+
+    /// The pairing changed or ended: its T3 client goes with it.
+    private func t3End() {
+        if let key = t3Decision?.key { setOlderHost(false, key: key) }
+        t3?.shutdown(); t3 = nil; t3PageFetch = nil; t3UploadSend = nil
+        hostUpgrade.note(nil)
+        chatNotificationsUnavailable = false
+        t3Decision = nil
+        #if WONDER_DIAGNOSTICS
+        t3ProviderError = nil
+        #endif
+        t3Loading = [:]
+        if !t3ModeChanges.isEmpty { t3ModeChanges = [:] }
+        t3Waiting = []
+        if !t3Requests.isEmpty { t3Requests = [:]; attention = [] }
+        if t3Live { t3Live = false }
+        t3ShellThreads = nil
+        if !t3ProviderInstances.isEmpty { t3ProviderInstances = [:] }
+        t3HiddenModels = [:]; t3ProviderList = nil
+        if t3ProviderSettings != T3ProviderSettings() { t3ProviderSettings = T3ProviderSettings() }
+        if t3AgentSettings != nil { t3AgentSettings = nil }
+        if t3ThreadStop { t3ThreadStop = false }
+    }
+
+    /// Changes one of T3's agent settings on this computer. The page shows the
+    /// new value at once and goes back to T3's when the write fails.
+    func t3UpdateAgentSetting(_ key: T3AgentSettings.Key, _ value: T3JSON) async throws {
+        guard let t3, let current = t3AgentSettings else { throw PairingFailure.response(404) }
+        let update = T3AgentSettings.update(key, value)
+        t3AgentSettings = current.applying(update)
+        do { try await t3.updateSettings(update) } catch {
+            if self.t3 === t3 { t3AgentSettings = t3.agentSettings ?? current }
+            throw error
+        }
+    }
+
+    /// T3's providers become New chat's agents and models. A failed read keeps
+    /// the last list; with none yet, the picker says it couldn't read them.
+    func t3ApplyProviders(_ read: Result<[T3ServerProvider?], Error>) {
+        guard t3 != nil else { return }
+        switch read {
+        case .success(let list):
+            t3ProviderList = list
+            projects.installT3Providers(T3ProviderCatalog(list, computer: macName, hiddenModels: t3HiddenModels,
+                                                          defaultModel: t3ProviderSettings.defaultModel))
+        case .failure(let error):
+            #if WONDER_DIAGNOSTICS
+            t3ProviderError = String(describing: error)
+            #endif
+            projects.t3ProvidersFailed()
+        }
+    }
+    #if WONDER_DIAGNOSTICS
+    /// The provider stream's last failure, for scenarios.
+    private var t3ProviderError: String?
+    #endif
+
+    /// One publish of the T3 store onto the state the screens already read:
+    /// the shell becomes the sidebar's Projects and threads, and each open
+    /// thread becomes its conversation's history.
+    private func t3Apply(_ update: T3ChatStore.Update) {
+        guard t3 != nil else { return }
+        #if WONDER_DIAGNOSTICS
+        // What one publish of the T3 store costs the main thread: the chat list's part, then the open chats'.
+        let applyStart = ProcessInfo.processInfo.systemUptime
+        var shellDone = applyStart
+        defer {
+            let end = ProcessInfo.processInfo.systemUptime
+            if update.shell?.snapshot != nil {
+                DiagnosticJournal.shared.record(DiagnosticEvent(operation: "t3.apply.shell", durationMs: (shellDone - applyStart) * 1000,
+                                                                count: UInt64(update.shell?.snapshot?.threads.count ?? 0)))
+            }
+            if !update.threads.isEmpty {
+                DiagnosticJournal.shared.record(DiagnosticEvent(operation: "t3.apply.threads", durationMs: (end - shellDone) * 1000,
+                                                                count: UInt64(update.threads.values.first?.projection?.turnItems.count ?? 0)))
+            }
+        }
+        #endif
+        if let shell = update.shell {
+            // The list as the store holds it now: an update queued before a newer one must not
+            // put an older list back (a Project just made would leave it for a moment).
+            if let snapshot = t3?.store.shell.snapshot ?? shell.snapshot {
+                projects.installT3(T3Projection.catalog(snapshot, paging: t3?.store.shell.olderSettled ?? shell.olderSettled))
+                // A goal is the provider's own (Codex); T3 says it on the chat's row.
+                let stated = Dictionary((snapshot.threads + snapshot.archivedThreads).compactMap { thread in
+                    thread.goal.map { (thread.id, ConversationGoal($0)) }
+                }, uniquingKeysWith: { _, last in last })
+                if goals != stated { goals = stated }
+                t3RefreshPullRequests(snapshot)
+                for (id, wanted) in t3ModeChanges where projects.details[id]?.t3Modes == wanted { t3ModeChanges[id] = nil }
+                t3AlertEnded(snapshot.threads)
+            }
+            let live = shell.status == .live || shell.status == .synchronizing
+            let came = live && !t3Live
+            if t3Live != live { t3Live = live }
+            if came {
+                // Back in reach: messages that waited in an outbox go out.
+                recovery.succeeded()
+                if macConnected == true { scheduleOutboxDrain() }
+            } else if live {
+            } else if shell.status == .offline || { if case .failed = shell.status { true } else { false } }() {
+                t3Lost()
+            }
+        }
+        #if WONDER_DIAGNOSTICS
+        shellDone = ProcessInfo.processInfo.systemUptime
+        #endif
+        t3Apply(threads: update.threads)
+        if let snapshot = update.shell?.snapshot { t3Watch(snapshot) }
+    }
+
+    private func t3Apply(threads: [String: T3ChatStore.ThreadState]) {
+        var next = projection
+        var changed = false
+        var requestsChanged = false
+        for (id, state) in threads {
+            if let thread = state.projection {
+                #if WONDER_DIAGNOSTICS
+                if let before = LatencyHops.baseline("send", id), Self.latencyReplies(thread) > before {
+                    LatencyHops.end("send", id, as: "perf.send.firstToken", count: thread.turnItems.count)
+                }
+                #endif
+                if t3SetRequests(id, T3Requests.attention(thread)) { requestsChanged = true }
+                let page = T3Projection.conversation(thread, snapshotSequence: state.sequence)
+                next.install(page)
+                if state.status == .live { next.markClean(id) }
+                changed = true
+                if let token = t3Loading.removeValue(forKey: id) { endLoading(id, token) }
+                projects.historyLoaded(id)
+                if conversationLoadFailures[id] != nil { conversationLoadFailures[id] = nil }
+                // T3's queue is the dock's list. A send T3 holds is placed by
+                // it (queued in the dock, started in the conversation), so it
+                // no longer waits here.
+                setIfChanged(\.queues[id], T3Queue.items(thread))
+                if var waiting = queuedSends[id] {
+                    waiting.subtract(thread.messages.filter { message in
+                        thread.runs.contains { $0.userMessageId == message.id }
+                    }.map { $0.id.replacingOccurrences(of: "message:cupola:", with: "") })
+                    queuedSends[id] = waiting.isEmpty ? nil : waiting
+                }
+                if var intent = composers[id], intent.pending != nil || !(intent.recoveredPending ?? []).isEmpty {
+                    intent.reconcile(page)
+                    if (try? saveComposer(intent, chat: id)) != nil, intent.pending == nil { clearComposerNotice(id) }
+                }
+                t3InstallSubagents(T3Projection.subagents(thread), for: id)
+                // The header's ring: a later publish with no reading keeps the last one.
+                if let usage = T3Projection.contextUsage(thread), nativeContextUsage[id] != usage {
+                    nativeContextUsage[id] = usage
+                    saveContextUsage()
+                }
+            }
+            if state.status == .deleted {
+                if let token = t3Loading.removeValue(forKey: id) { endLoading(id, token) }
+                if t3SetRequests(id, []) { requestsChanged = true }
+                projects.historyNotFound(id)
+            } else if case .failed = state.status, state.projection == nil {
+                if let token = t3Loading.removeValue(forKey: id) { endLoading(id, token) }
+                conversationLoadFailures[id] = ChatOpenFailure(URLError(.badServerResponse), computer: macName)
+            }
+        }
+        // Publish first: the list that completes the read is the banners' baseline.
+        if requestsChanged { t3PublishRequests() }
+        t3AttentionLanded()
+        guard changed else { return }
+        do { try commit(next, publishing: .snapshots) }
+        catch { projection = next; publish(.snapshots) }
+    }
+
+    /// The chat list's stream dropped. The store reconnects by itself; the
+    /// connection check says whether the computer is still in reach, and the
+    /// recovery loop takes over when it is not.
+    private var t3LossCheck: Task<Void, Never>?
+    private func t3Lost() {
+        guard foreground, t3LossCheck == nil, !previewMode else { return }
+        t3LossCheck = Task { [weak self] in
+            await self?.check()
+            guard let self else { return }
+            self.t3LossCheck = nil
+            if self.macConnected == false, self.replay == nil, self.foreground, self.connection?.requiresPairing == false { self.startReplay() }
+        }
+    }
+
+    /// Subscribes the chat on screen and lets go of chats no window shows.
+    private func t3Open(_ chat: ChatSummary) {
+        guard let wire = t3 else {
+            #if WONDER_DIAGNOSTICS
+            diagnosticT3OpensBeforeClient[chat.id, default: 0] += 1
+            #endif
+            return
+        }
+        let shown = Set(historyWindows.values).union([chat.id, selectedChat?.id].compactMap { $0 })
+        for id in wire.store.threadModels.keys where !shown.contains(id) && !t3Waiting.contains(id) { wire.store.close(id) }
+        if snapshots[chat.id] == nil, t3Loading[chat.id] == nil { t3Loading[chat.id] = beginLoading(chat.id) }
+        wire.store.open(chat.id)
+        if foreground { wire.start() }
+        if let state = wire.store.thread(chat.id), state.projection != nil {
+            t3Apply(threads: [chat.id: state])
+        }
+    }
+
+    // MARK: T3 workspace helpers
+
+    /// T3's tasks for a chat, as its live thread stream says them: every row
+    /// is current (so a running one offers Stop) and the list is complete.
+    private func t3InstallSubagents(_ tasks: [ProjectSubagentSummary], for chat: String) {
+        setProjectSubagents(tasks, for: chat)
+        setIfChanged(\.projectSubagentFreshIDs[chat], Set(tasks.map(\.threadId)))
+        setIfChanged(\.projectSubagentAvailability[chat], true)
+    }
+
+    /// The chat's row in T3's chat list, archived or not.
+    private func t3ShellRow(_ id: String) -> T3ThreadShell? {
+        guard let snapshot = t3?.store.shell.snapshot else { return nil }
+        return snapshot.threads.first { $0.id == id } ?? snapshot.archivedThreads.first { $0.id == id }
+    }
+
+    /// Pull requests T3 linked to the chat, as it last synced them from
+    /// GitHub. T3 keeps them current on the chat list, so Refresh rereads
+    /// that rather than asking GitHub again.
+    private func t3LoadPullRequests(_ chat: ChatSummary) {
+        guard isProject(chat), let row = t3ShellRow(chat.id) else { return }
+        let list = T3Workspace.pullRequests(row)
+        if pullRequests[chat.id] != list { pullRequests[chat.id] = list }
+        if pullRequestErrors[chat.id] != nil { pullRequestErrors[chat.id] = nil }
+    }
+
+    /// A chat list update that changed a shown chat's pull requests.
+    /// The Settled shelf's next page of older settled chats, of one Project or all.
+    func loadOlderSettled(project: String?) {
+        guard let store = t3?.store else { return }
+        Task { await store.loadOlderSettled(project: project) }
+    }
+
+    private func t3RefreshPullRequests(_ snapshot: T3ShellSnapshot) {
+        for row in snapshot.threads + snapshot.archivedThreads {
+            guard let shown = pullRequests[row.id] else { continue }
+            let list = T3Workspace.pullRequests(row)
+            if list != shown { pullRequests[row.id] = list }
+        }
+    }
+
+    /// The Git pill from T3's status of the chat's folder. A folder T3 could
+    /// not read leaves the pill grey with the reason; a lost connection
+    /// keeps the last summary.
+    private func t3LoadGitSummary(_ chat: ChatSummary) async {
+        guard isProject(chat), let wire = t3, let detail = projects.details[chat.id], !detail.workingFolder.isEmpty else { return }
+        let key = partition
+        let token = UUID()
+        gitSummaryLoadTokens[chat.id] = token
+        do {
+            let status = try await wire.store.call(T3Workspace.statusTag, payload: T3Workspace.StatusInput(cwd: detail.workingFolder),
+                                                   as: T3Workspace.Status.self)
+            guard key == partition, gitSummaryLoadTokens[chat.id] == token, !Task.isCancelled else { return }
+            let summary = T3Workspace.gitSummary(status, worktree: detail.worktreeLabel != nil)
+            if gitSummaries[chat.id] != summary { gitSummaries[chat.id] = summary }
+        } catch let error as T3RPCError where !error.isConnectionLoss && error != .closed && error != .interrupted {
+            guard key == partition, gitSummaryLoadTokens[chat.id] == token else { return }
+            gitSummaries[chat.id] = .unreadable("\(macName) couldn’t read Git in this folder.")
+        } catch {}
+    }
+
+    /// Stop on a T3 agent task: T3's `subagent.stop`. The dock shows the
+    /// stopped task when T3's thread stream says so.
+    private func t3StopSubagent(parent: ChatSummary, child: ProjectSubagentSummary) async {
+        guard let wire = t3, let projection = wire.store.thread(parent.id)?.projection,
+              let task = T3Workspace.task(projection, row: child.threadId),
+              let command = T3Workspace.stop(task, parentThreadId: parent.id,
+                                             commandId: "cupola:subagent-stop:" + UUID().uuidString) else {
+            projectSubagentStopErrors[parent.id] = "“\(child.title)” has already finished."
+            return
+        }
+        let key = partition
+        stoppingProjectSubagents[parent.id, default: []].insert(child.threadId)
+        projectSubagentStopErrors[parent.id] = nil
+        do {
+            _ = try await wire.store.dispatch(command)
+        } catch {
+            guard key == partition else { return }
+            projectSubagentStopErrors[parent.id] = "Couldn’t stop “\(child.title)”. Check your connection and try again."
+        }
+        stoppingProjectSubagents[parent.id]?.remove(child.threadId)
+    }
+
+    /// An agent task's transcript on T3: its own thread when T3 gave it one
+    /// (subscribed until another chat opens), else its brief and result.
+    private func t3SubagentTranscript(parent: ChatSummary, child: ProjectSubagentSummary) async throws -> ProjectSubagentTranscript {
+        guard let wire = t3, let projection = wire.store.thread(parent.id)?.projection else { throw PairingFailure.invalidLink }
+        // Background work has no thread of its own unless it is an agent's.
+        if let work = T3Workspace.backgroundWork(projection, row: child.threadId), work.childThreadId == nil {
+            return ProjectSubagentTranscript(subagent: child, snapshot: T3Workspace.transcript(work, parent: projection))
+        }
+        let work = T3Workspace.backgroundWork(projection, row: child.threadId)
+        let task = T3Workspace.task(projection, row: child.threadId)
+        guard task != nil || work != nil else { throw PairingFailure.invalidLink }
+        guard let threadId = task?.childThreadId ?? work?.childThreadId else {
+            guard let task else { throw PairingFailure.invalidLink }
+            return ProjectSubagentTranscript(subagent: child, snapshot: T3Workspace.transcript(task, parent: projection))
+        }
+        let store = wire.store
+        if store.thread(threadId) == nil { store.open(threadId) }
+        // The thread's first snapshot arrives on its stream; a few seconds at most on a live connection.
+        let deadline = ContinuousClock.now + .seconds(15)
+        while store.thread(threadId)?.projection == nil, ContinuousClock.now < deadline, !Task.isCancelled {
+            if case .failed = store.thread(threadId)?.status { break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        let opened = store.thread(threadId)?.projection
+        guard let opened else {
+            throw PairingFailure.hostMessage(503, "This agent task could not be opened from \(macName). Try again.")
+        }
+        return ProjectSubagentTranscript(subagent: child, snapshot: T3Projection.conversation(opened))
+    }
+
+    // MARK: T3 requests
+
+    /// Threads T3 says wait on the owner (`pendingRuntimeRequest`). They stay
+    /// subscribed while they wait, shown or not, so their approval or question
+    /// reaches the request card, the inbox and banners as other agents' do.
+    private var t3Waiting: Set<String> = []
+    /// Each subscribed thread's pending requests (`T3Requests`).
+    private var t3Requests: [String: [AttentionRequest]] = [:]
+
+    private func t3Watch(_ snapshot: T3ShellSnapshot) {
+        guard let wire = t3 else { return }
+        let waiting = Set(snapshot.threads.filter { $0.pendingRuntimeRequest != nil && $0.archivedAt == nil }.map(\.id))
+        guard waiting != t3Waiting else { return }
+        let shown = Set(historyWindows.values).union([selectedChat?.id].compactMap { $0 })
+        let started = waiting.subtracting(t3Waiting), ended = t3Waiting.subtracting(waiting)
+        t3Waiting = waiting
+        for id in started where wire.store.thread(id) == nil { wire.store.open(id) }
+        var changed = false
+        for id in ended where !shown.contains(id) {
+            wire.store.close(id)
+            if t3SetRequests(id, []) { changed = true }
+        }
+        if changed { t3PublishRequests() }
+    }
+
+    /// The pending-requests list is complete once the chat list has arrived
+    /// and every thread it says waits on the owner has been applied here
+    /// (`t3Apply(threads:)` publishes their requests before asking): the first
+    /// time, it is what Voice and the banners compare later requests with.
+    private func t3AttentionLanded() {
+        // Read from the snapshot itself: `t3Waiting` follows it a step later.
+        guard attentionReadApplied == 0, let wire = t3, let snapshot = wire.store.shell.snapshot,
+              snapshot.threads.allSatisfy({ $0.pendingRuntimeRequest == nil || $0.archivedAt != nil
+                  || self.snapshots[$0.id] != nil }) else { return }
+        attentionReadsStarted += 1
+        attentionReadApplied = attentionReadsStarted
+        if let host = connection?.credential.hostInstallationId { InAppBannerCenter.shared.receiveAttention(attention, host: host) }
+    }
+
+    /// The chat list as last read, to tell which replies ended since.
+    private var t3ShellThreads: [T3ThreadShell]?
+    /// Replies that finished or failed in other chats become in-app banners,
+    /// as the live stream's do on today's routes.
+    private func t3AlertEnded(_ threads: [T3ThreadShell]) {
+        defer { t3ShellThreads = threads }
+        guard let before = t3ShellThreads, let host = connection?.credential.hostInstallationId else { return }
+        for ended in T3Alerts.ended(before: before, after: threads) {
+            InAppBannerCenter.shared.receiveReplyEnded(ended, host: host)
+        }
+    }
+
+    /// A queue action on T3: Edit, Remove or Send now as T3's queue command.
+    /// Send now joins T3's running turn (`queued-message.promote-to-steer`).
+    private func t3ChangeQueue(_ chat: ChatSummary, item: QueuedMessage, body: String?, cancel: Bool, turn: String?,
+                               wire: T3ChatWire) async throws {
+        let id = "cupola:queue:" + UUID().uuidString
+        let command: T3Command
+        if let turn { command = T3Queue.promote(threadId: chat.id, queuedRunId: item.id, targetRunId: turn, commandId: id) }
+        else if cancel { command = T3Queue.cancel(threadId: chat.id, runId: item.id, commandId: id) }
+        else if let body { command = T3Queue.edit(threadId: chat.id, runId: item.id, text: body, commandId: id) }
+        else { return }
+        guard !accessEnded else { throw PairingFailure.missingIdentity }
+        _ = try await wire.store.dispatch(command)
+    }
+
+    /// Whether `thread`'s requests changed.
+    private func t3SetRequests(_ thread: String, _ requests: [AttentionRequest]) -> Bool {
+        let before = t3Requests[thread] ?? []
+        guard (try? JSONEncoder().encode(before) != JSONEncoder().encode(requests)) ?? true else { return false }
+        t3Requests[thread] = requests.isEmpty ? nil : requests
+        return true
+    }
+
+    /// The requests of every subscribed T3 thread as the app's one pending list.
+    private func t3PublishRequests() {
+        let all = t3Requests.keys.sorted().flatMap { t3Requests[$0] ?? [] }
+        attention = all
+        // Banners start from the first complete list (`t3AttentionLanded`):
+        // requests already pending when the chat list arrived are not news.
+        if attentionReadApplied > 0, let host = connection?.credential.hostInstallationId {
+            InAppBannerCenter.shared.receiveAttention(all, host: host)
+        }
+        // A reply saved but not confirmed (the connection dropped) shows as such.
+        for request in all where savedDecisions[request.id] == nil {
+            if let data = try? store?.loadIntent(conversation: "decision-" + request.id),
+               let intent = try? JSONDecoder().decode(DecisionIntent.self, from: data) {
+                savedDecisions[request.id] = intent
+            }
+        }
+    }
+
+    /// An answer to a request T3 holds: `runtime-request.respond`, which the
+    /// sealed `t3.socket` signs with this phone's key (the host forwards no
+    /// unsigned answer). It is saved before it is sent, as every reply is: an
+    /// uncertain Allow is resent as itself under the same command ID, which
+    /// T3 answers once, and is never replaced by a Decline.
+    private func t3Resolve(_ request: AttentionRequest, decision: String, answers: [String: String],
+                           responseJSON: String?, maySend: () -> Bool) async -> ApprovalResolutionOutcome {
+        guard let wire = t3, let saved = connection, let store else { return .unconfirmed }
+        let key = partition
+        resolving.insert(request.id); attentionErrors[request.id] = nil
+        defer { if partition == key { resolving.remove(request.id) } }
+        do {
+            var response = responseJSON
+            if request.isQuestion, response == nil {
+                guard let built = T3Requests.answers(request, drafts: answers) else {
+                    attentionErrors[request.id] = "Answer every question before replying."
+                    return .rejected
+                }
+                let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+                response = String(decoding: try encoder.encode(built), as: UTF8.self)
+            }
+            let proposed = DecisionIntent(request: request, decision: decision, responseJson: response)
+            let intent: DecisionIntent
+            if let data = try store.loadIntent(conversation: "decision-" + request.id) {
+                intent = try JSONDecoder().decode(DecisionIntent.self, from: data)
+                guard intent.decision == proposed.decision, intent.responseJson == proposed.responseJson else {
+                    throw SavedReplyConflict(saved: intent)
+                }
+            } else {
+                intent = proposed
+                try store.noteAttentionIntents([request.id])
+                try store.saveIntent(JSONEncoder().encode(intent), conversation: "decision-" + request.id)
+            }
+            savedDecisions[request.id] = intent
+            let values = try intent.responseJson.map { try JSONDecoder().decode([String: T3JSON].self, from: Data($0.utf8)) }
+            guard let command = T3Requests.respond(request, decision: request.isQuestion ? nil : intent.decision, answers: values,
+                                                   commandId: "cupola:respond:" + intent.idempotencyKey) else { return .unconfirmed }
+            guard !accessEnded, !Task.isCancelled, partition == key, maySend(), t3 === wire else { throw CancellationError() }
+            _ = try await wire.store.dispatch(command)
+            HandledNotification.clear(.request(host: saved.credential.hostInstallationId, id: request.id, nonce: request.actionNonce))
+            guard partition == key else { return .unconfirmed }
+            t3Answered(request)
+            return .confirmed
+        } catch let conflict as SavedReplyConflict {
+            guard partition == key else { return .unconfirmed }
+            savedDecisions[request.id] = conflict.saved
+            attentionErrors[request.id] = request.savedReplyConflict(conflict.saved)
+        } catch let error as T3RPCError where !error.isConnectionLoss {
+            guard partition == key else { return .unconfirmed }
+            switch error {
+            case .refused(-32012, let message):
+                // Signed too long ago (the phone's clock, or a slow route): the same reply can go again.
+                attentionErrors[request.id] = message
+            case .refused(_, let message):
+                attentionErrors[request.id] = message
+            case .failure, .defect:
+                // T3 answered: the request is no longer waiting (answered elsewhere, expired or withdrawn).
+                t3Answered(request)
+                attentionErrors[request.id] = "This request is no longer pending. It may have been answered on another device or expired."
+                return .rejected
+            default:
+                attentionErrors[request.id] = "Reply not confirmed. Try again to check the same saved answer."
+            }
+        } catch is CancellationError {
+        } catch {
+            guard partition == key else { return .unconfirmed }
+            attentionErrors[request.id] = "Reply not confirmed. Try again to check the same saved answer."
+        }
+        return .unconfirmed
+    }
+
+    /// A secret card on T3: `secrets.answerRequest` with the value or a
+    /// decline. As on today's routes nothing is saved first, so a failure asks
+    /// the owner to type the value again.
+    private func t3AnswerSecret(_ request: AttentionRequest, value: String?) async -> Bool {
+        guard let wire = t3, let saved = connection, let payload = T3Requests.secretAnswer(request, value: value) else { return false }
+        let key = partition
+        resolving.insert(request.id); attentionErrors[request.id] = nil
+        defer { if partition == key { resolving.remove(request.id) } }
+        do {
+            _ = try await wire.store.call(T3Requests.SecretAnswer.tag, payloadJSON: JSONEncoder().encode(payload))
+            guard partition == key else { return false }
+            HandledNotification.clear(.request(host: saved.credential.hostInstallationId, id: request.id, nonce: request.actionNonce))
+            t3Answered(request)
+            return true
+        } catch let error as T3RPCError where !error.isConnectionLoss {
+            guard partition == key else { return false }
+            switch error {
+            case .refused(_, let message):
+                attentionErrors[request.id] = message
+            case .failure(let failure):
+                // T3's `SecretRequestError`: a card it no longer waits on is done; a failed store can be tried again.
+                switch T3Requests.secretFailure(failure) {
+                case .closed(let message): t3Answered(request); attentionErrors[request.id] = message
+                case .retry(let message): attentionErrors[request.id] = message
+                }
+            case .defect:
+                attentionErrors[request.id] = "This could not be sent. Check your connection and try again."
+            default:
+                attentionErrors[request.id] = "This could not be sent. Check your connection and try again."
+            }
+            return false
+        } catch {
+            guard partition == key else { return false }
+            attentionErrors[request.id] = "This could not be sent. Check your connection and try again."
+            return false
+        }
+    }
+
+    /// T3 has the answer (or no longer waits for one): its saved reply and
+    /// draft are done with, and the card closes before the stream says so.
+    private func t3Answered(_ request: AttentionRequest) {
+        forgetTypedAnswer(request.id)
+        try? store?.removeIntent(conversation: "answer-" + request.id)
+        try? store?.removeIntent(conversation: "decision-" + request.id)
+        savedDecisions.removeValue(forKey: request.id)
+        if let thread = request.t3?.threadId, var pending = t3Requests[thread] {
+            pending.removeAll { $0.id == request.id }
+            t3Requests[thread] = pending.isEmpty ? nil : pending
+        }
+        attention.removeAll { $0.id == request.id }
+    }
+
+    /// Send on T3: `message.dispatch` under the client message ID, so a retry
+    /// after a dropped connection is the same command.
+    private func t3Deliver(_ chat: ChatSummary, pending: PendingSend, wire: T3ChatWire) async throws -> SendReceipt {
+        let known = (pending.request.attachmentFiles ?? []) + (files[chat.id] ?? [])
+        guard let attachments = T3Composer.attachments(ids: pending.request.attachmentIds, files: known) else {
+            throw PairingFailure.hostMessage(422, "A file in this message wasn’t sent to this computer. Attach it again.")
+        }
+        let queued = queuedSends[chat.id]?.contains(pending.request.clientMessageId) == true && pending.request.expectedTurnId == nil
+            && pending.request.takeOver != true
+        do {
+            _ = try await wire.store.dispatch(T3Outgoing.message(threadId: chat.id, request: pending.request, queue: queued,
+                                                                 attachments: attachments))
+        } catch let error as T3RPCError where !error.isConnectionLoss {
+            // T3 refused the command: a lasting answer, not something to retry.
+            throw PairingFailure.hostMessage(409, "Your computer didn’t take this message. It is back in your draft.")
+        } catch is T3RPCError {
+            throw URLError(.networkConnectionLost)
+        }
+        return T3Outgoing.receipt(pending.request, threadId: chat.id, queued: queued)
+    }
+
+    /// Stop on T3: `run.interrupt` for the thread's active run.
+    private func t3Stop(_ chat: ChatSummary, wire: T3ChatWire) async {
+        guard let run = wire.store.thread(chat.id)?.projection.flatMap(T3Outgoing.activeRun), !stopping.contains(chat.id) else { return }
+        let key = partition
+        stopping.insert(chat.id); controlErrors[chat.id] = nil
+        defer { if key == partition { stopping.remove(chat.id) } }
+        do {
+            _ = try await wire.store.dispatch(T3Outgoing.interrupt(threadId: chat.id, runId: run, commandId: "cupola:stop:" + UUID().uuidString))
+            // Keep "Stopping" until the run is no longer the active one.
+            let deadline = ContinuousClock.now + stopConfirmationWait
+            while key == partition, activeTurn(chat.id) == run, !Task.isCancelled, ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            if key == partition, activeTurn(chat.id) == run {
+                controlErrors[chat.id] = "Stop was sent, but the agent hasn’t confirmed it yet. It may still be working."
+            }
+        } catch {
+            guard key == partition else { return }
+            controlErrors[chat.id] = "Stop couldn’t reach your computer. Try again."
+        }
+    }
+
+    /// The owner read the open chat: T3 records the visit, which clears its unread mark everywhere.
+    private func t3Visit(_ conversation: String, wire: T3ChatWire) async {
+        let now = Date().formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        let visit = T3Command.threadVisit(T3CommandThreadVisit(commandId: "cupola:visit:" + UUID().uuidString, opened: true,
+                                                               threadId: conversation, type: "thread.visit", visitedAt: now))
+        guard (try? await wire.store.dispatch(visit)) != nil, visibleChat?.id == conversation else { return }
+        projects.markRead(conversation)
+    }
+
+    #if WONDER_DIAGNOSTICS
+    /// What a scenario asserts about the T3 path: the switch, the chat list's
+    /// stream and, per open chat, its last turn and how its reply arrived.
+    var diagnosticT3State: [String: Any] {
+        guard let wire = t3 else { return ["active": false] }
+        var open: [String: Any] = [:]
+        for (id, model) in wire.store.threadModels {
+            let turn = snapshots[id]?.thread.turns?.last
+            let reply = turn?.items.last { $0.type == "agentMessage" }
+            open[id] = [
+                "status": String(describing: model.state.status), "sequence": model.state.sequence,
+                "turns": snapshots[id]?.thread.turns?.count ?? 0, "turnStatus": turn?.status as Any? ?? NSNull(),
+                "working": conversationWorking(id), "replyState": reply?.state as Any? ?? NSNull(),
+                "replyLength": reply?.text?.count ?? 0, "reply": reply?.text as Any? ?? NSNull(),
+                "userMessages": snapshots[id]?.messages.count ?? 0,
+                "pending": composers[id]?.pending != nil,
+                // What the chat list says (not a change on its way).
+                "runtimeMode": projects.details[id]?.t3Modes?.runtimeMode.rawValue as Any? ?? NSNull(),
+                "interactionMode": projects.details[id]?.t3Modes?.interactionMode.rawValue as Any? ?? NSNull(),
+                "queue": (queues[id] ?? []).map(\.body),
+                // The workspace helpers, as their pills and sheets read them.
+                "pullRequests": (pullRequests[id]?.pullRequests ?? []).map { "#\($0.number) \($0.state.rawValue) \($0.checks.state.rawValue)" },
+                "git": gitSummaries[id].map { [
+                    "chip": $0.showsChip, "branch": $0.branch as Any? ?? NSNull(), "ahead": $0.ahead as Any? ?? NSNull(),
+                    "files": $0.uncommitted?.files as Any? ?? NSNull(), "detail": $0.detail as Any? ?? NSNull(),
+                ] as [String: Any] } as Any? ?? NSNull(),
+                "agentTasks": (projectSubagents[id] ?? []).map { "\($0.threadId) \($0.status)\($0.isStoppable ? " stoppable" : "")" },
+                // Background work rows as the dock words them, and its one Stop.
+                "backgroundWork": (projectSubagents[id] ?? []).filter { $0.holdsCompletion != nil && $0.isRunning }
+                    .map { "\($0.threadId) \($0.statusLabel.lowercased())" },
+                "backgroundStop": backgroundStop(id).map { String(describing: $0) } as Any? ?? NSNull(),
+                "devServers": (devServers[id]?.servers ?? []).map(\.port),
+                "notifications": chatNotifications.isKnown(id) ? chatNotifications.level(id).rawValue : NSNull(),
+            ] as [String: Any]
+        }
+        return ["active": true, "live": t3Live, "shell": String(describing: wire.store.shell.status),
+                "providerError": t3ProviderError as Any? ?? NSNull(),
+                "acpInstalled": t3AcpInstalled.map { $0.agentId + "@" + $0.instanceId },
+                // The sidebar's Projects as the catalog has them, and its failure line.
+                "projects": projects.projects.map(\.name), "supportsProjects": projects.supportsProjects as Any? ?? NSNull(),
+                "projectsFailure": projects.failure as Any? ?? NSNull(),
+                "threads": wire.store.shell.snapshot?.threads.count ?? 0,
+                "sequence": wire.store.shell.snapshot?.snapshotSequence ?? 0, "open": open,
+                "replyGrowths": wire.replyGrowths, "typedOut": wire.replyGrowths >= 5,
+                "attentionLanded": attentionReadLanded,
+                "alerts": InAppBannerCenter.shared.alerts.map { ["chat": $0.address.conversation, "kind": String(describing: $0.kind)] }]
+    }
+    #endif
 
     func agentFamily(_ chat: ChatSummary) -> AgentFamily? {
         if let detail = projects.details[chat.id] { return detail.family }
@@ -3438,89 +3984,11 @@ private enum MergeStateReply: Decodable, Sendable {
             && (snapshot.thread.turns ?? []).isEmpty && snapshot.thread.nextCursor == nil
     }
 
-    func loadGoal(_ chat: ChatSummary) async {
-        guard isProject(chat), capabilities(chat)?.goals == true, !previewMode,
-              let saved = connection, !accessEnded else { return }
-        let key = partition
-        let mutation = goalMutationTokens[chat.id]
-        do {
-            let response: ConversationGoalResponse = try await api.request(
-                "/api/v1/conversations/\(Self.escape(chat.id))/goal",
-                origin: saved.origin, credential: saved.credential)
-            guard key == partition, mutation == goalMutationTokens[chat.id], !Task.isCancelled else { return }
-            if goals[chat.id] != response.goal { goals[chat.id] = response.goal }
-            if goalErrors[chat.id] == "Goal status could not be refreshed. Try again." { goalErrors[chat.id] = nil }
-        } catch PairingFailure.response(404) {
-            guard key == partition else { return }
-            if goals[chat.id] != nil { goals[chat.id] = nil }
-        } catch {
-            guard key == partition else { return }
-            if goals[chat.id] != nil { goalErrors[chat.id] = "Goal status could not be refreshed. Try again." }
-        }
-    }
-
-    @discardableResult private func mutateGoal(_ chat: ChatSummary, body: [String: Any]) async -> Bool {
-        guard isProject(chat), capabilities(chat)?.goals == true,
-              let saved = connection, !accessEnded else { return false }
-        let key = partition
-        let token = UUID()
-        goalMutationTokens[chat.id] = token
-        goalErrors[chat.id] = nil
-        do {
-            let data = try JSONSerialization.data(withJSONObject: body)
-            let response: ConversationGoalResponse = try await api.request(
-                "/api/v1/conversations/\(Self.escape(chat.id))/goal",
-                origin: saved.origin, body: data, credential: saved.credential, method: "PUT")
-            guard key == partition, goalMutationTokens[chat.id] == token else { return false }
-            goals[chat.id] = response.goal
-            return true
-        } catch {
-            guard key == partition, goalMutationTokens[chat.id] == token else { return false }
-            await loadGoal(chat)
-            if key == partition, goalMutationTokens[chat.id] == token {
-                goalErrors[chat.id] = "Goal could not be saved. Try again."
-            }
-            return false
-        }
-    }
-
-    func updateGoal(_ chat: ChatSummary, objective: String, tokenBudget: Int?, timeBudgetSeconds: Int?) async -> Bool {
-        await mutateGoal(chat, body: [
-            "objective": objective,
-            "tokenBudget": tokenBudget.map { $0 as Any } ?? NSNull(),
-            "timeBudgetSeconds": timeBudgetSeconds.map { $0 as Any } ?? NSNull()
-        ])
-    }
-
-    func pauseGoal(_ chat: ChatSummary) async { await mutateGoal(chat, body: ["status": "paused"]) }
-    func resumeGoal(_ chat: ChatSummary) async { await mutateGoal(chat, body: ["status": "active"]) }
-
-    func clearGoal(_ chat: ChatSummary) async {
-        guard isProject(chat), capabilities(chat)?.goals == true,
-              let saved = connection, !accessEnded else { return }
-        let key = partition
-        let token = UUID()
-        goalMutationTokens[chat.id] = token
-        goalErrors[chat.id] = nil
-        do {
-            let _: EmptyGoalResponse = try await api.request(
-                "/api/v1/conversations/\(Self.escape(chat.id))/goal",
-                origin: saved.origin, credential: saved.credential, method: "DELETE")
-            guard key == partition, goalMutationTokens[chat.id] == token else { return }
-            goals[chat.id] = nil
-        } catch {
-            guard key == partition, goalMutationTokens[chat.id] == token else { return }
-            await loadGoal(chat)
-            if key == partition, goalMutationTokens[chat.id] == token {
-                goalErrors[chat.id] = "Goal could not be removed. Try again."
-            }
-        }
-    }
-
     /// Reads chats' stored notification choices for the sidebar and header;
     /// each chat is read once per connection, a few at a time.
     /// `refreshing` rereads chats already known (the open chat, which may have changed elsewhere).
     func loadChatNotifications(_ chatIDs: [String], refreshing: Bool = false) async {
+        // On T3 too the computer keeps them (the host's t3-socket module), under T3's thread ID.
         guard !previewMode, let saved = connection, !accessEnded else { return }
         let key = partition
         let wanted = chatIDs.filter { refreshing || (!chatNotifications.isKnown($0) && !chatNotificationReads.contains($0)) }.prefix(40)
@@ -3532,6 +4000,11 @@ private enum MergeStateReply: Decodable, Sendable {
                     "/api/v1/conversations/\(Self.escape(id))/notifications", origin: saved.origin, credential: saved.credential)
                 guard key == partition else { chatNotificationReads.remove(id); continue }
                 chatNotifications.learn(id, response.notificationLevel)
+                if chatNotificationsUnavailable { chatNotificationsUnavailable = false }
+            } catch PairingFailure.response(let status) where [404, 501].contains(status) {
+                // The whole computer lacks the route, not just this chat.
+                if key == partition { chatNotificationsUnavailable = true }
+                return
             } catch {
                 chatNotificationReads.remove(id)
             }
@@ -3576,106 +4049,16 @@ private enum MergeStateReply: Decodable, Sendable {
     }
 
     func loadProjectSubagents(_ parent: ChatSummary, afterCurrentRead: Bool = false) async {
-        try? await refreshCoordinator.read(.subagents(parent.id), afterCurrent: afterCurrentRead) { [self] in await performSubagentRead(parent) }
+        // T3's thread stream carries the tasks (`t3Apply(threads:)`); this rereads what it holds.
+        guard let projection = t3?.store.thread(parent.id)?.projection else { return }
+        t3InstallSubagents(T3Projection.subagents(projection), for: parent.id)
     }
 
-    private func performSubagentRead(_ parent: ChatSummary) async {
-        guard isProject(parent), !previewMode, let saved = connection, !accessEnded else { return }
-        if loadingOlderProjectSubagents.contains(parent.id) {
-            projectSubagentRefreshPending.insert(parent.id)
-            return
-        }
-        let key = partition
-        let token = UUID()
-        projectSubagentLoadTokens[parent.id] = token
-        let pageRevision = projectSubagentPageRevision[parent.id, default: 0]
-        setMember(\.loadingOlderProjectSubagents, parent.id, false)
-        do {
-            let path = try ProjectSubagentPaths.roster(parentConversationId: parent.id)
-            let response: ProjectSubagentList = try await api.request(path,
-                origin: saved.origin, credential: saved.credential)
-            guard key == partition, projectSubagentLoadTokens[parent.id] == token, !Task.isCancelled else { return }
-            if loadingOlderProjectSubagents.contains(parent.id) {
-                projectSubagentRefreshPending.insert(parent.id)
-                return
-            }
-            if projectSubagentPageRevision[parent.id, default: 0] != pageRevision {
-                Task { [weak self] in await self?.loadProjectSubagents(parent) }
-                return
-            }
-            let firstPage = response.subagents.filter { $0.parentConversationId == parent.id }
-            let fresh = Set(firstPage.map(\.threadId))
-            let preservePaging = projectSubagentExpandedParents.contains(parent.id)
-                && projectSubagentInitialCurrentCursor[parent.id] == response.nextCurrentCursor
-                && projectSubagentInitialArchivedCursor[parent.id] == response.nextArchivedCursor
-            let older = projectSubagentExpandedParents.contains(parent.id)
-                ? (projectSubagents[parent.id] ?? []).filter { !fresh.contains($0.threadId) } : []
-            setProjectSubagents(firstPage + older, for: parent.id)
-            setIfChanged(\.projectSubagentFreshIDs[parent.id], fresh)
-            setIfChanged(\.projectSubagentAvailability[parent.id], response.available)
-            if !preservePaging {
-                projectSubagentPagingLimited.remove(parent.id)
-                setIfChanged(\.projectSubagentNextCurrentCursor[parent.id], response.nextCurrentCursor)
-                setIfChanged(\.projectSubagentNextArchivedCursor[parent.id], response.nextArchivedCursor)
-                projectSubagentSeenCurrentCursors[parent.id] = []
-                projectSubagentSeenArchivedCursors[parent.id] = []
-            }
-            setIfChanged(\.projectSubagentErrors[parent.id], projectSubagentPagingLimited.contains(parent.id)
-                ? "Some older agent tasks are beyond this computer's verified history limit."
-                : response.detail)
-            projectSubagentInitialCurrentCursor[parent.id] = response.nextCurrentCursor
-            projectSubagentInitialArchivedCursor[parent.id] = response.nextArchivedCursor
-        } catch PairingFailure.response(let status) where [403, 404, 409].contains(status) {
-            guard key == partition, projectSubagentLoadTokens[parent.id] == token, !Task.isCancelled else { return }
-            setProjectSubagents([], for: parent.id)
-            projectSubagentFreshIDs[parent.id] = []
-            projectSubagentExpandedParents.remove(parent.id)
-            projectSubagentPagingLimited.remove(parent.id)
-            projectSubagentAvailability[parent.id] = false
-            projectSubagentNextCurrentCursor[parent.id] = nil
-            projectSubagentNextArchivedCursor[parent.id] = nil
-            projectSubagentInitialCurrentCursor[parent.id] = nil
-            projectSubagentInitialArchivedCursor[parent.id] = nil
-            projectSubagentSeenCurrentCursors[parent.id] = nil
-            projectSubagentSeenArchivedCursors[parent.id] = nil
-            projectSubagentErrors[parent.id] = "Agent tasks are no longer available in this chat. Refresh the Project to try again."
-        } catch {
-            guard key == partition, projectSubagentLoadTokens[parent.id] == token, !Task.isCancelled else { return }
-            projectSubagentAvailability[parent.id] = false
-            projectSubagentErrors[parent.id] = "Agent tasks could not be loaded. Refresh this chat to try again."
-        }
-    }
 
     /// Reads the thread's pull requests. A Mac without GitHub CLI sign-in, or
     /// without this method, hides the pill; a failed refresh keeps the last list.
     func loadPullRequests(_ chat: ChatSummary, refresh: Bool = false) async {
-        guard isProject(chat), !previewMode, let saved = connection, !accessEnded else { return }
-        // A background read must not supersede a refresh the person asked for:
-        // the refresh brings newer states, and its failure is theirs to see.
-        if !refresh, refreshingPullRequests.contains(chat.id) { return }
-        let key = partition
-        let token = UUID()
-        pullRequestLoadTokens[chat.id] = token
-        if refresh { refreshingPullRequests.insert(chat.id) }
-        defer { if pullRequestLoadTokens[chat.id] == token { refreshingPullRequests.remove(chat.id) } }
-        do {
-            let path = try ThreadPullRequests.path(conversationId: chat.id, refresh: refresh)
-            let response: ThreadPullRequests = try await api.request(path, origin: saved.origin, credential: saved.credential)
-            guard key == partition, pullRequestLoadTokens[chat.id] == token, !Task.isCancelled else { return }
-            pullRequests[chat.id] = response
-            // A background read answers from the Mac's cache, so it must not clear the
-            // failure of a refresh the person asked for; the next refresh does.
-            let detail = response.detail.flatMap { response.available ? $0 : nil }
-            if refresh || detail != nil { pullRequestErrors[chat.id] = detail }
-        } catch PairingFailure.response(let status) where [403, 404, 409].contains(status) {
-            guard key == partition, pullRequestLoadTokens[chat.id] == token else { return }
-            pullRequests[chat.id] = nil
-            pullRequestErrors[chat.id] = nil
-        } catch is CancellationError {
-        } catch {
-            guard key == partition, pullRequestLoadTokens[chat.id] == token, !Task.isCancelled else { return }
-            pullRequestErrors[chat.id] = "Pull requests could not be loaded from your computer. Try again."
-        }
+        t3LoadPullRequests(chat)
     }
 
     /// Reads the branch the thread's folder is on, and every repository the
@@ -3683,6 +4066,7 @@ private enum MergeStateReply: Decodable, Sendable {
     /// folder outside Git leaves the Git pill grey with the reason; a failed
     /// read keeps the last summary rather than flickering the pill.
     func loadGitSummary(_ chat: ChatSummary) async {
+        guard previewMode else { return await t3LoadGitSummary(chat) }
         guard isProject(chat) else { return }
         async let repositories: Void = loadThreadRepositories(chat)
         async let thread = try? loadThreadChanges(chat)
@@ -3706,133 +4090,53 @@ private enum MergeStateReply: Decodable, Sendable {
             throw PairingFailure.missingIdentity
             #endif
         }
-        guard isProject(chat), let saved = connection, !accessEnded else { throw PairingFailure.missingIdentity }
-        let key = partition
-        let token = UUID()
-        if location == nil { threadChangeLoadTokens[chat.id] = token }
-        func owns() -> Bool { location == nil && key == partition && threadChangeLoadTokens[chat.id] == token }
-        do {
-            let path = try Self.gitEndpoint(chat, operation: "thread-changes", location: location, query: [])
-            let changes: WorkspaceGitChanges = try await api.request(path, origin: saved.origin, credential: saved.credential)
-            guard key == partition, !accessEnded, !Task.isCancelled else { throw CancellationError() }
-            if owns() { threadChangeCounts[chat.id] = ThreadChangeCount(changes) }
-            return changes
-        } catch {
-            switch error {
-            case PairingFailure.response(let status) where [403, 404, 409, 501].contains(status),
-                 PairingFailure.hostMessage(let status, _) where [403, 404, 409, 501].contains(status):
-                if owns() { threadChangeCounts.removeValue(forKey: chat.id) }
-            default: break
-            }
-            throw error
-        }
+        // T3 has no per-thread change list: answered as a computer without This thread.
+        throw PairingFailure.response(404)
     }
 
     /// Reads the thread's repository index. An older Mac answers 404 and keeps
     /// the single-repository layout; a failed read keeps the last index.
     func loadThreadRepositories(_ chat: ChatSummary, refresh: Bool = false) async {
         guard isProject(chat) else { return }
-        if previewMode {
-            #if WONDER_DIAGNOSTICS
-            if let index = DiagnosticGitFixture.repositories { threadRepositories[chat.id] = index }
-            #endif
-            return
-        }
-        guard let saved = connection, !accessEnded else { return }
-        let key = partition
-        let token = UUID()
-        threadRepositoryLoadTokens[chat.id] = token
-        do {
-            let path = try ThreadRepositories.path(conversationId: chat.id, refresh: refresh)
-            let response: ThreadRepositories = try await api.request(path, origin: saved.origin, credential: saved.credential)
-            guard key == partition, threadRepositoryLoadTokens[chat.id] == token, !Task.isCancelled else { return }
-            threadRepositories[chat.id] = response
-        } catch PairingFailure.response(let status) where [403, 404, 409, 501].contains(status) {
-            guard key == partition, threadRepositoryLoadTokens[chat.id] == token else { return }
-            threadRepositories[chat.id] = nil
-        } catch {}
+        // T3 keeps no repository index: the single-repository layout, except in previews.
+        guard previewMode else { if threadRepositories[chat.id] != nil { threadRepositories[chat.id] = nil }; return }
+        #if WONDER_DIAGNOSTICS
+        if let index = DiagnosticGitFixture.repositories { threadRepositories[chat.id] = index }
+        #endif
     }
 
+    /// Previews only: T3 answers the Git pill (`t3LoadGitSummary`).
     private func loadFolderGitSummary(_ chat: ChatSummary) async {
-        if previewMode {
-            #if WONDER_DIAGNOSTICS
-            if let summary = DiagnosticGitFixture.summary { gitSummaries[chat.id] = summary }
-            #endif
-            return
-        }
-        guard let saved = connection, !accessEnded else { return }
-        let key = partition
-        let token = UUID()
-        gitSummaryLoadTokens[chat.id] = token
-        do {
-            let path = try Self.gitEndpoint(chat, operation: "summary", query: [])
-            let response: WorkspaceGitSummary = try await api.request(path, origin: saved.origin, credential: saved.credential)
-            guard key == partition, gitSummaryLoadTokens[chat.id] == token, !Task.isCancelled else { return }
-            gitSummaries[chat.id] = response
-        } catch PairingFailure.hostMessage(let status, let message) where [403, 404, 409].contains(status) {
-            guard key == partition, gitSummaryLoadTokens[chat.id] == token else { return }
-            gitSummaries[chat.id] = .unreadable(message)
-        } catch PairingFailure.response(let status) where [403, 404, 409, 501].contains(status) {
-            guard key == partition, gitSummaryLoadTokens[chat.id] == token else { return }
-            gitSummaries[chat.id] = .unreadable(WorkspaceGitSummary.refusalReason(status: status))
-        } catch {}
+        #if WONDER_DIAGNOSTICS
+        if let summary = DiagnosticGitFixture.summary { gitSummaries[chat.id] = summary }
+        #endif
     }
 
-    /// The web pages served from this thread's folder (not other threads'
-    /// worktrees). A Mac without browser preview answers 404 and hides the
-    /// globe pill; a failed read keeps what was shown.
+    /// The web pages served from this thread's folder. Only Diagnostics'
+    /// fixture fills this: the host serves no dev-server list or page proxy to
+    /// the phone (wonderd's preview routes are retired; T3's preview.* stays off
+    /// the phone's allow-list), so the globe pill and loopback links stay hidden
+    /// on a paired computer.
     func devServerPresence(_ chat: ChatSummary) -> DevServerPresence? {
         devServers[chat.id]
     }
 
-    func loadDevServers(_ chat: ChatSummary) async {
-        guard isProject(chat), !previewMode, let projectId = projects.details[chat.id]?.projectId,
-              let saved = connection, !accessEnded else { return }
-        let key = partition
-        let token = UUID()
-        devServerLoadTokens[chat.id] = token
-        do {
-            let path = try DevServerList.path(projectId: projectId, conversationId: chat.id)
-            let response: DevServerList = try await api.request(path, origin: saved.origin, credential: saved.credential)
-            guard key == partition, devServerLoadTokens[chat.id] == token, !Task.isCancelled else { return }
-            var presence = devServers[chat.id] ?? DevServerPresence()
-            presence.update(response.servers, at: Date())
-            if presence != devServers[chat.id] { devServers[chat.id] = presence }
-        } catch PairingFailure.response(let status) where [403, 404, 501].contains(status) {
-            guard key == partition, devServerLoadTokens[chat.id] == token else { return }
-            devServers[chat.id] = nil
-        } catch {}
-    }
+    func loadDevServers(_ chat: ChatSummary) async {}
 
-    /// Whether a server runs on `port` for this thread, asked by port so a link
-    /// opens servers the picker hides (no page at `/`, past its limit). Nil when
-    /// the computer cannot show its pages on the phone; the picker is unchanged.
+    /// Whether a server runs on `port` for this thread; nil when the computer
+    /// cannot show its pages on the phone.
     func devServerRunning(_ chat: ChatSummary, port: Int) async -> Bool? {
-        if previewMode { return devServerPresence(chat).map { $0.servers.contains { $0.port == port } } }
-        guard isProject(chat), let projectId = projects.details[chat.id]?.projectId,
-              let saved = connection, !accessEnded else { return nil }
-        do {
-            let path = try DevServerList.path(projectId: projectId, conversationId: chat.id, port: port)
-            let response: DevServerList = try await api.request(path, origin: saved.origin, credential: saved.credential)
-            return response.servers.contains { $0.port == port }
-        } catch PairingFailure.response(let status) where [403, 404, 501].contains(status) {
-            return nil
-        } catch {
-            return false
-        }
+        guard previewMode else { return nil }
+        return devServerPresence(chat).map { $0.servers.contains { $0.port == port } }
     }
 
-    /// The live preview endpoint for a Project thread; nil without a paired Mac.
+    /// Where a Project thread's preview pages come from; nil on a paired computer.
     func previewEndpoint(_ chat: ChatSummary) -> PreviewEndpoint? {
-        if previewMode {
-            #if WONDER_DIAGNOSTICS
-            return DiagnosticDevServerFixture.servers == nil ? nil : .fixture
-            #else
-            return nil
-            #endif
-        }
-        guard let projectId = projects.details[chat.id]?.projectId, let saved = connection, !accessEnded else { return nil }
-        return .live(projectId: projectId, conversationId: chat.id, connection: saved)
+        #if WONDER_DIAGNOSTICS
+        return previewMode && DiagnosticDevServerFixture.servers != nil ? .fixture : nil
+        #else
+        return nil
+        #endif
     }
 
     func loadGitChanges(_ chat: ChatSummary, scope: WorkspaceChangeScope,
@@ -4027,46 +4331,54 @@ private enum MergeStateReply: Decodable, Sendable {
     func stopProjectSubagent(parent: ChatSummary, child: ProjectSubagentSummary) async {
         guard isProject(parent), !previewMode, child.parentConversationId == parent.id, child.isStoppable,
               stoppingProjectSubagents[parent.id]?.contains(child.threadId) != true,
-              let saved = connection, !accessEnded else { return }
-        let key = partition
-        stoppingProjectSubagents[parent.id, default: []].insert(child.threadId)
-        projectSubagentStopErrors[parent.id] = nil
-        do {
-            let path = try ProjectSubagentPaths.stop(parentConversationId: parent.id, threadId: child.threadId)
-            let updated: ProjectSubagentSummary = try await api.request(path,
-                origin: saved.origin, credential: saved.credential, method: "POST")
-            guard key == partition else { return }
-            if updated.threadId == child.threadId, updated.parentConversationId == parent.id {
-                setProjectSubagents((projectSubagents[parent.id] ?? []).map { $0.threadId == updated.threadId ? updated : $0 },
-                                    for: parent.id)
-                projectSubagentFreshIDs[parent.id, default: []].insert(updated.threadId)
-            }
-        } catch {
-            guard key == partition else { return }
-            if case PairingFailure.hostMessage(_, let detail) = error { projectSubagentStopErrors[parent.id] = detail }
-            else { projectSubagentStopErrors[parent.id] = "Couldn't stop “\(child.title)”. Check your connection and try again." }
+              connection != nil, !accessEnded else { return }
+        await t3StopSubagent(parent: parent, child: child)
+    }
+
+    /// Whether the chat's dock offers Stop for its background work, and how.
+    /// Nil when there is none to stop or the computer's T3 has no `thread.stop`.
+    func backgroundStop(_ chatID: String) -> BackgroundWorkStop.State? {
+        guard !previewMode, t3ThreadStop, let projection = t3?.store.thread(chatID)?.projection else { return nil }
+        let rows = (projectSubagents[chatID] ?? []).filter { $0.holdsCompletion != nil && $0.isRunning }
+        guard !rows.isEmpty else { return nil }
+        if let stop = stoppingBackgroundWork[chatID], !stop.sent || rows.contains(where: { stop.rows.contains($0.threadId) }) {
+            return .stopping
         }
-        stoppingProjectSubagents[parent.id]?.remove(child.threadId)
-        // Reconcile with what Claude reports now, including a task that already finished.
-        await loadProjectSubagents(parent, afterCurrentRead: true)
+        // A live reply's own Stop comes first; T3 stops background work only after it.
+        return T3Outgoing.activeRun(projection) == nil ? .ready : .replyRunning
+    }
+
+    /// Stops everything the chat left running in one `thread.stop`, as T3's
+    /// own Stop for background work does. The rows show Stopping until T3
+    /// ends them (T3's clients give that 10 seconds) or say why it failed.
+    func stopBackgroundWork(_ chat: ChatSummary) async {
+        guard isProject(chat), backgroundStop(chat.id) == .ready, let wire = t3, connection != nil, !accessEnded else { return }
+        let rows = Set((projectSubagents[chat.id] ?? []).filter { $0.holdsCompletion != nil && $0.isRunning }.map(\.threadId))
+        let request = BackgroundWorkStop(rows: rows)
+        let key = partition
+        stoppingBackgroundWork[chat.id] = request
+        projectSubagentStopErrors[chat.id] = nil
+        do {
+            _ = try await wire.store.dispatch(T3Workspace.stopBackgroundWork(
+                threadId: chat.id, commandId: "cupola:thread-stop:" + UUID().uuidString))
+        } catch {
+            guard key == partition, stoppingBackgroundWork[chat.id]?.id == request.id else { return }
+            stoppingBackgroundWork[chat.id] = nil
+            projectSubagentStopErrors[chat.id] = "Couldn’t stop background work. Check your connection and try again."
+            return
+        }
+        guard key == partition, stoppingBackgroundWork[chat.id]?.id == request.id else { return }
+        stoppingBackgroundWork[chat.id]?.sent = true
+        try? await Task.sleep(for: .seconds(10))
+        if stoppingBackgroundWork[chat.id]?.id == request.id { stoppingBackgroundWork[chat.id] = nil }
     }
 
     func projectSubagentTranscript(parent: ChatSummary, child: ProjectSubagentSummary,
                                    cursor: String? = nil) async throws -> ProjectSubagentTranscript {
         guard isProject(parent), child.parentConversationId == parent.id,
               projectSubagents[parent.id]?.contains(where: { $0.threadId == child.threadId }) == true,
-              let saved = connection, !accessEnded else { throw PairingFailure.invalidLink }
-        let key = partition
-        let path = try ProjectSubagentPaths.transcript(parentConversationId: parent.id,
-                                                       threadId: child.threadId, cursor: cursor,
-                                                       kind: child.kind)
-        let response: ProjectSubagentTranscript = try await api.request(path,
-            origin: saved.origin, credential: saved.credential)
-        guard key == partition, !Task.isCancelled else { throw CancellationError() }
-        guard response.subagent.parentConversationId == parent.id,
-              response.subagent.threadId == child.threadId,
-              response.snapshot.thread.threadId == child.threadId else { throw ReadFailure.resync }
-        return response
+              connection != nil, !accessEnded else { throw PairingFailure.invalidLink }
+        return try await t3SubagentTranscript(parent: parent, child: child)
     }
 
     func connectionReady() async -> Bool {
@@ -4172,26 +4484,19 @@ private enum MergeStateReply: Decodable, Sendable {
             asyncQuestions[chat.id] = items
             restoreAsyncReplies(items)
         }
+        #if WONDER_DIAGNOSTICS
+        diagnosticChatOpening()
+        #endif
         // Saved history is already on screen. Network reads wait for the shared
         // launch/foreground check instead of racing credential renewal.
+        t3Open(chat)
         guard await connectionReady(), visibleChat?.id == chat.id else { return }
-        // A helper route needs its parent's ownership record before its
-        // history; a root chat's history does not wait for its helpers.
-        if isProject(chat), let root, root.id != chat.id {
-            await loadProjectSubagents(chat)
-            await refreshConversation(chat)
-        } else if isProject(chat) {
-            async let roster: Void = loadProjectSubagents(chat)
-            await refreshConversation(chat)
-            await roster
-        } else {
-            await refreshConversation(chat)
+        t3Open(chat)
+        if isProject(chat) {
+            Task { [weak self] in await self?.loadPullRequests(chat) }
+            Task { [weak self] in await self?.loadGitSummary(chat) }
+            Task { [weak self] in await self?.loadDevServers(chat) }
         }
-        guard !projects.unavailable.contains(chat.id) else { return }
-        workspaceReads[chat.id] = (snapshots[chat.id]?.lastSequence, .now)
-        if isProject(chat) { Task { [weak self] in await self?.loadPullRequests(chat) }; Task { [weak self] in await self?.loadGitSummary(chat) }; Task { [weak self] in await self?.loadDevServers(chat) } }
-        await loadAttention()
-        try? await loadQueue(chat)
         if !readOnly, !chat.isArchived, composers[chat.id]?.pending?.receipt == nil, composers[chat.id]?.pending != nil {
             await deliver(chat)
         }
@@ -4203,11 +4508,10 @@ private enum MergeStateReply: Decodable, Sendable {
             guard let store else { return }
             var composer = try store.loadComposer(conversation: chat)
             #if WONDER_DIAGNOSTICS
-            if DiagnosticSubagentFixture.recoveryCase != nil, !DiagnosticSubagentFixture.t3CodeLaunchFixture, chat == DiagnosticSubagentFixture.parentID,
+            if DiagnosticSubagentFixture.recoveryCase != nil, chat == DiagnosticSubagentFixture.parentID,
                composer.draft.isEmpty, composer.attachmentCount == 0, composer.pending == nil, composer.outbox?.isEmpty != false {
                 composer.draft = "Keep my recovery draft"
-                composer.stagedFiles = [try StagedFile(name: "recovery.txt", mimeType: "text/plain",
-                    data: Data("Recovery attachment must survive.".utf8))]
+                composer.stagedFiles = [try DiagnosticSubagentFixture.recoveryFile()]
                 try store.saveComposer(composer, conversation: chat)
             }
             #endif
@@ -4288,6 +4592,10 @@ private enum MergeStateReply: Decodable, Sendable {
     /// chat, backgrounding, a pairing change and termination write it first
     /// (`flushTypedDrafts`).
     func typeDraft(_ text: String, chat: String) {
+        #if WONDER_DIAGNOSTICS
+        // A keystroke to the frame after it (the journal's `composer.type` readiness).
+        Diagnostics.shared.interaction("composer.type")
+        #endif
         loadComposer(chat)
         // A chat's first draft creates its composer durably at once.
         guard composers[chat] != nil else { editDraft(text, chat: chat); return }
@@ -4642,19 +4950,6 @@ private enum MergeStateReply: Decodable, Sendable {
         }
     }
 
-    /// History is in: an edit the phone could not confirm is decided by it. The
-    /// message returns to the draft once, or the edit is dropped; undecided stays saved.
-    private func reconcileRewind(_ chat: ChatSummary, page: ConversationSnapshot) {
-        loadComposer(chat.id)
-        guard let recovery = composers[chat.id]?.rewindRecovery else { return }
-        let result = ConversationRewind.reconcile(recovery, snapshot: page)
-        guard result != .undetermined else { return }
-        settleRewind(chat, saveFailure: result == .rewound ? "Your message is back in the draft but couldn’t be saved. Free some storage before sending." : "Your draft couldn’t be saved. Free some storage before sending.") {
-            result == .rewound ? $0.finishRewind(id: recovery.id) : $0.abandonRewind(id: recovery.id)
-        }
-        rewindResolutions[chat.id] = ConversationRewind.resolvedMessage(recovery, result, computer: macName)
-    }
-
     func conversationWorking(_ chat: String) -> Bool {
         threadActivity(chat).isBusy
     }
@@ -4680,35 +4975,32 @@ private enum MergeStateReply: Decodable, Sendable {
     }
     /// Guide steers a running reply when the provider takes extra direction
     /// mid-turn (`steer`); otherwise a message sent during a reply is queued.
-    /// T3 Code steers its own thread's turn, whatever the provider.
     func offersGuide(_ chat: ChatSummary) -> Bool {
-        capabilities(chat)?.steer == true || t3CodeSends(chat.id)
+        capabilities(chat)?.steer == true
     }
-    /// The running reply Send now puts a queued message into, when it can:
-    /// one Cupola runs, or, for a message T3 Code holds in its queue, the
-    /// reply T3 Code runs in a thread Cupola sends into.
+    /// The running reply Send now puts a queued message into, when it can.
     func sendNowTurn(_ chat: ChatSummary, item: QueuedMessage) -> String? {
+        // T3 says when its running turn takes a queued message (`T3Queue.steerTarget`).
+        if let wire = t3 { return wire.store.thread(chat.id)?.projection.flatMap(T3Queue.steerTarget) }
         guard offersGuide(chat), let turn = activeTurn(chat.id) else { return nil }
-        if item.waitsInT3Code == true { return t3CodeSends(chat.id) ? turn : nil }
         return turnRunsElsewhere(chat.id) ? nil : turn
     }
     /// Reply capability, independent of whether the editor currently has words.
     func canSteerReply(_ chat: ChatSummary) -> Bool {
-        offersGuide(chat) && activeTurn(chat.id) != nil && !offersTakeOver(chat)
-            && (!turnRunsElsewhere(chat.id) || (t3CodeSends(chat.id) && t3CodeLimit(chat.id) == nil))
+        offersGuide(chat) && activeTurn(chat.id) != nil && !offersTakeOver(chat) && !turnRunsElsewhere(chat.id)
     }
 
     /// Only current, confirmed stream activity suppresses the offline notice;
     /// an open socket alone says nothing about its route or identity.
-    var composerReceivesUpdates: Bool { confirmedCurrentStream }
+    var composerReceivesUpdates: Bool { t3Live }
 
     var composerOfflineNotice: String? {
-        ComposerReachability.offlineNotice(macConnected: macConnected, receivingUpdates: composerReceivesUpdates)
+        ComposerReachability.offlineNotice(macConnected: macConnected, receivingUpdates: composerReceivesUpdates) != nil ? awaySentence : nil
     }
 
     func canGuide(_ chat: ChatSummary) -> Bool {
         !dictation.blocksSending(conversationID: chat.id) && offersGuide(chat) && !preparingSends.contains(chat.id) && !finishingDictation.contains(chat.id) && !savingComposerSettings.contains(chat.id) && !approvalSettingsBlockSending(chat.id) && !chat.isArchived && !uploading.contains(chat.id) && !loadingPhotos.contains(chat.id) && activeTurn(chat.id) != nil && connection != nil && !accessEnded
-            && (!turnRunsElsewhere(chat.id) || (t3CodeSends(chat.id) && t3CodeLimit(chat.id) == nil))
+            && !turnRunsElsewhere(chat.id)
             && usageLimitMessage(chat) == nil
             && ((composers[chat.id]?.codexSkills ?? []).isEmpty || capabilities(chat)?.skills == true)
             && !sending.contains(chat.id)
@@ -4763,55 +5055,13 @@ private enum MergeStateReply: Decodable, Sendable {
             if await deliver(chat) == .retryLater, scope == assignmentScope { retryPendingSendLater() }
         } catch { controlErrors[chat.id] = "Couldn't send now. Your text is still here." }
     }
-    /// Whether Stop is offered: a reply Cupola runs, or one T3 Code runs in a
-    /// thread Cupola sends into (T3 Code stops it there).
+    /// Whether Stop is offered: a reply Cupola runs.
     func offersStop(_ chat: ChatSummary) -> Bool {
-        activeTurn(chat.id) != nil && (!turnRunsElsewhere(chat.id) || t3CodeSends(chat.id))
+        activeTurn(chat.id) != nil && !turnRunsElsewhere(chat.id)
     }
     func stop(_ chat: ChatSummary) async {
         guard offersStop(chat) else { return }
-        guard let turn = activeTurn(chat.id), let saved = connection, !accessEnded,
-              isProject(chat), !stopping.contains(chat.id) else { return }
-        let key = partition
-        stopping.insert(chat.id); controlErrors[chat.id] = nil
-        defer { if key == partition { stopping.remove(chat.id) } }
-        do {
-            // 204 (empty) means the turn already ended; 202 says Stop reached
-            // the agent, which ends the turn itself a moment later.
-            struct StopReply: Decodable, Sendable { let stopConfirmed: Bool? }
-            let reply: StopReply = try await api.request("/api/v1/conversations/\(Self.escape(chat.id))/turns/\(Self.escape(turn))/interrupt",
-                origin: saved.origin, body: Data("{}".utf8), credential: saved.credential)
-            guard key == partition else { return }
-            await refreshConversation(chat, afterCurrentRead: true)
-            guard reply.stopConfirmed == false else { return }
-            // Keep "Stopping" until this turn is no longer the running one.
-            let deadline = ContinuousClock.now + stopConfirmationWait
-            var checks = 0
-            while key == partition, activeTurn(chat.id) == turn, !Task.isCancelled {
-                guard ContinuousClock.now < deadline else {
-                    let unconfirmed = "Stop was sent, but the agent hasn’t confirmed it yet. It may still be working."
-                    controlErrors[chat.id] = unconfirmed
-                    stopping.remove(chat.id)
-                    // Keep watching (bounded) so the note goes away once the turn really ends.
-                    let watchUntil = ContinuousClock.now + .seconds(600)
-                    while key == partition, activeTurn(chat.id) == turn, !Task.isCancelled, ContinuousClock.now < watchUntil {
-                        try? await Task.sleep(for: .seconds(2))
-                    }
-                    if key == partition, activeTurn(chat.id) != turn, controlErrors[chat.id] == unconfirmed {
-                        controlErrors[chat.id] = nil
-                    }
-                    return
-                }
-                try? await Task.sleep(for: .milliseconds(250))
-                checks += 1
-                // Live updates normally end the turn; reread now and then in case they lag.
-                if checks % 12 == 0, key == partition { await refreshConversation(chat, afterCurrentRead: true) }
-            }
-        } catch {
-            guard key == partition else { return }
-            controlErrors[chat.id] = Self.stopFailure(error, macConnected: macConnected)
-            await refreshConversation(chat, afterCurrentRead: true)
-        }
+        if let wire = t3 { await t3Stop(chat, wire: wire) }
     }
 
     /// Why a Stop attempt failed. It never claims the reply stopped; the
@@ -4833,7 +5083,11 @@ private enum MergeStateReply: Decodable, Sendable {
         guard let family = agentFamily(chat), projects.capabilities(family).usageLimits else { return nil }
         guard let cached = usageCache[family]?[assignmentScope],
             let exhausted = cached.exhaustedWindow(model: selected) else { return nil }
-        let provider = exhausted.id == "seven_day_sonnet" ? "Claude Sonnet" : exhausted.id == "seven_day_opus" ? "Claude Opus" : family.title
+        // A model-scoped window names its model after "Weekly · " (T3's label); older hosts sent only the id.
+        let scoped: String? = !exhausted.id.hasPrefix("seven_day_") ? nil
+            : exhausted.label.contains(" · ") ? exhausted.label.components(separatedBy: " · ").last
+            : exhausted.id.dropFirst("seven_day_".count).capitalized
+        let provider = scoped.map { "\(family.title) \($0)" } ?? family.title
         return "\(provider) usage limit reached. Try another model or wait for usage to reset."
     }
 
@@ -4883,7 +5137,14 @@ private enum MergeStateReply: Decodable, Sendable {
             && (composers[chat.id]?.attachmentCount ?? 0) <= 4
             && (attachmentsSupported(chat) || ((composers[chat.id]?.stagedFiles ?? []).isEmpty && (composers[chat.id]?.draftAttachmentIds ?? []).isEmpty))
             && !uploading.contains(chat.id) && !loadingPhotos.contains(chat.id)
-            && (queues || (!nativeHistoryRefreshing.contains(chat.id) && !nativeHistoryFailures.contains(chat.id)))
+    }
+
+    /// Why T3 would not run a message in this chat now (its provider signed
+    /// out, or its model gone), from T3's provider list; nil when it would.
+    func t3SendIssue(_ chat: ChatSummary) -> String? {
+        let next = projectNextModels[chat.id]
+        return projects.t3Providers?.sendIssue(family: next?.family ?? agentFamily(chat),
+                                               model: next?.model ?? projects.details[chat.id]?.model, computer: macName)
     }
 
     /// Send puts the message in the thread's outbox while the Mac is
@@ -4905,40 +5166,7 @@ private enum MergeStateReply: Decodable, Sendable {
         return await dictation.finishForSending(conversationID: chat.id) && scope == assignmentScope && !Task.isCancelled
     }
 
-    enum SendRecoveryReason {
-        case signedOut(String), modelUnavailable(String)
-        var message: String {
-            switch self { case .signedOut(let text), .modelUnavailable(let text): text }
-        }
-        var needsModel: Bool { if case .modelUnavailable = self { true } else { false } }
-    }
 
-    /// Check the computer's current provider before changing durable send intent.
-    /// A failed read is not evidence of sign-out; transport recovery still owns it.
-    func sendRecoveryReason(family: AgentFamily?, selectedModel: String?, refresh: Bool = false) async -> SendRecoveryReason? {
-        guard macConnected == true, !previewMode, let family else { return nil }
-        let scope = assignmentScope
-        var providers: MacProvidersResponse? = try? await manage("/api/v1/providers" + (refresh ? "?refresh=true" : ""))
-        guard scope == assignmentScope, !Task.isCancelled else { return nil }
-        // A cached sign-out may predate signing in on the computer. Confirm
-        // it before refusing this draft; ordinary signed-in reads stay cheap.
-        if !refresh, providers?.providers.first(where: { $0.family == family })?.state == "signedOut" {
-            let current: MacProvidersResponse? = try? await manage("/api/v1/providers?refresh=true")
-            guard scope == assignmentScope, !Task.isCancelled else { return nil }
-            if let current { providers = current }
-        }
-        if providers?.providers.first(where: { $0.family == family })?.state == "signedOut" {
-            return .signedOut("\(family.title) is signed out. Sign in to \(family.title) on \(macName), then try again.")
-        }
-        guard let selectedModel else { return nil }
-        let options: AgentOptions? = try? await manage("/api/v1/agent-options")
-        guard scope == assignmentScope, !Task.isCancelled else { return nil }
-        if let options { projects.options = options }
-        if let options, !options.models.contains(where: { !$0.hidden && $0.family == family && $0.id == selectedModel }) {
-            return .modelUnavailable("This model is no longer available on \(macName). Choose another model.")
-        }
-        return nil
-    }
 
     /// `takeOver`: Send now on a conversation another app on the Mac holds;
     /// the Mac stops that app's process for it, then sends.
@@ -4946,43 +5174,25 @@ private enum MergeStateReply: Decodable, Sendable {
         #if WONDER_DIAGNOSTICS
         LatencyHops.mark("send.tap", chat.id)
         LatencyHops.sendArmed.insert(chat.id)
+        LatencyHops.begin("send", chat.id, count: Self.latencyReplies(t3Projection(chat.id)))
+        LatencyHops.begin("send.posted", chat.id)
+        LatencyHops.begin("send.prepared", chat.id)
         #endif
         flushTypedDrafts()
         guard canSend(chat), retryOwedComposerWrite(chat.id), await finishDictationForSending(chat) else { return }
         guard canSend(chat), let saved = connection else { return }
         if sendsToOutbox(chat) { enqueue(chat, device: saved.credential.deviceId); return }
+        // T3 lists the chat's provider signed out, or without the chat's model:
+        // the message stays in the draft and the composer says what to do. Once
+        // T3 lists it signed in (or the model back), Send dispatches it as usual.
+        if t3 != nil, let issue = t3SendIssue(chat) {
+            controlErrors[chat.id] = issue
+            return
+        }
         let scope = assignmentScope
         preparingSends.insert(chat.id)
         controlErrors[chat.id] = nil
         defer { if scope == assignmentScope { preparingSends.remove(chat.id) } }
-        // T3 Code owns its provider/model catalog. Its refusal/queue path
-        // remains authoritative for a thread held there or started there
-        // (OpenCode/Cursor via T3 use models this computer's own list lacks;
-        // a Claude/Codex chat T3 does not hold keeps this computer's check).
-        let family = skillFamily(chat)
-        let detail = projects.details[chat.id]
-        let startedInT3 = detail?.t3CodePermissions != nil && detail?.hasNativeSession == false
-        if nativeHolders[chat.id]?.app != "T3 Code", !startedInT3 {
-            let selected = projectNextModels[chat.id]?.model ?? projects.details[chat.id]?.model
-            let reason = await sendRecoveryReason(family: family, selectedModel: selected)
-            guard scope == assignmentScope, !Task.isCancelled, family == skillFamily(chat),
-                  selected == (projectNextModels[chat.id]?.model ?? projects.details[chat.id]?.model) else { return }
-            if let reason { controlErrors[chat.id] = reason.message; return }
-        }
-        #if WONDER_DIAGNOSTICS
-        LatencyHops.mark("send.checks.done", chat.id)
-        #endif
-        if isProject(chat) {
-            // A full re-read lists every item of the thread; skip it when the
-            // cheap activity check shows the screen already ends with the
-            // Mac's newest turn, finished or the reply it follows live.
-            let history = await nativeHistoryCurrent(chat)
-            if !history.current { await reloadNativeHistory(chat, revision: history.revision) }
-            guard scope == assignmentScope, !nativeHistoryFailures.contains(chat.id), !Task.isCancelled else { return }
-        }
-        #if WONDER_DIAGNOSTICS
-        LatencyHops.mark("send.history.done", chat.id)
-        #endif
         forgetRemovedUploads(chat.id)
         do { try await uploadStaged(chat) }
         catch {
@@ -5016,13 +5226,10 @@ private enum MergeStateReply: Decodable, Sendable {
         }
         do {
             var next = composers[chat.id] ?? ComposerIntent()
-            // T3 Code restarts its own turn with the message; nothing on the Mac stops.
-            let restartsT3 = takeOver && offersT3TakeOver(chat)
-            let takeOver = takeOver && (offersTakeOver(chat) || restartsT3)
+            let takeOver = takeOver && offersTakeOver(chat)
             try next.begin(device: saved.credential.deviceId, projectModel: isProject(chat) ? projectNextModels[chat.id] : nil, takeOver: takeOver)
             // Decide where the message shows before it first appears.
-            if let id = next.pending?.request.clientMessageId, restartsT3 { awaitAcceptance(id, chat: chat.id, as: .steering) }
-            else if let id = next.pending?.request.clientMessageId, takeOver { awaitAcceptance(id, chat: chat.id, as: .takingOver) }
+            if let id = next.pending?.request.clientMessageId, takeOver { awaitAcceptance(id, chat: chat.id, as: .takingOver) }
             else if let id = next.pending?.request.clientMessageId, sendWaits(chat, sending: next.pending?.request) { queuedSends[chat.id, default: []].insert(id) }
             else if let id = next.pending?.request.clientMessageId, sendStopsMacReply(chat) { awaitAcceptance(id, chat: chat.id, as: .stoppingMacReply) }
             try indexPendingSend(chat.id)
@@ -5070,14 +5277,15 @@ private enum MergeStateReply: Decodable, Sendable {
         sending.insert(chat.id)
         defer { if partition == key { sending.remove(chat.id) } }
         do {
-            let path = pending.request.expectedTurnId.map { "/api/v1/conversations/\(Self.escape(chat.id))/turns/\(Self.escape($0))/steer" } ?? "/api/v1/conversations/\(Self.escape(chat.id))/messages"
             #if WONDER_DIAGNOSTICS
             LatencyHops.mark("send.post", chat.id)
+            LatencyHops.end("send.prepared", chat.id, as: "perf.send.prepared")
             #endif
-            let receipt: SendReceipt = try await api.request(path,
-                origin: saved.origin, body: JSONEncoder().encode(pending.request), credential: saved.credential)
+            guard let wire = t3 else { return .retryLater }
+            let receipt = try await t3Deliver(chat, pending: pending, wire: wire)
             #if WONDER_DIAGNOSTICS
             LatencyHops.mark("send.posted", chat.id)
+            LatencyHops.end("send.posted", chat.id, as: "perf.send.posted")
             #endif
             // A lifecycle change does not invalidate a send receipt, but unpairing does.
             guard partition == key, let intentStore, var next = composers[chat.id],
@@ -5096,10 +5304,8 @@ private enum MergeStateReply: Decodable, Sendable {
             // here; the holder check that runs beside the resulting turn
             // restores it if the Mac could not stop it. A Send now behind
             // those messages is queued after them, so its own receipt still says
-            // queued. Take over in T3 Code's thread restarts its turn there:
-            // T3 Code keeps the thread, so nothing changes hands.
-            if pending.request.takeOver == true, isProject(chat),
-               !(t3CodeSends(chat.id) && t3CodeLimit(chat.id, sending: pending.request) == nil) {
+            // queued.
+            if pending.request.takeOver == true, isProject(chat) {
                 for id in queuedSends[chat.id] ?? [] { awaitAcceptance(id, chat: chat.id, as: .takingOver) }
                 queuedSends[chat.id] = nil
                 nativeOpenElsewhere.remove(chat.id)
@@ -5337,11 +5543,7 @@ private enum MergeStateReply: Decodable, Sendable {
             }
             outboxInFlight.insert(next.id)
             defer { outboxInFlight.remove(next.id) }
-            // As Send does: a new turn never follows a stale view of the Mac's work.
-            let history = await nativeHistoryCurrent(chat)
-            if !history.current { await reloadNativeHistory(chat, revision: history.revision) }
             guard partition == key, !Task.isCancelled else { return .retryLater }
-            if nativeHistoryFailures.contains(id) { return .retryLater }
             do { try await uploadOutbox(chat, message: next.id) }
             catch {
                 guard partition == key, !(error is CancellationError) else { return .retryLater }
@@ -5476,7 +5678,7 @@ private enum MergeStateReply: Decodable, Sendable {
     private func outboxRefusal(_ chat: ChatSummary, message: OutboxMessage) -> String? {
         if chat.isArchived || projects.details[chat.id]?.isArchived == true {
             // Hosts without the archived list still restore from the chat's own screen.
-            return projects.supportsArchiveList ? "This chat is archived. Restore it from Archived chats, then try again."
+            return projects.supportsArchiveList ? "This chat is archived. Restore it from Settings › Archive, then try again."
                 : "This chat is archived. Restore it, then try again."
         }
         if message.attachmentCount > 0, !attachmentsSupported(chat) {
@@ -5496,9 +5698,11 @@ private enum MergeStateReply: Decodable, Sendable {
         let key = partition
         let files = composers[chat.id]?.outbox?.first(where: { $0.id == message })?.stagedFiles ?? []
         for file in files where file.uploaded == nil {
-            let uploaded = try await api.uploadAttachment(file,
-                conversationPath: "/api/v1/conversations/\(Self.escape(chat.id))",
-                origin: saved.origin, credential: saved.credential)
+            let uploaded = if let wire = t3 { try await t3UploadAttachment(file, chat: chat.id, wire: wire) } else {
+                try await api.uploadAttachment(file,
+                    conversationPath: "/api/v1/conversations/\(Self.escape(chat.id))",
+                    origin: saved.origin, credential: saved.credential)
+            }
             guard key == partition, scope == assignmentScope, !accessEnded else { throw CancellationError() }
             guard var next = composers[chat.id] else { throw CancellationError() }
             next.noteOutboxUpload(message: message, file: file.id, uploaded: uploaded)
@@ -5506,199 +5710,17 @@ private enum MergeStateReply: Decodable, Sendable {
         }
     }
 
-    /// Sends a message the Mac did not deliver again, as the same message (no
-    /// duplicate). Throws a plain-language reason when the Mac refuses.
-    func retryUndelivered(_ chat: ChatSummary, messageID: String) async throws {
-        guard !accessEnded, !previewMode, let saved = connection else {
-            throw PairingFailure.hostMessage(0, "Cupola on your computer isn’t reachable. Retry when it’s back.")
-        }
-        let key = partition
-        do {
-            let _: SendReceipt = try await api.request("/api/v1/messages/\(Self.escape(messageID))/retry",
-                origin: saved.origin, body: Data("{}".utf8), credential: saved.credential)
-        } catch PairingFailure.response(409) {
-            // Already sent again (another device or an earlier tap): show where it is.
-        }
-        guard partition == key else { return }
-        await refreshConversation(chat, afterCurrentRead: true)
-    }
 
     /// Read a conversation again (also before Stop from a Live Activity).
     func refreshConversation(_ chat: ChatSummary, afterCurrentRead: Bool = false) async {
-        await restoreSavedHistory(chat.id)
-        try? await refreshCoordinator.read(.conversation(chat.id), afterCurrent: afterCurrentRead) { [self] in await performConversationRefresh(chat) }
-    }
-
-    private func performConversationRefresh(_ chat: ChatSummary) async {
-        #if WONDER_DIAGNOSTICS
-        let diagnosticStart = ProcessInfo.processInfo.systemUptime
-        defer { DiagnosticJournal.shared.record(DiagnosticEvent(operation: "chat.open", durationMs: (ProcessInfo.processInfo.systemUptime-diagnosticStart)*1000)) }
-        #endif
-        guard var saved = connection, !accessEnded else { return }
-        let run = generation
-        let scope = assignmentScope
-        let stream = eventStreamLive ? eventStreamBreaks : nil
-        let loading = beginLoading(chat.id)
-        defer { endLoading(chat.id, loading) }
-        #if WONDER_DIAGNOSTICS
-        LatencyHops.mark("get.request", chat.id)
-        defer { LatencyHops.mark("get.done", chat.id, latencyShape(chat.id)) }
-        #endif
-        func ownsRead() -> Bool {
-            run == generation && scope == assignmentScope && loadingTokens[chat.id] == loading
-                && !accessEnded && !Task.isCancelled
-        }
-        do {
-            var page: ConversationSnapshot
-            (page, saved) = try await readRenewingSession("/api/v1/conversations/\(Self.escape(chat.id))", saved, run: run)
-            guard ownsRead() else { return }
-            guard page.conversationId == chat.id else { throw ReadFailure.wrongConversation }
-            // Reuse settled history. Refresh any loaded unfinished items too:
-            // an older tool can complete while newer items are already streaming.
-            if let cached = projection.snapshots[chat.id], cached.hostEpoch == page.hostEpoch,
-               (cached.historyRevision ?? 0) == (page.historyRevision ?? 0) {
-                guard page.lastSequence >= cached.lastSequence else { return }
-                func itemIDs(_ snapshot: ConversationSnapshot) -> Set<String> {
-                    Set((snapshot.thread.turns ?? []).flatMap { turn in turn.items.map { turn.id + "/" + $0.id } })
-                }
-                // A repair continues where the last refresh's walk stopped, in
-                // this same history; items a whole walk could not find wait
-                // for the history to change.
-                var repair = savedSettleRepair(chat.id)?.current(epoch: page.hostEpoch, revision: page.historyRevision ?? 0)
-                    ?? SettleRepair(hostEpoch: page.hostEpoch, historyRevision: page.historyRevision ?? 0)
-                let unsettled = cached.unsettledItemIDs.subtracting(repair.unreachable)
-                var found = itemIDs(page)
-                if !unsettled.isSubset(of: found) {
-                    // Publish fresh messages before waiting on older tools. Keep
-                    // cached rows/reading anchors and the native page's cursor:
-                    // a failed older read must not hide the unfilled gap.
-                    let partial = try page.mergingOlderKeepingCursor(cached)
-                    var next = projection
-                    guard isProject(chat), next.hostEpoch.isEmpty || next.hostEpoch == page.hostEpoch else { throw ReadFailure.resync }
-                    next.install(partial, catchingUp: liveLog)
-                    try commit(next, publishing: .snapshots)
-                }
-                // Bounded apart from the refresh itself: an item still shown
-                // running far back settles over later refreshes, each one
-                // continuing the walk (its own cursor, apart from paging)
-                // rather than reading from the newest page again.
-                let repairStart = ContinuousClock.now
-                var repairPages = 0
-                let resumes = repair.cursor != nil
-                var cursor = repair.cursor ?? page.thread.nextCursor
-                var repaired: ConversationSnapshot?
-                var placeRefused = false
-                while !unsettled.isSubset(of: found), let before = cursor, repairPages < Self.settleRepairPages,
-                      ContinuousClock.now - repairStart < Self.settleRepairTime {
-                    repairPages += 1
-                    let older: ConversationSnapshot
-                    do {
-                        older = try await api.request("/api/v1/conversations/\(Self.escape(chat.id))/history?before=\(Self.escape(before))", origin: saved.origin, credential: saved.credential)
-                    } catch let error where resumes && !(error is CancellationError) {
-                        // A saved place the Mac no longer takes: start over next time.
-                        // A failed read proves nothing about the items it looked for.
-                        guard ownsRead() else { return }
-                        cursor = nil; placeRefused = true
-                        break
-                    }
-                    guard ownsRead() else { return }
-                    guard older.thread.nextCursor != before else { throw ReadFailure.resync }
-                    repaired = try repaired.map { try $0.mergingOlder(older) } ?? older
-                    found.formUnion(itemIDs(older))
-                    cursor = older.thread.nextCursor
-                }
-                repair = repair.afterWalk(missing: unsettled.subtracting(found), next: cursor, pagesRead: repairPages, placeRefused: placeRefused)
-                saveSettleRepair(repair.bounded(to: cached.unsettledItemIDs), chat: chat.id)
-                guard page.lastSequence >= cached.lastSequence else { return }
-                // Pages read on from the newest one extend it; pages read on
-                // from an earlier walk only settle the saved turns they hold.
-                if let repaired, !resumes { page = try page.mergingOlder(repaired) }
-                page = try page.mergingSaved(cached)
-                if let repaired, resumes { page = page.updatingKnownTurns(from: repaired) }
-            }
-            guard ownsRead() else { return }
-            guard page.conversationId == chat.id else { throw ReadFailure.wrongConversation }
-            guard isProject(chat) else {
-                if projection.snapshots[chat.id] == nil { conversationLoadFailures[chat.id] = ChatOpenFailure(PairingFailure.response(404), computer: macName) }
-                return
-            }
-            var next = projection
-            // Snapshot cursor only establishes an epoch at bootstrap. It never
-            // skips events in this epoch, including events for other chats.
-            guard next.hostEpoch.isEmpty || next.hostEpoch == page.hostEpoch else { throw ReadFailure.resync }
-            next.install(page, catchingUp: liveLog)
-            try commit(next, publishing: .snapshots)
-            conversationCompletedReads[chat.id] = loading
-            // The stream that was open for the whole read keeps this current.
-            historyReadOnStream[chat.id] = eventStreamLive && stream == eventStreamBreaks ? stream : nil
-            // A current chat no longer needs the events this read covers.
-            if !next.dirty.contains(chat.id) { liveLog.release(through: page.lastSequence) }
-            if isDemo { startDemoReply(chat) }
-            #if WONDER_DIAGNOSTICS
-            startDiagnosticStream(chat)
-            startDiagnosticMacWake(chat)
-            startDiagnosticIdleTaskCompletion(chat)
-            startDiagnosticBanner(chat)
-            #endif
-            if var waiting = queuedSends[chat.id] {
-                waiting.subtract(page.messages.filter { $0.state != "accepted_by_wonder" }.compactMap(\.clientMessageId))
-                queuedSends[chat.id] = waiting.isEmpty ? nil : waiting
-            }
-            projects.historyLoaded(chat.id)
-            conversationLoadFailures[chat.id] = nil
-            conversationLoadRetries[chat.id] = nil
-            if var intent = composers[chat.id], intent.pending != nil || !(intent.recoveredPending ?? []).isEmpty {
-                intent.reconcile(page)
-                try saveComposer(intent, chat: chat.id)
-                if intent.pending == nil { clearComposerNotice(chat.id) }
-            }
-            reconcileRewind(chat, page: page)
-        } catch {
-            guard ownsRead() else { return }
-            let issue = ChatOpenFailure(error, computer: macName)
-            let missing: Bool = switch error {
-            case PairingFailure.response(404), PairingFailure.hostMessage(404, _): true
-            default: false
-            }
-            if missing {
-                if case PairingFailure.hostMessage = error { conversationLoadFailures[chat.id] = issue }
-                do { try removeDeletedConversation(chat.id) } catch { readFailed(error, run: run, origin: saved.origin, token: saved.credential.sessionToken) }
-                projects.historyNotFound(chat.id)
-            } else {
-                // Saved content stays on screen; only an empty chat shows the failure,
-                // and only after quiet retries: a long chat's first page can time out
-                // while the Mac is still reading its history.
-                if run == generation, !(error is CancellationError),
-                   projection.snapshots[chat.id] == nil {
-                    let attempt = conversationLoadRetries[chat.id, default: 0]
-                    if issue.canRetry, attempt < 2 {
-                        conversationLoadRetries[chat.id] = attempt + 1
-                        Task { [weak self] in
-                            try? await Task.sleep(for: .seconds(attempt == 0 ? 2 : 5))
-                            guard let self, !Task.isCancelled, run == self.generation,
-                                  self.projection.snapshots[chat.id] == nil else { return }
-                            await self.refreshConversation(chat)
-                        }
-                    } else {
-                        conversationLoadFailures[chat.id] = issue
-                    }
-                }
-                readFailed(error, run: run, origin: saved.origin, token: saved.credential.sessionToken)
-            }
-        }
+        // T3's thread stream keeps an open chat current; there is no route to read.
+        if visibleChat?.id == chat.id { t3Open(chat) }
     }
 
     /// Older pages (and time) one refresh may read to settle running items.
     static let settleRepairPages = 4
-    static let settleRepairTime: Duration = .seconds(4)
     private var settleRepairs: [String: SettleRepair] = [:]
     private var settleRepairsLoaded: Set<String> = []
-    private func savedSettleRepair(_ chat: String) -> SettleRepair? {
-        if settleRepairsLoaded.insert(chat).inserted, settleRepairs[chat] == nil {
-            settleRepairs[chat] = store?.loadSettleRepair(conversation: chat)
-        }
-        return settleRepairs[chat]
-    }
     private func saveSettleRepair(_ repair: SettleRepair?, chat: String) {
         settleRepairsLoaded.insert(chat)
         guard settleRepairs[chat] != repair else { return }
@@ -5859,11 +5881,14 @@ private enum MergeStateReply: Decodable, Sendable {
     /// One page of message search on this Mac: Wonder's messages and the
     /// Mac's own Codex threads and Claude Code sessions in included Projects.
     func searchMessages(_ query: String, cursor: String?) async throws -> MessageSearchPage {
-        var components = URLComponents()
-        components.path = "/api/v1/search"
-        components.queryItems = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "limit", value: "20")]
-        if let cursor { components.queryItems?.append(URLQueryItem(name: "cursor", value: cursor)) }
-        return try await manage(components.percentEncodedQuery.map { "/api/v1/search?" + $0 } ?? "/api/v1/search")
+        // T3 answers its best 50 matches and has no later page.
+        guard t3Active else { throw PairingFailure.missingIdentity }
+        var page = try await t3SearchMessages(query)
+        // A chat deleted or archived here never comes back as a result, even
+        // when the answer was built from a chat list read before that change.
+        let gone = projects.goneFromSearch
+        if !gone.isEmpty { page.results.removeAll { $0.conversationId.map(gone.contains) == true } }
+        return page
     }
 
     /// Scrolls an opened conversation to a search result once its row is
@@ -5876,17 +5901,11 @@ private enum MergeStateReply: Decodable, Sendable {
         searchFocusTask = Task { [weak self] in
             guard let self else { return }
             let deadline = Date().addingTimeInterval(12)
-            var target = result.focus
+            // T3 names the message it matched; a match without one opens the chat at its usual place.
+            guard let target = result.focus else { return }
             var olderPages = 0
             while Date() < deadline, !Task.isCancelled, scope == self.assignmentScope, !self.accessEnded {
-                if target == nil, self.snapshots[conversation] != nil {
-                    let path = "/api/v1/conversations/\(Self.escape(conversation))/search/occurrences?q="
-                        + (query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=?#"))) ?? "")
-                    guard let found: SearchOccurrences = try? await self.manage(path), scope == self.assignmentScope,
-                          let item = found.occurrences.last?.itemId else { return }
-                    target = .item(item)
-                }
-                if let target, let detail = self.projects.details[conversation], let snapshot = self.snapshots[conversation] {
+                if let detail = self.projects.details[conversation], let snapshot = self.snapshots[conversation] {
                     let chat = self.projectChat(detail)
                     let rows = self.feedRows(for: chat)
                     if let row = target.rowID(snapshot: snapshot, rows: rows) {
@@ -5909,51 +5928,20 @@ private enum MergeStateReply: Decodable, Sendable {
     }
 
     func loadQueue(_ chat: ChatSummary, afterCurrentRead: Bool = false) async throws {
-        try await refreshCoordinator.read(.queue(chat.id), afterCurrent: afterCurrentRead) { [self] in try await performQueueRead(chat) }
+        // T3's thread stream carries the queue (`T3Queue`); it is current already.
+        if let projection = t3?.store.thread(chat.id)?.projection { setIfChanged(\.queues[chat.id], T3Queue.items(projection)) }
     }
 
-    private func performQueueRead(_ chat: ChatSummary) async throws {
-        if previewMode { return }
-        guard let saved = connection, !accessEnded else { throw PairingFailure.missingIdentity }
-        let key = partition, scope = assignmentScope
-        let items: [QueuedMessage] = try await api.request("/api/v1/conversations/\(Self.escape(chat.id))/queue", origin: saved.origin, credential: saved.credential)
-        guard key == partition, scope == assignmentScope, connection?.origin == saved.origin,
-              !accessEnded, !Task.isCancelled else { throw CancellationError() }
-        if key == partition {
-            // An older GET may finish after a confirmed settings mutation.
-            let current = Dictionary((queues[chat.id] ?? []).map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-            // Polled with every refresh: an unchanged queue must not republish.
-            setIfChanged(\.queues[chat.id], items.map { item in
-                if let newer = current[item.id], newer.revision > item.revision { return newer }
-                return item
-            })
-        }
-    }
     func changeQueue(_ chat: ChatSummary, item: QueuedMessage, body: String? = nil, cancel: Bool = false, turn: String? = nil) async throws {
         guard isProject(chat) else { throw PairingFailure.response(403) }
-        guard let saved = connection, !accessEnded else { throw PairingFailure.missingIdentity }
-        var value: [String: Any] = ["expectedRevision": item.revision]
-        if let body { value["body"] = body }
-        if cancel { value["cancel"] = true }
-        if let turn { value["expectedTurnId"] = turn; awaitAcceptance(item.clientMessageId, chat: chat.id, as: .steering) }
-        struct Empty: Decodable, Sendable {}
-        do {
-            let _: Empty = try await api.request("/api/v1/conversations/\(Self.escape(chat.id))/queue/\(Self.escape(item.id))", origin: saved.origin, body: JSONSerialization.data(withJSONObject: value), credential: saved.credential, method: "POST")
-        } catch {
-            if turn != nil { stopAwaitingAcceptance(item.clientMessageId, chat: chat.id) }
-            throw error
-        }
-        // The Mac applied the change; a failed refresh must not read as refused
-        // (a cancelled message would then not be offered back to the draft).
-        try? await loadQueue(chat, afterCurrentRead: true)
-        await refreshConversation(chat, afterCurrentRead: true)
+        guard let wire = t3 else { throw PairingFailure.missingIdentity }
+        try await t3ChangeQueue(chat, item: item, body: body, cancel: cancel, turn: turn, wire: wire)
     }
-    /// Whether Move earlier and Move later are offered: Cupola holds two or
-    /// more of the chat's waiting messages and none waits in T3 Code's own
-    /// queue, whose order Cupola cannot change.
+    /// Whether Move earlier and Move later are offered: two or more of the
+    /// chat's messages wait in T3's queue.
     func canReorderQueue(_ chat: ChatSummary) -> Bool {
         let items = queues[chat.id] ?? []
-        return isProject(chat) && items.count > 1 && !items.contains { $0.waitsInT3Code == true }
+        return isProject(chat) && items.count > 1
             && !previewMode && !accessEnded && connection != nil
     }
     /// Moves one waiting message earlier (`offset` -1) or later (+1). The Mac
@@ -5961,19 +5949,10 @@ private enum MergeStateReply: Decodable, Sendable {
     /// the list was read; otherwise it answers 409 and nothing moves.
     func moveQueued(_ chat: ChatSummary, item: QueuedMessage, by offset: Int) async throws {
         guard canReorderQueue(chat) else { throw PairingFailure.response(409) }
-        guard let saved = connection else { throw PairingFailure.missingIdentity }
-        var items = queues[chat.id] ?? []
-        guard let from = items.firstIndex(where: { $0.id == item.id }), items.indices.contains(from + offset) else { return }
-        items.swapAt(from, from + offset)
-        let order: [[Any]] = items.map { [$0.id, $0.revision] }
-        struct Empty: Decodable, Sendable {}
-        do {
-            let _: Empty = try await api.request("/api/v1/conversations/\(Self.escape(chat.id))/queue", origin: saved.origin, body: JSONSerialization.data(withJSONObject: ["items": order]), credential: saved.credential, method: "POST")
-        } catch {
-            try? await loadQueue(chat, afterCurrentRead: true)
-            throw error
-        }
-        try await loadQueue(chat, afterCurrentRead: true)
+        guard let wire = t3 else { throw PairingFailure.missingIdentity }
+        guard let before = T3Queue.reorderTarget(queues[chat.id] ?? [], moving: item.id, by: offset) else { return }
+        _ = try await wire.store.dispatch(T3Queue.reorder(threadId: chat.id, runId: item.id, beforeRunId: before,
+                                                          commandId: "cupola:queue:" + UUID().uuidString))
     }
     /// Whether a queued message can go back to the composer without replacing
     /// anything there: its text and files join what is already written.
@@ -6003,7 +5982,9 @@ private enum MergeStateReply: Decodable, Sendable {
     }
 
     func attachmentsSupported(_ chat: ChatSummary) -> Bool {
-        capabilities(chat)?.attachments == true
+        // T3 takes photos and files on any provider (`T3Upload`).
+        if t3 != nil { return isProject(chat) }
+        return capabilities(chat)?.attachments == true
     }
     private func attachmentCount(_ chat: String) -> Int {
         composers[chat]?.attachmentCount ?? 0
@@ -6297,48 +6278,21 @@ private enum MergeStateReply: Decodable, Sendable {
             intent.removeAttachment(id: id)
             try saveComposer(intent, chat: chat)
             staleAnnotationIDs[chat]?.remove(id)
+            // Its refusal goes with the file.
+            if uploadFailedFiles[chat] == id { uploadFailedFiles[chat] = nil; uploadFailures[chat] = nil }
             forgetRemovedUploads(chat)
         }
         catch { controlErrors[chat] = "Could not save the attachment change." }
     }
-    /// Removing a file from a draft also removes the copy an earlier, unsent
-    /// attempt uploaded to the Mac. The draft shows the removal at once; a copy
-    /// the Mac could not be reached for is tried again on the next removal, send,
-    /// outbox drain or reconnect.
+    /// Removing a file from a draft forgets the copy an earlier, unsent
+    /// attempt uploaded. T3 keeps a persisted photo with the chat, so there is
+    /// nothing to delete on the computer.
     private func forgetRemovedUploads(_ chat: String) {
-        guard !previewMode, let saved = connection, let key = partition, !accessEnded,
-              var intent = composers[chat], !intent.uploadsToForget().isEmpty else { return }
-        // Keyed by computer, so a request still out to one computer never holds
-        // back cleanup on another.
-        let owner = key + "\n" + chat
-        guard forgettingUploads.insert(owner).inserted else { return }
-        let scope = assignmentScope
-        Task { [weak self] in
-            defer { self?.forgettingUploads.remove(owner) }
-            struct Empty: Decodable, Sendable {}
-            var tried: Set<String> = []
-            // Each pass rereads the draft, so a removal made while a request
-            // was out is sent before this cleanup ends.
-            while true {
-                guard let self, key == self.partition, scope == self.assignmentScope, !self.accessEnded,
-                      var current = self.composers[chat],
-                      let id = current.uploadsToForget().first(where: { !tried.contains($0) }) else { return }
-                tried.insert(id)
-                var removed = true
-                do {
-                    let _: Empty = try await self.api.request("/api/v1/conversations/\(Self.escape(chat))/files/\(Self.escape(id))",
-                        origin: saved.origin, credential: saved.credential, method: "DELETE")
-                } catch PairingFailure.response(let status) where status == 404 || status == 409 {
-                    // Already gone, or a sent message carries it: nothing to forget.
-                    removed = false
-                } catch { return }
-                guard key == self.partition, scope == self.assignmentScope, !self.accessEnded,
-                      var next = self.composers[chat] else { return }
-                next.forgotUpload(id)
-                try? self.saveComposer(next, chat: chat)
-                if removed { self.files[chat]?.removeAll { $0.id == id } }
-            }
-        }
+        guard !previewMode, connection != nil, !accessEnded, var intent = composers[chat] else { return }
+        let ids = intent.uploadsToForget()
+        guard !ids.isEmpty else { return }
+        for id in ids { intent.forgotUpload(id) }
+        try? saveComposer(intent, chat: chat)
     }
     func canAnnotate(_ chat: ChatSummary, replacing oldID: String? = nil) -> Bool {
         let replacesAnnotation = oldID.map { id in
@@ -6449,6 +6403,9 @@ private enum MergeStateReply: Decodable, Sendable {
     }
     @Published private(set) var uploadProgress: [String: UploadProgress] = [:]
     @Published private(set) var uploadFailures: [String: String] = [:]
+    /// The staged file each chat's `uploadFailures` sentence is about, so its
+    /// chip says why it was not sent and offers Retry.
+    @Published private(set) var uploadFailedFiles: [String: String] = [:]
     private var uploadTasks: [String: Task<Void, Error>] = [:]
 
     func cancelUpload(_ chat: ChatSummary) { cancelUpload(chat.id) }
@@ -6477,6 +6434,7 @@ private enum MergeStateReply: Decodable, Sendable {
         let key = partition
         uploading.insert(chat.id)
         uploadFailures[chat.id] = nil
+        uploadFailedFiles[chat.id] = nil
         defer { if key == partition { uploading.remove(chat.id); uploadProgress[chat.id] = nil } }
         for file in composers[chat.id]?.stagedFiles ?? [] where file.uploaded == nil {
             let staged = composers[chat.id]?.stagedFiles ?? []
@@ -6484,11 +6442,19 @@ private enum MergeStateReply: Decodable, Sendable {
                 done: staged.filter { $0.uploaded != nil }.count, total: staged.count, totalBytes: file.data.count)
             do {
                 try Task.checkCancellation()
-                let uploaded = try await uploadAPI.uploadAttachment(file,
-                    conversationPath: "/api/v1/conversations/\(Self.escape(chat.id))",
-                    origin: saved.origin, credential: saved.credential) { [weak self] received, total in
-                        await self?.noteUploadBytes(chat.id, fileID: file.id, scope: scope, received: received, total: total)
+                let uploaded: ConversationFile
+                if let wire = t3 {
+                    uploaded = try await t3UploadAttachment(file, chat: chat.id, wire: wire) { [weak self] received, total in
+                        self?.noteUploadBytes(chat.id, fileID: file.id, scope: scope, received: received, total: total)
                     }
+                }
+                else {
+                    uploaded = try await uploadAPI.uploadAttachment(file,
+                        conversationPath: "/api/v1/conversations/\(Self.escape(chat.id))",
+                        origin: saved.origin, credential: saved.credential) { [weak self] received, total in
+                            await self?.noteUploadBytes(chat.id, fileID: file.id, scope: scope, received: received, total: total)
+                        }
+                }
                 guard key == partition, scope == assignmentScope, !accessEnded else { throw CancellationError() }
                 guard var next = composers[chat.id], let index = next.stagedFiles?.firstIndex(where: { $0.id == file.id }) else { throw CancellationError() }
                 next.stagedFiles?[index].uploaded = uploaded
@@ -6503,7 +6469,10 @@ private enum MergeStateReply: Decodable, Sendable {
                         try saveComposer(next, chat: chat.id)
                     }
                     uploadFailures[chat.id] = "Upload cancelled. Your media is saved."
-                } else { uploadFailures[chat.id] = AttachmentUploadFailure.message(for: error) }
+                } else {
+                    uploadFailures[chat.id] = AttachmentUploadFailure.message(for: error)
+                    uploadFailedFiles[chat.id] = file.id
+                }
                 throw error
             }
         }
@@ -6515,12 +6484,14 @@ private enum MergeStateReply: Decodable, Sendable {
     }
     func loadFiles(_ chat: ChatSummary) async throws {
         if previewMode { return }
-        guard let saved = connection, !accessEnded else { throw PairingFailure.missingIdentity }
-        let key = partition
-        let scope = assignmentScope
-        try Task.checkCancellation()
-        let items: [ConversationFile] = try await api.request("/api/v1/conversations/\(Self.escape(chat.id))/files", origin: saved.origin, credential: saved.credential)
-        if key == partition, scope == assignmentScope, !Task.isCancelled { files[chat.id] = items }
+        if let wire = t3 {
+            // T3 lists a chat's files on its messages; ones persisted here stay listed.
+            let listed = wire.store.thread(chat.id)?.projection.map { T3Composer.files($0) } ?? []
+            let kept = (files[chat.id] ?? []).filter { file in !listed.contains { $0.id == file.id } }
+            files[chat.id] = listed + kept
+            return
+        }
+        throw PairingFailure.missingIdentity
     }
     func loadFilesIfNeeded(_ chat: ChatSummary, attachmentIDs: [String]) async {
         guard !previewMode, !accessEnded, !attachmentIDs.isEmpty else { return }
@@ -6570,13 +6541,8 @@ private enum MergeStateReply: Decodable, Sendable {
             #endif
             return previewWorkspaceRoots(chat)
         }
-        guard let saved = connection, !accessEnded else { throw PairingFailure.missingIdentity }
-        let response: WorkspaceRootsResponse = try await api.request(
-            "/api/v1/conversations/\(Self.escape(chat.id))/workspace/roots",
-            origin: saved.origin,
-            credential: saved.credential)
-        guard response.available else { throw PairingFailure.response(503) }
-        return response
+        guard t3 != nil, !accessEnded else { throw PairingFailure.missingIdentity }
+        return try t3WorkspaceRoots(chat)
     }
     /// URLComponents.path expects decoded path text. Use percentEncodedPath
     /// here because the conversation segment is already escaped exactly once.
@@ -6603,6 +6569,10 @@ private enum MergeStateReply: Decodable, Sendable {
             }
             #endif
             return previewWorkspaceDirectory(root: root, path: path, showHidden: showHidden, offset: offset)
+        }
+        if let wire = t3 {
+            guard !accessEnded else { throw PairingFailure.missingIdentity }
+            return try await t3WorkspaceDirectory(wire, root: root, path: path, showHidden: showHidden)
         }
         guard let saved = connection, !accessEnded else { throw PairingFailure.missingIdentity }
         var components = Self.workspaceComponents(conversationID: chat.id, operation: "directory")
@@ -6653,6 +6623,15 @@ private enum MergeStateReply: Decodable, Sendable {
             #endif
             return .read(Self.wholeRead(previewWorkspaceData(entry: entry)))
         }
+        if let wire = t3 {
+            // T3 sends a text file whole up to its first megabyte; there is no revision token to ask with.
+            guard !accessEnded else { throw PairingFailure.missingIdentity }
+            let scope = assignmentScope
+            let read = try await t3WorkspaceFile(wire, root: root, entry: entry)
+            guard scope == assignmentScope, !accessEnded else { throw CancellationError() }
+            progress?(read.data.count, read.data.count)
+            return .read(read)
+        }
         guard let saved = connection, !accessEnded else { throw PairingFailure.missingIdentity }
         let scope = assignmentScope
         var components = Self.workspaceComponents(conversationID: chat.id, operation: "file")
@@ -6696,6 +6675,7 @@ private enum MergeStateReply: Decodable, Sendable {
         return result
     }
     func workspaceMediaLoader(_ chat: ChatSummary, root: WorkspaceRoot, entry: WorkspaceEntry) throws -> WorkspaceMediaResourceLoader {
+        if t3 != nil { throw PairingFailure.hostMessage(415, "Audio and video can’t be played from \(macName) yet. Open this file on your computer.") }
         var components = Self.workspaceComponents(conversationID: chat.id, operation: "media")
         components.queryItems = [URLQueryItem(name: "root", value: root.id), URLQueryItem(name: "path", value: entry.path)]
         guard let endpoint = components.string else { throw PairingFailure.invalidLink }
@@ -6865,12 +6845,20 @@ private enum MergeStateReply: Decodable, Sendable {
         ])
     }
     func download(_ file: ConversationFile, chat: ChatSummary) async throws -> Data {
+        if t3 != nil {
+            // A page T3 published or a photo in a message: its bytes come from T3, checked by `T3PageAsset`.
+            guard let wire = t3, let fetch = t3PageFetch, !accessEnded else { throw PairingFailure.missingIdentity }
+            let key = partition
+            let attachment = T3HtmlRender.attachmentId(of: file) ?? file.id
+            let mime = T3HtmlRender.attachmentId(of: file) == nil ? (file.mimeType ?? "application/octet-stream") : "text/html"
+            let data = try await T3PageAsset.load(attachmentId: attachment, mimeType: mime, mint: { tag, payload in
+                try await wire.store.call(tag, payloadJSON: payload)
+            }, fetch: fetch)
+            guard key == partition, !accessEnded else { throw CancellationError() }
+            return data
+        }
         if previewMode, let data = previewBytes[file.id] { try file.verify(data,mime:file.mimeType); return data }
-        guard let saved = connection, !accessEnded else { throw PairingFailure.missingIdentity }
-        let key = partition
-        let data = try await api.download("/api/v1/conversations/\(Self.escape(chat.id))/files/\(Self.escape(file.id))", connection: saved, file: file)
-        guard key == partition, !accessEnded else { throw CancellationError() }
-        return data
+        throw PairingFailure.missingIdentity
     }
 
     /// A picture for a conversation row: a JPEG the Mac makes from the
@@ -6884,131 +6872,30 @@ private enum MergeStateReply: Decodable, Sendable {
         }
         #endif
         if previewMode, let data = previewBytes[file.id] { try file.verify(data,mime:file.mimeType); return data }
-        guard let saved = connection, !accessEnded else { throw PairingFailure.missingIdentity }
-        let key = partition
-        let data = try await api.downloadPreview("/api/v1/conversations/\(Self.escape(chat.id))/files/\(Self.escape(file.id))", connection: saved, file: file, maxPixels: size.maxPixels)
-        guard key == partition, !accessEnded else { throw CancellationError() }
-        return data
+        // T3 has no smaller copy; a photo sent from the phone is already small.
+        return try await download(file, chat: chat)
     }
 
     func loadAttention(afterCurrentRead: Bool = false) async {
-        try? await refreshCoordinator.read(.attention, afterCurrent: afterCurrentRead) { [self] in await performAttentionRead() }
+        // T3's streams keep the pending requests current (`t3PublishRequests`).
+        t3AttentionLanded()
     }
 
-    private func performAttentionRead() async {
-        guard !previewMode else { return }
-        guard let saved = connection, !accessEnded else { return }
-        let key = partition
-        // Reads can finish out of order: a list older than one already shown
-        // must not hide newer requests or remove their saved answers.
-        attentionReadsStarted += 1
-        let ticket = attentionReadsStarted, readMark = store?.attentionReadMark()
-        do {
-            let items: [AttentionRequest] = try await api.request("/api/v1/approvals", origin: saved.origin, credential: saved.credential)
-            if key == partition, ticket > attentionReadApplied {
-                attentionReadApplied = ticket
-                // Every 30 s: an unchanged answer must not re-render the Chats list.
-                if (try? JSONEncoder().encode(items) != JSONEncoder().encode(attention)) ?? true { attention = items }
-                InAppBannerCenter.shared.receiveAttention(items, host: saved.credential.hostInstallationId)
-                // Global requests can name chats outside the loaded sidebar page.
-                // Resolve their labels through metadata, without reading history.
-                let catalogIDs = Set(projects.threads.values.flatMap { $0.threads.compactMap(\.conversationId) })
-                for id in Set(items.compactMap(\.conversationId)).sorted() where projects.details[id] == nil && !catalogIDs.contains(id) {
-                    _ = try? await projects.loadDetail(id)
-                    guard key == partition, !Task.isCancelled else { return }
-                }
-                // A complete list: saved decisions and drafts for requests no
-                // longer pending are done with. One with a reply in flight stays.
-                if let store, let readMark {
-                    let pending = Set(items.map(\.id))
-                    if let gone = try? store.pruneAttentionIntents(pending: pending, keeping: resolving, readMark: readMark) {
-                        for id in gone { savedDecisions.removeValue(forKey: id); forgetTypedAnswer(id) }
-                    }
-                    try? store.noteAttentionIntents(pending)
-                }
-                for item in items {
-                    if let data = try store?.loadIntent(conversation: "decision-" + item.id) {
-                        savedDecisions[item.id] = try JSONDecoder().decode(DecisionIntent.self, from: data)
-                    }
-                }
-            }
-        } catch { /* Background refresh keeps the last known requests. */ }
-        guard key == partition, !Task.isCancelled else { return }
-        // Keep background questions current too. This reads only their request
-        // endpoint, never their conversation or presence state.
-        var questionChats = Set(asyncQuestions.filter { !$0.value.isEmpty }.keys)
-        // The host-wide pending list finds chats never opened or paged in on
-        // this phone; an older host without it falls back to the catalog below.
-        if let saved = connection, !accessEnded {
-            let pending: [AsyncQuestion]? = try? await api.request("/api/v1/questions", origin: saved.origin, credential: saved.credential)
-            guard key == partition, !Task.isCancelled else { return }
-            for id in Set((pending ?? []).map(\.conversationId)).sorted() {
-                questionChats.insert(id)
-                if projects.details[id] == nil { _ = try? await projects.loadDetail(id) }
-                guard key == partition, !Task.isCancelled else { return }
-            }
-        }
-        // Discover requests in attached catalog rows once, including chats never
-        // opened on this phone. Subsequent host question events maintain them.
-        let catalogIDs = projects.threads.values.flatMap { $0.threads.compactMap(\.conversationId) }
-        for id in catalogIDs where questionReads[id] == nil { questionChats.insert(id) }
-        if let chat = selectedChat ?? visibleChat { questionChats.insert(chat.id) }
-        for id in questionChats.sorted() {
-            guard key == partition, !Task.isCancelled else { return }
-            if ContinuousClock.now - (questionReads[id] ?? .now - .seconds(60)) >= .seconds(5) {
-                await loadAsyncQuestions(attentionChat(id))
-            }
-        }
-
-    }
     /// Request endpoints need only the host-verified conversation address.
     private func attentionChat(_ id: String) -> ChatSummary {
         ChatSummary(conversationId: id, title: "", lastMessagePreview: nil, lastMessageAt: nil,
                     messageCount: 0, deliveryState: nil, hasUnread: false, isArchived: false, isPinned: false)
     }
-    private var questionReads: [String: ContinuousClock.Instant] = [:]
     private var attentionReadsStarted = 0, attentionReadApplied = 0
     /// The pending-requests list has been read from the computer at least once.
     var attentionReadLanded: Bool { previewMode || attentionReadApplied > 0 }
     @discardableResult
     func loadAsyncQuestions(_ chat: ChatSummary, afterCurrentRead: Bool = false) async -> [AsyncQuestion]? {
-        struct Unavailable: Error {}
-        var result: [AsyncQuestion]?
-        do {
-            try await refreshCoordinator.read(.questions(chat.id), afterCurrent: afterCurrentRead) { [self] in
-                result = await performQuestionRead(chat)
-                // Joining callers must observe failure too, rather than
-                // treating a previously cached question list as a fresh read.
-                guard result != nil else { throw Unavailable() }
-            }
-        } catch { return nil }
-        return result ?? asyncQuestions[chat.id]
+        // T3's agent questions are pending requests (`user_input_request`) on
+        // the request card; it has no separate answer-later questions.
+        []
     }
 
-    private func performQuestionRead(_ chat: ChatSummary) async -> [AsyncQuestion]? {
-        guard let saved = connection, !accessEnded, !previewMode else { return nil }
-        let key = partition
-        do {
-            let items: [AsyncQuestion] = try await api.request("/api/v1/conversations/\(Self.escape(chat.id))/questions", origin: saved.origin, credential: saved.credential)
-            guard key == partition else { return nil }
-            let currentIDs = Set(items.map(\.id))
-            // Keep an unresolved saved reply reachable if the bounded host list
-            // no longer includes its question. It can only check status or copy.
-            let retained = (asyncQuestions[chat.id] ?? []).filter {
-                !currentIDs.contains($0.id) && (try? store?.loadIntent(conversation: "async-reply-" + $0.id)) != nil
-            }
-            let visible = items + retained
-            questionReads[chat.id] = .now
-            let encoded = try JSONEncoder().encode(visible)
-            // Polled: an unchanged list costs no write and no re-render.
-            if try asyncQuestions[chat.id].map({ try JSONEncoder().encode($0) }) != encoded {
-                try store?.saveIntent(encoded, conversation: "async-list-" + chat.id)
-                asyncQuestions[chat.id] = visible
-            }
-            restoreAsyncReplies(visible, authoritativeIDs: currentIDs)
-            return items
-        } catch { return nil } // Keep saved questions until a successful refresh.
-    }
 
     private func restoreAsyncReplies(_ questions: [AsyncQuestion], authoritativeIDs: Set<String>? = nil) {
         guard let store else { return }
@@ -7197,6 +7084,7 @@ private enum MergeStateReply: Decodable, Sendable {
     @discardableResult
     func answerSecret(_ request: AttentionRequest, value: String?) async -> Bool {
         guard let saved = connection, !accessEnded, !resolving.contains(request.id) else { return false }
+        if request.t3 != nil { return await t3AnswerSecret(request, value: value) }
         let key = partition
         resolving.insert(request.id); attentionErrors[request.id] = nil
         defer { if partition == key { resolving.remove(request.id) } }
@@ -7241,6 +7129,9 @@ private enum MergeStateReply: Decodable, Sendable {
                  refreshAfterResolution: Bool = true, maySend: () -> Bool = { true }) async -> ApprovalResolutionOutcome {
         flushAnswerDraft(request.id)
         guard let saved = connection, !accessEnded, !Task.isCancelled, !resolving.contains(request.id), let store else { return .unconfirmed }
+        if request.t3 != nil {
+            return await t3Resolve(request, decision: decision, answers: answers, responseJSON: responseJSON, maySend: maySend)
+        }
         let key = partition
         resolving.insert(request.id); attentionErrors[request.id] = nil
         defer { if partition == key { resolving.remove(request.id) } }
@@ -7288,9 +7179,6 @@ private enum MergeStateReply: Decodable, Sendable {
             try? store.removeIntent(conversation: "answer-" + request.id)
             attention.removeAll { $0.id == request.id }
             if refreshAfterResolution, !Task.isCancelled { await loadAttention(afterCurrentRead: true) }
-            // A Mac reports the agent continuing over the event socket; the demo,
-            // which has none, reads the thread again to start its reply.
-            if isDemo, let chat = visibleChat, request.belongs(to: chat.id) { await refreshConversation(chat) }
             return .confirmed
         } catch PairingFailure.response(400) {
             guard partition == key, !Task.isCancelled else { return .unconfirmed }
@@ -7400,22 +7288,9 @@ private enum MergeStateReply: Decodable, Sendable {
     /// active moments ago, so it sorts near the top), at most `pages` pages.
     /// Returns whether it waits there, or nil when the Mac couldn't say.
     @discardableResult func readComputerWait(_ chat: ChatSummary, pages: Int = 4) async -> Bool? {
-        guard let project = projectDetail(chat)?.projectId, !previewMode, !accessEnded else { return nil }
-        let scope = assignmentScope
-        var cursor: String?
-        for _ in 0..<pages {
-            var path = "/api/v1/projects/\(Self.escape(project))/threads?limit=30"
-            if let cursor { path += "&cursor=" + Self.escape(cursor) }
-            guard let page: ProjectThreadsPage = try? await manage(path), scope == assignmentScope, !Task.isCancelled else { return nil }
-            if let row = page.threads.first(where: { $0.conversationId == chat.id }) {
-                if computerWaitReads[chat.id] != row.waitsOnMac { computerWaitReads[chat.id] = row.waitsOnMac }
-                return row.waitsOnMac
-            }
-            guard let next = page.nextCursor else { break }
-            cursor = next
-        }
-        // No row lists it: nothing says it waits on the Mac.
-        if computerWaitReads[chat.id] != false { computerWaitReads[chat.id] = false }
+        guard projectDetail(chat)?.projectId != nil, !previewMode, !accessEnded else { return nil }
+        // T3's chat list carries every thread, so a chat with no row (an archived one) has
+        // none to read.
         return false
     }
     /// While a chat without a loaded row is open: reads whether it waits on
@@ -7491,44 +7366,13 @@ private enum MergeStateReply: Decodable, Sendable {
     /// Send now can take this conversation over from the app on the Mac that
     /// holds it: a message would wait for it, and the Mac can stop it there.
     func offersTakeOver(_ chat: ChatSummary) -> Bool {
-        (nativeOpenElsewhere.contains(chat.id) || t3CodeLimit(chat.id) != nil) && nativeHolders[chat.id]?.canTakeOver == true
-    }
-    /// What T3 Code's send can't carry ("attachments" past its size limits,
-    /// "skills" or "model") in a message to a thread it has open: the waiting
-    /// message's, as the Mac reports it, or the one being sent (by default the
-    /// draft). Such a message waits for the thread there as without T3 Code.
-    func t3CodeLimit(_ chat: String, sending request: SendRequest? = nil) -> String? {
-        switch nativeHolders[chat]?.t3Code {
-        case "cantSend": return nativeHolders[chat]?.t3CodeLimit ?? "content"
-        case "sends":
-            let skills = request.map(\.codexSkills) ?? composers[chat]?.codexSkills
-            let model = request.map(\.projectModel) ?? projectNextModels[chat]
-            return !(skills ?? []).isEmpty ? "skills" : model != nil ? "model" : nil
-        default: return nil
-        }
-    }
-    /// Messages to this thread go into T3 Code's thread on the Mac.
-    func t3CodeSends(_ chat: String) -> Bool {
-        nativeHolders[chat]?.t3Code == "sends"
-    }
-    /// Take over on a thread whose turn runs in T3 Code: T3 Code stops that
-    /// turn and starts one with the message, in T3 Code itself.
-    func offersT3TakeOver(_ chat: ChatSummary) -> Bool {
-        t3CodeSends(chat.id) && turnRunsElsewhere(chat.id) && t3CodeLimit(chat.id) == nil
+        nativeOpenElsewhere.contains(chat.id) && nativeHolders[chat.id]?.canTakeOver == true
     }
     func sendStopsMacReply(_ chat: ChatSummary) -> Bool {
         turnRunsElsewhere(chat.id) && nativeStopsMacReply.contains(chat.id)
     }
     func sendWaits(_ chat: ChatSummary, sending request: SendRequest? = nil) -> Bool {
         let queued = !(queues[chat.id] ?? []).isEmpty
-        // T3 Code takes the message into its thread there, whatever runs in it,
-        // unless its send can't carry it.
-        // An idle thread has nothing to wait for, so the limit alone (a chosen
-        // model, skills) never reads as Queue.
-        if nativeHolders[chat.id]?.t3Code == "sends" {
-            let running = conversationWorking(chat.id) || turnRunsElsewhere(chat.id)
-            return queued || (running && t3CodeLimit(chat.id, sending: request) != nil)
-        }
         // A reply on the Mac that the message stops does not make it wait.
         let takesOver = sendStopsMacReply(chat)
         return ((conversationWorking(chat.id) && !takesOver) || (turnRunsElsewhere(chat.id) && !takesOver)
@@ -7608,28 +7452,11 @@ private enum MergeStateReply: Decodable, Sendable {
     func acknowledgeVisibleRead(_ visible: VisibleReadReceipt) async {
         guard !previewMode, foreground, !accessEnded, macConnected == true,
             visibleChat?.id == visible.conversationId,
-            let saved = connection, readReceipt(for: visible.conversationId) == visible,
+            connection != nil, readReceipt(for: visible.conversationId) == visible,
             !projection.dirty.contains(visible.conversationId) else { return }
-        let run = generation
         guard projects.details[visible.conversationId] != nil,
               projects.hasUnread(visible.conversationId), !projects.manuallyUnread.contains(visible.conversationId) else { return }
-        let readRevision = projects.readRevision(visible.conversationId)
-        struct Empty: Decodable, Sendable {}
-        do {
-            let _: Empty = try await api.request("/api/v1/conversations/" + Self.escape(visible.conversationId),
-                origin: saved.origin, body: visible.requestBody(), credential: saved.credential, method: "PATCH")
-            // Replies at or before this position are read on the computer too.
-            HandledNotification.clear(.read(host: saved.credential.hostInstallationId, conversation: visible.conversationId,
-                                            hostEpoch: visible.hostEpoch, sequence: visible.readThroughSequence))
-            guard !Task.isCancelled, foreground, run == generation, visibleChat?.id == visible.conversationId,
-                readReceipt(for: visible.conversationId) == visible, !projection.dirty.contains(visible.conversationId),
-                projects.readRevision(visible.conversationId) == readRevision,
-                connection?.credential.hostInstallationId == saved.credential.hostInstallationId,
-                connection?.credential.deviceId == saved.credential.deviceId, !accessEnded else { return }
-            projects.markRead(visible.conversationId)
-        } catch {
-            if case PairingFailure.response(401) = error { readFailed(error, run: run, origin: saved.origin, token: saved.credential.sessionToken) }
-        }
+        if let wire = t3 { await t3Visit(visible.conversationId, wire: wire) }
     }
 
     /// Try again on a storage notice: write the failed reading positions and
@@ -7736,7 +7563,7 @@ private enum MergeStateReply: Decodable, Sendable {
             let probeAPI = api
             #endif
             let run = request.generation
-            let keyChanged = RouteKeyMismatch()
+            let keyChanged = RouteKeyMismatch(), refused = RouteKeyMismatch()
             let trust = self?.homeNetworkTrust
             let sign = self?.signingIdentity.sealedSign
             let selector = ConnectionRouteSelector(clock: ContinuousClock()) { route in
@@ -7745,6 +7572,9 @@ private enum MergeStateReply: Decodable, Sendable {
                     // A pinned route answered and proved another key.
                     keyChanged.note()
                     throw PairingFailure.wrongHost
+                } catch where ComputerUnreachable.refused(error) {
+                    refused.note()
+                    throw error
                 }
             }
             do {
@@ -7758,6 +7588,7 @@ private enum MergeStateReply: Decodable, Sendable {
                 }
                 if !request.earlierOnly, !Task.isCancelled, let self, self.generation == run {
                     self.routeKeyChanged = result == nil && keyChanged.seen
+                    self.routeRefused = result == nil && refused.seen
                     // No way in: a narrower check of the same routes would only
                     // repeat these probes before the recovery owner's next attempt.
                     if result == nil { self.routeChecks.rememberMiss(request) }
@@ -7769,16 +7600,7 @@ private enum MergeStateReply: Decodable, Sendable {
                       latest.credential.sessionToken == saved.credential.sessionToken else { return false }
                 guard result.route.origin != latest.origin else { return true }
                 let selected = try latest.usingRoute(origin: result.route.origin)
-                if self.foreground, self.socket != nil {
-                    do { try await self.moveEventSocket(to: selected, run: run) }
-                    catch PairingFailure.response(401) where api.isRelay(selected.origin) {
-                        // The relay answered with the pinned key but its session
-                        // ended: take the route; the check renews the session,
-                        // and the live stream reopens on it.
-                        try self.saveConnection(selected)
-                        self.connection = selected
-                    }
-                } else {
+                do {
                     try self.saveConnection(selected)
                     self.connection = selected
                 }
@@ -7792,111 +7614,16 @@ private enum MergeStateReply: Decodable, Sendable {
         })
     }
 
-    private func openEventSocket(_ saved: SavedConnection, run: UUID) async throws -> any LiveEventStream {
-        #if WONDER_DIAGNOSTICS
-        if let diagnosticEventStreamOpener {
-            let opened = try await diagnosticEventStreamOpener(saved)
-            guard run == generation, !Task.isCancelled else { opened.close(); throw CancellationError() }
-            return opened
-        }
-        #endif
-        if api.isRelay(saved.origin) {
-            // On the relay, events come through the sealed connection.
-            guard let pin = saved.hostKeyPin else { throw PairingFailure.wrongHost }
-            let client = try await api.sealedConnection(origin: saved.origin, credential: saved.credential, pin: pin,
-                                                        sign: signingIdentity.sealedSign)
-            guard run == generation, !Task.isCancelled else { throw CancellationError() }
-            let (id, events) = try await client.subscribe(hostEpoch: projection.hostEpoch, after: projection.lastSequence)
-            return SealedEventStream(client: client, subscription: id, events: events)
-        }
-        let challenge: Challenge = try await api.request("/api/v1/events/challenge", origin: saved.origin, credential: saved.credential)
-        guard run == generation, !Task.isCancelled else { throw CancellationError() }
-        try challenge.validate(origin: saved.origin, hostID: saved.credential.hostInstallationId, deviceID: saved.credential.deviceId)
-        let signature = try await signingIdentity.sign(challenge.transcript)
-        guard run == generation, !Task.isCancelled else { throw CancellationError() }
-        let candidate = try api.eventSocket(connection: saved)
-        candidate.resume()
-        do {
-            struct Subscription: Encodable {
-                let deviceId: String; let hostEpoch: String; let lastSequence: UInt64
-                let csrfToken: String; let challengeId: String; let signature: String; let batch = true
-            }
-            // Read the cursor after challenge/signing, while the old socket can
-            // still advance it. Both streams feed the same deduplicating projection.
-            let payload = try JSONEncoder().encode(Subscription(deviceId: saved.credential.deviceId,
-                hostEpoch: projection.hostEpoch, lastSequence: projection.lastSequence, csrfToken: saved.credential.csrfToken,
-                challengeId: challenge.challengeId, signature: signature))
-            try await candidate.send(.string(String(decoding: payload, as: UTF8.self)))
-            guard run == generation, !Task.isCancelled else { throw CancellationError() }
-            return SocketEventStream(task: candidate)
-        } catch { candidate.cancel(with: .goingAway, reason: nil); throw error }
-    }
 
-    private nonisolated static func receiveEventFrame(_ socket: any LiveEventStream) async throws -> Data {
-        try await socket.receiveFrame()
-    }
 
-    private func acknowledgeEvents(_ socket: any LiveEventStream) async throws {
-        try await socket.acknowledge(hostEpoch: projection.hostEpoch, sequence: projection.lastSequence)
-    }
 
-    private func moveEventSocket(to selected: SavedConnection, run: UUID) async throws {
-        try await ConnectionRouteHandoff.move(clock: ContinuousClock(), open: {
-            try await self.openEventSocket(selected, run: run)
-        }, firstFrame: { candidate in
-            // An idle host sends no initial event data. Its first Pong confirms
-            // the subscribed stream is alive; queued data stays for replay.
-            try await candidate.confirmAlive()
-            return nil
-        }, commit: { candidate, data in
-            guard self.generation == run, !Task.isCancelled, self.foreground, !self.accessEnded, !self.sessionLapsed,
-                  self.refusedStreamSession != selected.credential.sessionToken, let latest = self.connection,
-                  latest.credential.hostInstallationId == selected.credential.hostInstallationId,
-                  latest.credential.deviceId == selected.credential.deviceId,
-                  latest.credential.sessionToken == selected.credential.sessionToken else { throw CancellationError() }
-            let updated = try latest.usingRoute(origin: selected.origin)
-            if let data {
-                let frame = try ReplayEvent.frame(data)
-                try self.applyFrame(frame.events, batched: frame.batched, run: run)
-            }
-            try self.saveConnection(updated)
-            let old = self.socket
-            self.socket = candidate
-            self.connection = updated
-            self.streamOwner = (run, updated)
-            self.streamConfirmedAt = nil
-            self.confirmStreamActivity(candidate, run: run)
-            old?.close()
-        }, close: { $0.close() })
-        if let socket { try? await acknowledgeEvents(socket) }
-    }
 
     #if WONDER_DIAGNOSTICS
-    /// Unit fixtures: `stream` stands in for the computer's live stream and
-    /// replacements open through `open`, so a stream handoff runs without a socket.
-    func installDiagnosticEventStream(_ stream: any LiveEventStream,
-                                      open: @escaping @MainActor (SavedConnection) async throws -> any LiveEventStream) {
-        foreground = true
-        socket = stream
-        if let saved = connection { streamOwner = (generation, saved) }
-        streamConfirmedAt = .now
-        diagnosticEventStreamOpener = open
-    }
 
-    /// Unit fixtures: runs the live-stream loop at `hostEpoch`, opening its
-    /// streams through `open`.
-    func startDiagnosticReplay(hostEpoch: String,
-                               open: @escaping @MainActor (SavedConnection) async throws -> any LiveEventStream) {
-        foreground = true
-        diagnosticReplayEnabled = true
-        diagnosticEventStreamOpener = open
-        projection.hostEpoch = hostEpoch
-        startReplay()
-    }
     #endif
 
     private func startReplay() {
-        // The demo has no event socket; its replies stream from `startDemoReply`.
+        // The demo computer is always in reach: there is nothing to recover.
         guard !isDemo else { return }
         #if WONDER_DIAGNOSTICS
         guard diagnosticReplayEnabled else { return }
@@ -7906,95 +7633,28 @@ private enum MergeStateReply: Decodable, Sendable {
             guard let self else { return }
             defer {
                 if self.generation == run {
-                    self.socket?.close(); self.socket = nil
                     self.replay = nil
                 }
             }
             while !Task.isCancelled && self.generation == run && self.foreground && !self.accessEnded {
                 do {
-                    if self.socket == nil {
-                        await self.check()
-                        guard run == self.generation, !Task.isCancelled, self.foreground,
-                              let saved = self.connection, !self.accessEnded else { return }
-                        // The check already tried every way in.
-                        guard self.macConnected == true else { throw ConnectionRecoveryMiss() }
-                        if self.projection.hostEpoch.isEmpty { try await self.resnapshot(saved, run: run) }
-                        let opened = try await self.openEventSocket(saved, run: run)
-                        // The route or the session changed while it opened: a
-                        // stream on a renewed-away session ends with the old
-                        // session, so open again with the current one.
-                        guard self.connection?.origin == saved.origin,
-                              self.connection?.credential.sessionToken == saved.credential.sessionToken else {
-                            opened.close()
-                            continue
-                        }
-                        // A stream that opens after misses may have skipped a reply that
-                        // finished meanwhile (no event for it is guaranteed to replay).
-                        let recovered = self.recovery.failures > 0
-                        self.socket = opened
-                        self.streamOwner = (run, saved)
-                        self.streamConfirmedAt = nil
+                    await self.check()
+                    guard run == self.generation, !Task.isCancelled, self.foreground,
+                          let saved = self.connection, !self.accessEnded else { return }
+                    // The check already tried every way in.
+                    guard self.macConnected == true else { throw ConnectionRecoveryMiss() }
+                    await self.prepare(saved)
+                    if await self.t3Switch(saved) {
+                        guard run == self.generation, !Task.isCancelled, self.foreground else { return }
                         self.recovery.succeeded()
-                        if recovered { self.catchUpOpenChat(run: run) }
-                        Task { await PushNotifications.shared.refreshMacDialogs(host: saved.credential.hostInstallationId) }
+                        self.t3?.start()
+                        return
                     }
-                    guard let active = self.socket else { continue }
-                    do {
-                        // A quiet stream is checked, and closed when the computer stops answering.
-                        let data = try await ConnectionLiveness.receive(clock: ContinuousClock(),
-                            receive: { try await ConnectionModel.receiveEventFrame(active) },
-                            confirmAlive: {
-                                try await active.confirmAlive()
-                                guard await self.confirmStreamActivity(active, run: run) else { throw CancellationError() }
-                            }, close: { await active.abandon() })
-                        guard run == self.generation, !Task.isCancelled else { return }
-                        // The replacement is live. Its subscription uses the
-                        // shared cursor, which rejects overlapping events.
-                        guard active === self.socket else { continue }
-                        guard self.currentStreamEligible else {
-                            active.close(); self.socket = nil
-                            continue
-                        }
-                        #if WONDER_DIAGNOSTICS
-                        let applyStart = ProcessInfo.processInfo.systemUptime
-                        #endif
-                        let frame = try ReplayEvent.frame(data)
-                        let previousSequence = self.projection.lastSequence
-                        do { try self.applyFrame(frame.events, batched: frame.batched, run: run) }
-                        catch ReadFailure.resync {
-                            active.close(); self.socket = nil
-                            if let saved = self.connection { try await self.resnapshot(saved, run: run) }
-                            continue
-                        }
-                        #if WONDER_DIAGNOSTICS
-                        DiagnosticJournal.shared.record(DiagnosticEvent(operation: "replay.apply", durationMs: (ProcessInfo.processInfo.systemUptime - applyStart) * 1000, bytes: UInt64(data.count)))
-                        #endif
-                        if self.projection.lastSequence > previousSequence {
-                            self.confirmStreamActivity(active, run: run)
-                        }
-                        try await self.acknowledgeEvents(active)
-                    } catch ReadFailure.resync where active === self.socket {
-                        // The relay's subscription ended: its cursor can't be replayed.
-                        active.close(); self.socket = nil
-                        if let saved = self.connection { try await self.resnapshot(saved, run: run) }
-                        continue
-                    } catch {
-                        // Closing the superseded socket wakes its pending receive;
-                        // that is a successful handoff, not a connection failure.
-                        if active !== self.socket { continue }
-                        active.close(); self.socket = nil
-                        throw error
-                    }
+                    // An older Cupola is told on the update screen; its "Check again" asks again.
+                    if HostUpdateRegistry.shared.older(saved.credential.hostInstallationId) { self.recovery.succeeded(); return }
+                    throw ConnectionRecoveryMiss()
                 } catch {
                     if Task.isCancelled || run != self.generation { return }
-                    if !(error is ConnectionRecoveryMiss) {
-                        let failedOrigin = self.connection?.origin
-                        let kind = self.failureKind(error)
-                        self.readFailed(error, run: run, origin: failedOrigin)
-                        // Only an address that stopped answering is left for
-                        // another way in; an ended session renews on this one.
-                        if kind == .route { _ = await self.recheckRoutes(excluding: failedOrigin) }
-                    }
                     guard run == self.generation, !self.accessEnded else { return }
                     self.recovery.failed()
                     guard await self.recovery.waitUntilDue(), run == self.generation else { return }
@@ -8004,39 +7664,12 @@ private enum MergeStateReply: Decodable, Sendable {
         }
     }
 
-    private func resnapshot(_ saved: SavedConnection, run: UUID) async throws {
-        struct Checkpoint: Decodable, Sendable { let hostEpoch: String; let lastSequence: UInt64; let hostInstallationId: String }
-        let head: Checkpoint = try await api.request("/api/v1/sync/checkpoint", origin: saved.origin, credential: saved.credential)
-        guard run == generation else { throw CancellationError() }
-        guard head.hostInstallationId == saved.credential.hostInstallationId else { throw PairingFailure.wrongHost }
-        var next = projection
-        next.hostEpoch = head.hostEpoch
-        next.lastSequence = head.lastSequence
-        next.invalidatedThrough = nil
-        liveLog = LiveEventLog()
-        next.invalidateAll()
-        // Commit invalidations and head together; all stale scopes stay marked
-        // until a successful authoritative read replaces them.
-        try commit(next, publishing: [])
-        try await refreshList(saved, run: run)
-        // Approvals retired or raised across the gap are not in the journal we just discarded.
-        await loadAttention(afterCurrentRead: true)
-        if let chat = visibleChat {
-            await refreshConversation(chat, afterCurrentRead: true)
-            await loadAsyncQuestions(chat)
-            if isProject(chat) { try? await loadQueue(chat) }
-        }
-    }
 
     /// Applies one socket frame. Streamed text and items for a current
     /// snapshot apply in place (one publish per frame; the host sends at most
     /// ~20 a second); anything else marks its scope stale for the coalesced
     /// authoritative read. Throws `ReadFailure.resync` on a gap or epoch change.
     #if WONDER_DIAGNOSTICS
-    func diagnosticConsumeRefreshEvents(_ events: [ReplayEvent], startingAt snapshot: ConversationSnapshot? = nil) throws {
-        if let snapshot { projection.install(snapshot) }
-        try applyFrame(events, batched: true, run: generation)
-    }
     #endif
 
     /// Completed replies from the live stream; a catch-up replay of old
@@ -8117,7 +7750,6 @@ private enum MergeStateReply: Decodable, Sendable {
                 outcome = event.conversationId != nil || !event.event.isHostRuntimeNotice ? .invalidated(event.conversationId) : .skipped
             }
             guard unseen else { continue }
-            if let id = event.conversationId, workingSnapshots.contains(id) { workTouched[id] = .now }
             #if WONDER_DIAGNOSTICS
             if let id = event.conversationId, LatencyHops.sendArmed.contains(id) {
                 LatencyHops.mark("live.event", id, "type=\(event.event.type) category=\(event.event.category ?? "-")")
@@ -8184,7 +7816,6 @@ private enum MergeStateReply: Decodable, Sendable {
             else { workingSnapshots.remove(id) }
         }
         if hasSnapshotWork != !workingSnapshots.isEmpty { hasSnapshotWork = !workingSnapshots.isEmpty }
-        armWorkWatchdog()
         setIfChanged(\.cachedConversationIds, projection.dirty)
     }
 
@@ -8212,63 +7843,6 @@ private enum MergeStateReply: Decodable, Sendable {
         }
     }
 
-    private var demoStreamingTurns: Set<String> = []
-    /// The demo's scripted reply to a message sent (or a request answered) on the
-    /// phone. It arrives as a batching Mac sends one, through the same frame path
-    /// as the event socket: a tool step that starts and finishes, then the text in
-    /// parts, then the completed text. The demo computer then reports the turn as
-    /// finished, and an authoritative read settles it. Nothing leaves the phone.
-    private func startDemoReply(_ chat: ChatSummary) {
-        guard isDemo, let turn = projection.snapshots[chat.id]?.thread.turns?.last(where: \.isInProgress)?.id,
-              let script = DemoServer.shared.pendingScript(conversation: chat.id, turn: turn),
-              demoStreamingTurns.insert(turn).inserted else { return }
-        let run = generation
-        Task { [weak self] in
-            var finished = false
-            defer { if !finished { self?.demoStreamingTurns.remove(turn) } }
-            let reply = turn + "-reply", command = turn + "-command"
-            func item(_ id: String, _ type: String, _ state: String, _ fields: [String: Any]) -> EventBody {
-                var item = fields; item["id"] = id; item["type"] = type
-                let detail: [String: Any] = ["turnId": turn, "itemId": id, "state": state, "lifecycleAuthority": 2,
-                                             "itemType": type, "item": item]
-                let data = (try? JSONSerialization.data(withJSONObject: detail)) ?? Data()
-                return EventBody(type: "activity", category: "thread_item_upsert", state: "updated", detail: String(decoding: data, as: UTF8.self))
-            }
-            var steps: [(Duration, [(EventBody, String?)])] = []
-            if let line = script.command {
-                steps.append((.milliseconds(500), [(item(command, "commandExecution", "started", ["command": line, "status": "inProgress"]), command)]))
-                steps.append((.milliseconds(900), [(item(command, "commandExecution", "completed", ["command": line, "status": "completed", "exitCode": 0]), command)]))
-            }
-            steps.append((.milliseconds(400), [(item(reply, "agentMessage", "started", ["status": "inProgress"]), reply)]))
-            for part in script.parts {
-                steps.append((.milliseconds(260), [
-                    (EventBody(type: "activity", category: "projection_changed", state: "updated", detail: #"{"resource":"assistant_messages","change":"update"}"#), reply),
-                    (EventBody(type: "assistant_delta", text: part), reply)]))
-            }
-            steps.append((.milliseconds(300), [(EventBody(type: "assistant_completed", text: script.text), reply)]))
-            for (delay, bodies) in steps {
-                try? await Task.sleep(for: delay)
-                guard let self, run == self.generation, !Task.isCancelled else { return }
-                // Stopped from the phone: the demo computer already ended the turn.
-                guard DemoServer.shared.pendingScript(conversation: chat.id, turn: turn) != nil else { break }
-                let base = self.projection.lastSequence, epoch = self.projection.hostEpoch
-                let now = ISO8601DateFormatter().string(from: Date())
-                let frame = bodies.enumerated().map { index, entry in
-                    ReplayEvent(eventId: "demo-\(base + UInt64(index) + 1)", hostEpoch: epoch, sequence: base + UInt64(index) + 1,
-                                occurredAt: now, conversationId: chat.id, event: entry.0, turnId: turn, itemId: entry.1)
-                }
-                do { try self.applyFrame(frame, batched: true, run: run) } catch { return }
-            }
-            guard let self, run == self.generation else { return }
-            finished = true
-            DemoServer.shared.finish(conversation: chat.id, turn: turn)
-            DemoServer.shared.advance(to: self.projection.lastSequence)
-            await self.refreshConversation(chat)
-            self.demoStreamingTurns.remove(turn)
-            await self.projects.refresh()
-        }
-    }
-
     #if WONDER_DIAGNOSTICS
     /// The visible checkpoints are published only after the real model has
     /// committed the expected address. The receipt names addresses privately;
@@ -8289,7 +7863,7 @@ private enum MergeStateReply: Decodable, Sendable {
                 let passed = succeeded && self.generation == run && self.macConnected == true && self.connection?.origin == expected
                 stages.append(["stage": stage, "passed": passed, "origin": self.connection?.origin ?? "",
                     "connected": self.macConnected == true, "sequence": self.projection.lastSequence,
-                    "realSocket": self.socket != nil])
+                    "realSocket": self.t3Live])
                 try JSONSerialization.data(withJSONObject: stages, options: [.prettyPrinted, .sortedKeys]).write(to: receipt, options: .atomic)
                 guard passed else { throw URLError(.cannotConnectToHost) }
                 self.diagnosticRouteCheckpoint = "Synthetic fixture · " + stage
@@ -8332,103 +7906,19 @@ private enum MergeStateReply: Decodable, Sendable {
         }
     }
 
-    private var diagnosticReasoningStarted = false
-    /// Offline event-socket fixture. Both phases wait for the scenario, so no
-    /// assertion depends on catching a short-lived streaming state.
-    private func startDiagnosticReasoningStream(_ chat: ChatSummary) {
-        guard DiagnosticSubagentFixture.streamReasoningFixture, !diagnosticReasoningStarted,
-              chat.id == DiagnosticSubagentFixture.parentID else { return }
-        diagnosticReasoningStarted = true
-        let run = generation
-        Task { [weak self] in
-            for finished in [false, true] {
-                let signal = finished ? "reasoning-finish" : "reasoning-text"
-                while !DiagnosticSubagentFixture.signalled(signal) {
-                    do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-                    guard let self, run == self.generation else { return }
-                }
-                guard let self, !Task.isCancelled, run == self.generation else { return }
-                let base = self.projection.lastSequence, epoch = self.projection.hostEpoch
-                let state = finished ? "completed" : "started"
-                let marker = finished ? "The streamed reasoning finished." : "The streamed reasoning update arrived."
-                // Deliberately no summary: older hosts can send just display text.
-                let thought = #"{"turnId":"thinking-turn","itemId":"measured-thinking","itemType":"reasoning","state":"\#(state)","lifecycleAuthority":2,"text":"Streamed private thinking must stay hidden.","item":{"id":"measured-thinking","type":"reasoning","status":"\#(finished ? "completed" : "inProgress")"}}"#
-                let reply = #"{"turnId":"thinking-turn","itemId":"stream-marker","itemType":"agentMessage","state":"completed","lifecycleAuthority":2,"text":"\#(marker)","item":{"id":"stream-marker","type":"agentMessage","status":"completed"}}"#
-                let events = [thought, reply].enumerated().map { index, detail in
-                    ReplayEvent(eventId: "reasoning-\(base + UInt64(index) + 1)", hostEpoch: epoch,
-                                sequence: base + UInt64(index) + 1,
-                                occurredAt: String(Int64(Date().timeIntervalSince1970 * 1000)), conversationId: chat.id,
-                                event: EventBody(type: "activity", category: "thread_item_upsert", state: "updated", detail: detail),
-                                turnId: "thinking-turn", itemId: index == 0 ? "measured-thinking" : "stream-marker")
-                }
-                do { try self.applyFrame(events, batched: true, run: run) } catch { return }
-            }
-        }
-    }
 
     private var diagnosticReachabilityTask: Task<Void, Never>?
     private var diagnosticReachabilityStartSequence: UInt64?
     private var diagnosticProbeRecovered = false
-    var diagnosticReachabilityState: [String: Any] {
-        ["connected": macConnected.map { $0 as Any } ?? NSNull(),
-         "streamOpen": eventStreamLive, "receivingUpdates": composerReceivesUpdates,
-         "advanced": diagnosticReachabilityStartSequence.map { projection.lastSequence > $0 } ?? false,
-         "outboxCount": composers.values.reduce(0) { $0 + ($1.outbox?.count ?? 0) },
-         "probeRecovered": diagnosticProbeRecovered]
-    }
-
-    /// One failed auxiliary probe and a still-delivering event stream. The
-    /// scenario holds HTTP acceptance until probe-back; no real host is used.
-    private func startDiagnosticReachabilityStream(_ chat: ChatSummary) {
-        guard DiagnosticSubagentFixture.liveReachabilityFixture, diagnosticReachabilityTask == nil,
-              let turn = projection.snapshots[chat.id]?.thread.turns?.last(where: \.isInProgress)?.id else { return }
-        let stream = DiagnosticReachabilityEventStream(), run = generation
-        diagnosticReachabilityStartSequence = projection.lastSequence
-        startDiagnosticReplay(hostEpoch: projection.hostEpoch) { _ in stream }
-        diagnosticReachabilityTask = Task { [weak self] in
-            do {
-                while !DiagnosticSubagentFixture.signalled("probe-fails") { try await Task.sleep(for: .milliseconds(100)) }
-                guard let self, run == self.generation, !Task.isCancelled else { return }
-                await self.check()
-                while !DiagnosticSubagentFixture.signalled("stream-alive") { try await Task.sleep(for: .milliseconds(100)) }
-                var first = true, text = ""
-                repeat {
-                    guard run == self.generation, !Task.isCancelled else { return }
-                    let base = self.projection.lastSequence, item = "reachability-live-reply"
-                    var bodies: [EventBody] = []
-                    if first {
-                        bodies.append(EventBody(type: "activity", category: "thread_item_upsert", state: "updated",
-                            detail: #"{"turnId":"\#(turn)","itemId":"\#(item)","state":"started","lifecycleAuthority":2,"itemType":"agentMessage","item":{"id":"\#(item)","type":"agentMessage","status":"inProgress"}}"#))
-                    }
-                    bodies.append(EventBody(type: "activity", category: "projection_changed", state: "updated",
-                        detail: #"{"resource":"assistant_messages","change":"update"}"#))
-                    let delta = first ? "The stream is still arriving. " : "More live updates. "
-                    text += delta
-                    bodies.append(EventBody(type: "assistant_delta", text: delta))
-                    let events = bodies.enumerated().map { offset, body in
-                        ReplayEvent(eventId: "reachability-\(base + UInt64(offset) + 1)", hostEpoch: self.projection.hostEpoch,
-                            sequence: base + UInt64(offset) + 1, occurredAt: "2000", conversationId: chat.id,
-                            event: body, turnId: turn, itemId: item)
-                    }
-                    DiagnosticSubagentFixture.recordReachability(text: text, sequence: base + UInt64(bodies.count))
-                    stream.yield(try JSONEncoder().encode(events))
-                    first = false
-                    try await Task.sleep(for: .seconds(1))
-                    if DiagnosticSubagentFixture.signalled("probe-back"), !self.diagnosticProbeRecovered {
-                        await self.check()
-                        self.diagnosticProbeRecovered = self.macConnected == true
-                    }
-                } while !Task.isCancelled
-            } catch { stream.close() }
-        }
-    }
-
     private var diagnosticHostDownStarted = false
     /// `-diagnostics-host-down`: a moment after the fixture chat is on screen (with
     /// `-diagnostics-host-down-early`, as it starts to open), Cupola stops on the synthetic
     /// computer and the app notices at its next check, as it would on its own.
     func diagnosticChatShown() {
         if !DiagnosticSubagentFixture.hostDownEarly { startDiagnosticHostDown() }
+    }
+    func diagnosticChatOpening() {
+        if DiagnosticSubagentFixture.hostDownEarly { startDiagnosticHostDown() }
     }
     private func startDiagnosticHostDown() {
         guard DiagnosticSubagentFixture.hostDownFixture, !diagnosticHostDownStarted else { return }
@@ -8439,321 +7929,34 @@ private enum MergeStateReply: Decodable, Sendable {
             try? await Task.sleep(for: .seconds(delay))
             guard let self, run == self.generation, !Task.isCancelled else { return }
             DiagnosticSubagentFixture.stopHost()
+            DiagnosticT3Fixture.computerStopped()
             await self.check(renew: true)
         }
     }
 
-    private var diagnosticStreamStarted = false
-    /// `-diagnostics-stream-reply`: once the open fixture chat has loaded, a
-    /// reply streams into its running turn as a batching host sends it (an
-    /// item start, then a text change and its delta every second, then the
-    /// completed text), through the same frame path as the event socket. The
-    /// last part waits for `wonderctl signal stream`, so the scenario sees the
-    /// reply still streaming however slow the simulator is. The fixture's HTTP
-    /// history never contains this reply.
-    private func startDiagnosticStream(_ chat: ChatSummary) {
-        startDiagnosticReasoningStream(chat)
-        startDiagnosticReachabilityStream(chat)
-        if DiagnosticSubagentFixture.hostDownEarly { startDiagnosticHostDown() }
-        guard DiagnosticSubagentFixture.streamReplyFixture, !diagnosticStreamStarted,
-              let turn = projection.snapshots[chat.id]?.thread.turns?.last(where: \.isInProgress)?.id else { return }
-        diagnosticStreamStarted = true
-        let run = generation
-        Task { [weak self] in
-            let item = "live-stream-reply"
-            let longMarkdown = ProcessInfo.processInfo.arguments.contains("-diagnostics-stream-long-markdown")
-            let parts = longMarkdown ? DiagnosticSubagentFixture.longMarkdownStream
-                : DiagnosticSubagentFixture.appStoreFixture
-                ? ["## Fix intermittent sign-out after wake\n\n", "**Problem:** after the app wakes, ", "concurrent requests could each refresh ", "an expired token. The losing refresh ", "used a revoked token, and the server ", "signed the user out.\n\n", "**Fix:** `TokenRefresher` is an actor ", "that runs one refresh at a time; ", "other requests await its result.\n\n", "**Tests:** "]
-                : ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"]
-            var text = ""
-            for index in 0...(parts.count + 1) {
-                try? await Task.sleep(for: longMarkdown ? .milliseconds(300) : .seconds(1))
-                while index == 1, DiagnosticSubagentFixture.sendHeldFixture,
-                      !DiagnosticSubagentFixture.signalled("first-token") {
-                    try? await Task.sleep(for: .milliseconds(100))
-                    guard let self, !Task.isCancelled, run == self.generation else { return }
-                }
-                while index == parts.count, !DiagnosticSubagentFixture.signalled("stream") {
-                    try? await Task.sleep(for: .milliseconds(100))
-                    guard let self, run == self.generation else { return }
-                }
-                guard let self, run == self.generation else { return }
-                let base = self.projection.lastSequence, epoch = self.projection.hostEpoch
-                func event(_ offset: UInt64, _ body: EventBody) -> ReplayEvent {
-                    ReplayEvent(eventId: "stream-\(base + offset)", hostEpoch: epoch, sequence: base + offset,
-                                occurredAt: ISO8601DateFormatter().string(from: Date()), conversationId: chat.id, event: body, turnId: turn, itemId: item)
-                }
-                let frame: [ReplayEvent]
-                if index == 0 {
-                    let detail = #"{"turnId":"\#(turn)","itemId":"\#(item)","state":"started","lifecycleAuthority":2,"itemType":"agentMessage","item":{"id":"\#(item)","type":"agentMessage","status":"inProgress"}}"#
-                    frame = [event(1, EventBody(type: "activity", category: "thread_item_upsert", state: "updated", detail: detail))]
-                } else if index <= parts.count {
-                    let delta = DiagnosticSubagentFixture.appStoreFixture || longMarkdown ? parts[index - 1] : "Streaming reply, part \(parts[index - 1]). "
-                    text += delta
-                    frame = [event(1, EventBody(type: "activity", category: "projection_changed", state: "updated", detail: #"{"resource":"assistant_messages","change":"update"}"#)),
-                             event(2, EventBody(type: "assistant_delta", text: delta))]
-                        + (DiagnosticSubagentFixture.largeHistoryFixture ? [ReplayEvent(eventId: "stream-tool-\(base + 3)", hostEpoch: epoch, sequence: base + 3,
-                            occurredAt: ISO8601DateFormatter().string(from: Date()), conversationId: chat.id,
-                            event: EventBody(type: "activity", category: "thread_item_upsert", state: "updated",
-                                detail: #"{"turnId":"\#(turn)","itemId":"live-tool-\#(index)","state":"completed","lifecycleAuthority":2,"itemType":"commandExecution","item":{"id":"live-tool-\#(index)","type":"commandExecution","status":"completed","command":"/bin/zsh -lc 'swift test --filter Part\#(index)'","exitCode":0}}"#),
-                            turnId: turn, itemId: "live-tool-\(index)")] : [])
-                } else {
-                    // A host ends every item of the turn; the send-running fixture's earlier reply is still
-                    // "streaming" and would keep the header on "Writing reply" after the last part.
-                    func finished(_ id: String, _ text: String) -> EventBody {
-                        EventBody(type: "activity", category: "thread_item_upsert", state: "updated",
-                                  detail: #"{"turnId":"\#(turn)","itemId":"\#(id)","state":"completed","lifecycleAuthority":2,"itemType":"agentMessage","item":{"id":"\#(id)","type":"agentMessage","status":"completed","text":"\#(text)"}}"#)
-                    }
-                    let full = text.trimmingCharacters(in: .whitespaces)
-                    frame = [event(1, EventBody(type: "assistant_completed", text: full)),
-                             event(2, finished(item, full)),
-                             event(3, finished("send-earlier-reply", "Drafting the release notes."))]
-                }
-                do { try self.applyFrame(frame, batched: true, run: run) } catch { return }
-            }
-        }
+    var diagnosticReachabilityState: [String: Any] {
+        ["connected": macConnected.map { $0 as Any } ?? NSNull(),
+         "streamOpen": t3Live, "receivingUpdates": composerReceivesUpdates,
+         "advanced": diagnosticReachabilityStartSequence.map { projection.lastSequence > $0 } ?? false,
+         "outboxCount": composers.values.reduce(0) { $0 + ($1.outbox?.count ?? 0) },
+         "probeRecovered": diagnosticProbeRecovered]
     }
+
+
+    /// `-diagnostics-host-down`: a moment after the fixture chat is on screen (with
+    /// `-diagnostics-host-down-early`, as it starts to open), Cupola stops on the synthetic
+    /// computer and the app notices at its next check, as it would on its own.
+
     #endif
 
     #if WONDER_DIAGNOSTICS
-    private var diagnosticBannerStarted = false
-    /// `-diagnostics-in-app-banner`: while the fixture Project thread is open, the
-    /// "Weekend plans" chat finishes a reply (2 s), the open chat itself finishes
-    /// one (3 s, which must not raise a banner) and then "Release checklist"
-    /// asks for permission (4.5 s). All arrive as live frames, as the event socket delivers them.
-    private func startDiagnosticBanner(_ chat: ChatSummary) {
-        guard DiagnosticSubagentFixture.inAppBannerFixture, chat.id == DiagnosticSubagentFixture.parentID, !diagnosticBannerStarted else { return }
-        diagnosticBannerStarted = true
-        let run = generation, other = DiagnosticSubagentFixture.bannerChatID
-        // `-diagnostics-banner-wait`: the live-feed voice scenario starts voice first,
-        // then `signal banner-start` runs the events and `signal voice-live-question`
-        // makes the open chat ask a question.
-        let held = ProcessInfo.processInfo.arguments.contains("-diagnostics-banner-wait")
-        Task { [weak self] in
-            while held && !DiagnosticSubagentFixture.signalled("banner-start") {
-                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-            }
-            // A reply's events name its item, as the host's do: an open chat renders
-            // a completed reply only by its turn and item.
-            @MainActor func frame(_ bodies: [EventBody], on model: ConnectionModel, in conversation: String) -> [ReplayEvent] {
-                let base = model.projection.lastSequence, now = ISO8601DateFormatter().string(from: Date())
-                return bodies.enumerated().map { index, body in
-                    ReplayEvent(eventId: "banner-\(base + UInt64(index) + 1)", hostEpoch: model.projection.hostEpoch, sequence: base + UInt64(index) + 1,
-                                occurredAt: now, conversationId: conversation, event: body, turnId: DiagnosticSubagentFixture.bannerTurnID,
-                                itemId: DiagnosticSubagentFixture.bannerReplyItemID, messageId: "fixture-banner-message")
-                }
-            }
-            try? await Task.sleep(for: .seconds(2))
-            guard let self, run == self.generation else { return }
-            try? self.applyFrame(frame([EventBody(type: "assistant_completed", text: DiagnosticSubagentFixture.bannerReply),
-                                        EventBody(type: "message_state", state: "completed")], on: self, in: other), batched: true, run: run)
-            await self.loadAttention()
-            try? await Task.sleep(for: .seconds(1))
-            guard run == self.generation else { return }
-            DiagnosticSubagentFixture.markBannerOpenChatReply()
-            try? self.applyFrame(frame([EventBody(type: "assistant_completed", text: DiagnosticSubagentFixture.bannerOpenChatReply),
-                                        EventBody(type: "message_state", state: "completed")], on: self, in: DiagnosticSubagentFixture.parentID), batched: true, run: run)
-            try? await Task.sleep(for: .seconds(1.5))
-            guard run == self.generation else { return }
-            DiagnosticSubagentFixture.markBannerApproval()
-            try? self.applyFrame(frame([EventBody(type: "approval_opened")], on: self, in: DiagnosticSubagentFixture.bannerApprovalChatID), batched: true, run: run)
-            await self.loadAttention()
-            guard held else { return }
-            while !DiagnosticSubagentFixture.signalled("voice-live-question") {
-                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-            }
-            guard run == self.generation else { return }
-            try? self.applyFrame(frame([EventBody(type: "approval_opened")], on: self, in: DiagnosticSubagentFixture.parentID), batched: true, run: run)
-            await self.loadAttention()
-        }
-    }
 
-    private var diagnosticIdleTaskStarted = false
-    private func startDiagnosticIdleTaskCompletion(_ chat: ChatSummary) {
-        guard DiagnosticSubagentFixture.taskFinishesIdleFixture, !diagnosticIdleTaskStarted else { return }
-        diagnosticIdleTaskStarted = true
-        let run = generation
-        Task { [weak self] in
-            while !DiagnosticSubagentFixture.idleTaskFinished {
-                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-                guard let self, run == self.generation else { return }
-            }
-            guard let self, run == self.generation, !Task.isCancelled else { return }
-            let category = ProcessInfo.processInfo.arguments.contains("-diagnostics-task-finish-status") ? "native_status" : "native_history"
-            let event = ReplayEvent(eventId: "idle-task-completed", hostEpoch: self.projection.hostEpoch,
-                sequence: self.projection.lastSequence + 1, occurredAt: ISO8601DateFormatter().string(from: Date()),
-                conversationId: chat.id, event: EventBody(type: "activity", category: category, state: "changed"),
-                turnId: nil, itemId: nil)
-            try? self.applyFrame([event], batched: true, run: run)
-        }
-    }
-    private var diagnosticMacWakeStarted = false
-    private var diagnosticMacArchiveStarted = false
-    /// `-diagnostics-mac-archive`: on `wonderctl signal mac-archive` a thread
-    /// is archived on the computer, and the host's `native_status` event
-    /// arrives through the frame path, well before the 30 s refresh.
-    private func startDiagnosticMacArchive() {
-        guard DiagnosticSubagentFixture.macArchiveFixture, !diagnosticMacArchiveStarted else { return }
-        diagnosticMacArchiveStarted = true
-        Task { [weak self] in
-            while !DiagnosticSubagentFixture.signalled("mac-archive") { try? await Task.sleep(for: .milliseconds(100)) }
-            guard let self else { return }
-            DiagnosticSubagentFixture.markMacArchived()
-            let status = ReplayEvent(eventId: "mac-archive", hostEpoch: self.projection.hostEpoch, sequence: self.projection.lastSequence + 1,
-                                     occurredAt: ISO8601DateFormatter().string(from: Date()), conversationId: nil,
-                                     event: EventBody(type: "activity", category: "native_status", state: "changed"), turnId: nil, itemId: nil)
-            try? self.applyFrame([status], batched: true, run: self.generation)
-        }
-    }
-    private var diagnosticMacWaitingStarted = false
-    /// `-diagnostics-mac-waiting`: on `wonderctl signal mac-waiting` the
-    /// fixture's Claude thread waits on the Mac, and the host's `native_status`
-    /// event arrives through the frame path, well before the 30 s refresh.
-    private func startDiagnosticMacWaiting() {
-        guard DiagnosticSubagentFixture.macWaitingFixture, !diagnosticMacWaitingStarted else { return }
-        diagnosticMacWaitingStarted = true
-        Task { [weak self] in
-            while !DiagnosticSubagentFixture.signalled("mac-waiting") { try? await Task.sleep(for: .milliseconds(100)) }
-            guard let self else { return }
-            DiagnosticSubagentFixture.markMacWaiting()
-            let status = ReplayEvent(eventId: "mac-waiting", hostEpoch: self.projection.hostEpoch, sequence: self.projection.lastSequence + 1,
-                                     occurredAt: ISO8601DateFormatter().string(from: Date()), conversationId: "mac-waiting-chat",
-                                     event: EventBody(type: "activity", category: "native_status", state: "changed"), turnId: nil, itemId: nil)
-            try? self.applyFrame([status], batched: true, run: self.generation)
-            guard DiagnosticSubagentFixture.macPermissionFixture else { return }
-            let run = self.generation
-            var previous: Int?
-            while run == self.generation && !Task.isCancelled {
-                let count = DiagnosticSubagentFixture.signalled("mac-permission-closed") ? 0
-                    : DiagnosticSubagentFixture.signalled("mac-dialog-one") ? 1
-                    : DiagnosticSubagentFixture.signalled("mac-dialog-three") ? 3 : 2
-                if count != previous {
-                    let event = ReplayEvent(eventId: UUID().uuidString, hostEpoch: self.projection.hostEpoch,
-                        sequence: self.projection.lastSequence + 1, occurredAt: ISO8601DateFormatter().string(from: Date()),
-                        conversationId: nil, event: EventBody(type: "activity", category: "mac_dialogs", state: "changed",
-                            detail: "{\"count\":\(count)}"), turnId: nil, itemId: nil)
-                    try? self.applyFrame([event], batched: true, run: run)
-                    previous = count
-                }
-                if count == 0 { break }
-                try? await Task.sleep(for: .milliseconds(100))
-            }
-            guard run == self.generation, !Task.isCancelled else { return }
-            let closed = ReplayEvent(eventId: "mac-permission-closed", hostEpoch: self.projection.hostEpoch, sequence: self.projection.lastSequence + 1,
-                                     occurredAt: ISO8601DateFormatter().string(from: Date()), conversationId: "mac-waiting-chat",
-                                     event: EventBody(type: "activity", category: "native_status", state: "changed"), turnId: nil, itemId: nil)
-            try? self.applyFrame([closed], batched: true, run: self.generation)
-        }
-    }
-    /// `-diagnostics-mac-wake`: 1.5 s after the fixture chat opens and reloads,
-    /// another app on the Mac writes a reply (the fixture's history now has it)
-    /// and the host's `native_history` wake-up arrives through the frame path.
-    /// The chat's activity check runs every 5 s otherwise.
-    private func startDiagnosticMacWake(_ chat: ChatSummary) {
-        guard DiagnosticSubagentFixture.macWakeFixture, !diagnosticMacWakeStarted else { return }
-        diagnosticMacWakeStarted = true
-        let run = generation
-        Task { [weak self] in
-            // Once the chat is on screen and its opening history check (and any reload) is done.
-            while let self, run == self.generation,
-                  self.visibleChat?.id != chat.id || !self.diagnosticOpenHistoryChecked.contains(chat.id) || self.nativeHistoryRefreshing.contains(chat.id) {
-                try? await Task.sleep(for: .milliseconds(100))
-            }
-            try? await Task.sleep(for: .seconds(1.5))
-            guard let self, run == self.generation else { return }
-            DiagnosticSubagentFixture.markMacWrote()
-            let wake = ReplayEvent(eventId: "mac-wake", hostEpoch: self.projection.hostEpoch, sequence: self.projection.lastSequence + 1,
-                                   occurredAt: ISO8601DateFormatter().string(from: Date()), conversationId: chat.id,
-                                   event: EventBody(type: "activity", category: "native_history", state: "changed"), turnId: nil, itemId: nil)
-            try? self.applyFrame([wake], batched: true, run: run)
-        }
-    }
     #endif
 
     // MARK: Working watchdog
-    //
-    // "Working" has sources a missed event can leave stuck: a history whose
-    // newest turn stayed in progress (a dropped turn end, a chat nobody is
-    // looking at whose events only marked it stale) and a Chats row read before
-    // the thread ended. While any shows work, this one loop re-reads what has
-    // been quiet for an interval and the rows that still show work, so every
-    // surface converges on the Mac's answer within about two intervals.
-    static let workWatchdogInterval: Duration = .seconds(10)
-    /// Reads per tick: the watchdog is a low-priority backstop, not a refresh storm.
-    static let workWatchdogReadsPerTick = 3
-    private var workWatchdog: Task<Void, Never>?
-    private var workWatchdogRun: UUID?
-    /// When each working chat's history last heard from the Mac (an event or a read).
-    private var workTouched: [String: ContinuousClock.Instant] = [:]
-    private var hasWorkToWatch: Bool {
-        if !workingSnapshots.isEmpty { return true }
-        let rows = projects.workingRows
-        return !rows.conversations.isEmpty || rows.unattached
-    }
-    func armWorkWatchdog() {
-        guard workWatchdog == nil, foreground, !previewMode, connection != nil, !accessEnded, hasWorkToWatch else { return }
-        let run = generation
-        workWatchdogRun = run
-        workWatchdog = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: Self.workWatchdogInterval)
-                guard let self, !Task.isCancelled, run == self.generation else { break }
-                guard self.reconcileWork(run: run) else { break }
-            }
-            if let self, self.workWatchdogRun == run { self.workWatchdog = nil; self.workWatchdogRun = nil }
-        }
-    }
-    private func stopWorkWatchdog() {
-        workWatchdog?.cancel(); workWatchdog = nil; workWatchdogRun = nil; workTouched = [:]
-    }
-    /// One tick. False when nothing shows work any more, which ends the loop.
-    private func reconcileWork(run: UUID) -> Bool {
-        let rows = projects.workingRows
-        guard !workingSnapshots.isEmpty || !rows.conversations.isEmpty || rows.unattached else { return false }
-        workTouched = workTouched.filter { workingSnapshots.contains($0.key) }
-        for id in rows.conversations { scheduleListRefresh(id, run: run) }
-        if rows.unattached { scheduleListRefresh(nil, run: run) }
-        let now = ContinuousClock.now
-        let quiet = workingSnapshots.filter { id in
-            workTouched[id].map { now - $0 >= Self.workWatchdogInterval } ?? true
-        }
-        // Oldest silence first, so a busy tick still reaches every chat in turn.
-        let never = ContinuousClock.Instant.now - .seconds(3600)
-        let due = quiet.sorted { (workTouched[$0] ?? never) < (workTouched[$1] ?? never) }
-            .prefix(Self.workWatchdogReadsPerTick)
-        for id in due {
-            workTouched[id] = now
-            Task { @MainActor [weak self] in
-                guard let self, run == self.generation, !Task.isCancelled, self.workingSnapshots.contains(id) else { return }
-                await self.refreshConversation(self.attentionChat(id))
-            }
-        }
-        return true
-    }
 
-    /// The status table's prompt sidebar reconciliation budget.
-    static let sidebarStatusDelay: Duration = .milliseconds(300)
 
-    /// Once per recovery, never while the stream is healthy: reread the chat on screen
-    /// and the list, whatever the replay delivered.
-    private func catchUpOpenChat(run: UUID) {
-        guard let chat = visibleChat else { return }
-        scheduleListRefresh(chat.id, run: run, urgent: true)
-        rereadAfterRecovery(chat, run: run)
-    }
 
-    /// An import already in flight may have read before the connection returned, so
-    /// remember the catch-up and let the import's cleanup run it instead of dropping it.
-    private func rereadAfterRecovery(_ chat: ChatSummary, run: UUID) {
-        if nativeHistoryRefreshing.contains(chat.id) { pendingCatchUp.insert(chat.id); return }
-        pendingCatchUp.remove(chat.id)
-        refreshCoordinator.request(.conversation(chat.id), cadence: .seconds(2), urgent: true) { [weak self] in
-            guard let self, run == self.generation, !Task.isCancelled, self.visibleChat?.id == chat.id else { return }
-            if self.nativeHistoryRefreshing.contains(chat.id) { self.pendingCatchUp.insert(chat.id); return }
-            await self.refreshConversation(chat)
-        }
-    }
 
     private func scheduleConversationRefresh(_ chat: ChatSummary, run: UUID, urgent: Bool = false) {
         // Imports emit historyRefresh invalidations deliberately. Their owner
@@ -8767,24 +7970,6 @@ private enum MergeStateReply: Decodable, Sendable {
         }
     }
 
-    /// A screen's wakes and fallback checks use the connection's import lane.
-    /// Terminal activity may bypass progress spacing; every import keeps L8's GET.
-    func requestNativeHistoryRefresh(_ chat: ChatSummary, urgent: Bool = false, activityChanged: Bool = false) {
-        let run = generation
-        if activityChanged {
-            nativeActivityRefreshes.insert(chat.id)
-            scheduleSubagentRefresh(chat.id, run: run, urgent: urgent)
-            scheduleListRefresh(chat.id, run: run, urgent: urgent)
-        }
-        refreshCoordinator.request(.nativeHistory(chat.id), cadence: .milliseconds(2500), urgent: urgent) { [weak self] in
-            guard let self, run == self.generation, !Task.isCancelled,
-                  self.visibleChat?.id == chat.id, self.shouldPollNativeActivity(chat.id) else { return }
-            await self.reloadNativeHistory(chat)
-            if run == self.generation, self.nativeActivityRefreshes.remove(chat.id) != nil, self.visibleChat?.id == chat.id {
-                await self.loadPullRequests(chat)
-            }
-        }
-    }
 
     private func scheduleSubagentRefresh(_ conversation: String, run: UUID, urgent: Bool = false) {
         guard let parent = [selectedChat, visibleChat].compactMap({ $0 }).first(where: {
@@ -8902,7 +8087,7 @@ private enum MergeStateReply: Decodable, Sendable {
         }
         setIfChanged(\.cachedConversationIds, projection.knownConversationIDs)
         // An ended session, a resync or a refusal leaves the working route alone.
-        if kind == .route, !confirmedCurrentStream {
+        if kind == .route, !t3Live {
             setIfChanged(\.macConnected, false)
             if foreground {
                 let failedOrigin = origin ?? connection?.origin
@@ -8977,6 +8162,32 @@ private enum MergeStateReply: Decodable, Sendable {
             guard let renewed = await recoveredConnection(after: saved.credential.sessionToken, run: run) else { throw CancellationError() }
             let value: T = try await api.request(path, origin: renewed.origin, credential: renewed.credential)
             return (value, renewed)
+        }
+    }
+
+    /// A computer view's signaling request, on the connection as it is now.
+    /// A view outlives the hourly session and a change of route, so it never
+    /// keeps the connection it opened with: each request reads the current
+    /// one, and one the computer refuses for its session is repeated once on
+    /// the renewed session. Signaling requests are safe to repeat (the
+    /// computer answers a repeated answer or candidate as a duplicate). Only
+    /// the computer and device that opened the view are ever asked.
+    func computerSignaling<T: Decodable & Sendable>(_ path: String, body: Data? = nil,
+                                                    hostInstallationID: String, deviceID: String) async throws -> T {
+        func current() throws -> SavedConnection {
+            guard let saved = connection, !accessEnded,
+                  saved.credential.hostInstallationId == hostInstallationID,
+                  saved.credential.deviceId == deviceID else { throw PairingFailure.response(401) }
+            return saved
+        }
+        let saved = try current()
+        let run = generation
+        do {
+            return try await api.request(path, origin: saved.origin, body: body, credential: saved.credential)
+        } catch PairingFailure.response(401) where !isDemo && !previewMode {
+            guard await recoveredConnection(after: saved.credential.sessionToken, run: run) != nil else { throw PairingFailure.response(401) }
+            let renewed = try current()
+            return try await api.request(path, origin: renewed.origin, body: body, credential: renewed.credential)
         }
     }
 
@@ -9079,17 +8290,8 @@ private enum MergeStateReply: Decodable, Sendable {
             // On the relay, the next calls ride a connection signed in with
             // the new session. The live stream on the old one is a handoff:
             // the replay loop reopens it once this check ends.
-            if socket is SealedEventStream { socket = nil }
             _ = try await api.sealedConnection(origin: updated.origin, credential: updated.credential, pin: pin,
                                                       sign: signingIdentity.sealedSign)
-            guard run == generation else { return nil }
-        } else if rotated, foreground, socket != nil {
-            // The computer closes a live stream when the session it opened
-            // with ends. Open and confirm one on the renewed session, then
-            // retire the old one; its closing is a handoff, not a lost
-            // connection. If the new one fails, the old one keeps working and
-            // the replay loop reopens on the renewed session when it ends.
-            try? await moveEventSocket(to: updated, run: run)
             guard run == generation else { return nil }
         }
         return connection
@@ -9181,7 +8383,7 @@ private enum MergeStateReply: Decodable, Sendable {
             // Clear access first so reconnecting can schedule its pending writes.
             setIfChanged(\.accessEnded, false)
             // Every check lands here; unchanged answers must not republish.
-            setIfChanged(\.macConnected, true)
+            setIfChanged(\.macConnected, true); setIfChanged(\.unreachable, nil)
             setIfChanged(\.status, connectedStatus); setIfChanged(\.error, nil); noteLoss(nil)
             struct Host: Decodable, Sendable {
                 let hostInstallationId: String
@@ -9231,10 +8433,15 @@ private enum MergeStateReply: Decodable, Sendable {
             }
             // A network miss on an auxiliary request cannot overrule a current
             // authenticated stream. Identity/key failures always keep their gate.
-            if failureKind(error) == .route, confirmedCurrentStream { return }
+            if failureKind(error) == .route, t3Live { return }
             if case PairingFailure.wrongHost = error {
                 refusedStreamSession = connection?.credential.sessionToken
             }
+            // What this device can tell apart: its own network is down, the
+            // computer refused the connection (it is on, Cupola is not running),
+            // or nothing answered.
+            setIfChanged(\.unreachable, !recovery.pathAvailable || (error as? URLError)?.code == .notConnectedToInternet ? .deviceOffline
+                         : routeRefused || ComputerUnreachable.refused(error) ? .notRunning : .notAnswering)
             setIfChanged(\.macConnected, false)
             // An unreachable computer says nothing about its key any more.
             if connectionLoss == .keyChanged { connectionLoss = nil }
@@ -9381,7 +8588,7 @@ private enum MergeStateReply: Decodable, Sendable {
             reloadOrphanedDrafts(); orphanedDraftError = nil
             forgetTypedDrafts()
             cancelOutboxDrain()
-            stoppingProjectSubagents = [:]; projectSubagentStopErrors = [:]
+            stoppingProjectSubagents = [:]; projectSubagentStopErrors = [:]; stoppingBackgroundWork = [:]
             projectSubagentLoadTokens = [:]
             projectSubagentAvailability = [:]
             projectSubagentLookup = [:]
@@ -9585,17 +8792,6 @@ private final class DiagnosticWorkspaceMediaProtocol: URLProtocol, @unchecked Se
 #endif
 
 extension ConnectionModel {
-    /// A terminal socket proves this phone as the events stream does: a fresh
-    /// challenge from the Mac, signed by the device key.
-    func signedTerminalChallenge() async throws -> (saved: SavedConnection, challengeID: String, signature: String) {
-        guard let saved = connection, !accessEnded else { throw PairingFailure.response(401) }
-        let challenge: Challenge = try await api.request("/api/v1/events/challenge", origin: saved.origin, credential: saved.credential)
-        try challenge.validate(origin: saved.origin, hostID: saved.credential.hostInstallationId, deviceID: saved.credential.deviceId)
-        let signature = try await signingIdentity.sign(challenge.transcript)
-        guard connection?.credential.hostInstallationId == saved.credential.hostInstallationId, !accessEnded else { throw CancellationError() }
-        return (saved, challenge.challengeId, signature)
-    }
-
     /// How a terminal reaches the Mac: explicit Diagnostics terminal fixtures
     /// also work in the real shell, so continuity checks never start a live shell.
     func terminalTransport() -> any TerminalTransport {
@@ -9620,18 +8816,6 @@ struct MacHolder: Decodable, Equatable, Sendable {
     let waits: Bool
     /// The Mac can stop it for Send now.
     let canTakeOver: Bool
-    /// A thread open in T3 Code: "sends" (messages go into it there, without
-    /// waiting or stopping it), "cantSend" (the waiting message has what T3
-    /// Code's send can't carry, `t3CodeLimit`, so it waits), "connect"
-    /// (connecting T3 Code in Settings would do that) or "notFound" (connected,
-    /// but this thread wasn't found there). Absent for other apps and older Macs.
-    var t3Code: String? = nil
-    /// With "cantSend": "attachments", "skills" or "model".
-    var t3CodeLimit: String? = nil
-    /// With "connect" or "notFound", why (`T3CodeNote`): "signedOut",
-    /// "expired", "renewing", "revoked", "unreadable", "finding", "unmatched",
-    /// "unreachable" or "refused". Absent from older Macs.
-    var t3CodeReason: String? = nil
     /// What Send now stops there, for its confirmation.
     var stops: String? {
         switch backgroundTasks ?? 0 {
@@ -9661,30 +8845,15 @@ enum SendAcceptance: Sendable, Equatable {
 
 #endif // os(iOS)
 
-/// New chat's Start in T3 Code (`T3CodeLaunch`): the Mac's T3 Code
-/// connection and the launch itself.
-extension ConnectionModel {
-    /// nil on a Mac without T3 Code support or when it can't be read: the
-    /// choice stays hidden.
-    func t3CodeStatus(refresh: Bool = false, catalog: Bool = false) async -> T3CodeStatus? {
-        guard connection != nil, !accessEnded, !previewMode else { return nil }
-        var query: [String] = []
-        if refresh { query.append("refresh=true") }
-        if catalog { query.append("catalog=true") }
-        let suffix = query.isEmpty ? "" : "?" + query.joined(separator: "&")
-        return try? await manage("/api/v1/t3-code" + suffix, decodingStatuses: [503])
-    }
-
-    /// Sent once; T3 Code has no retry key, so a failure is never repeated here.
-    func launchInT3Code(projectID: String, request: T3CodeLaunchRequest) async throws -> T3CodeLaunched {
-        try await manage("/api/v1/projects/\(Self.escape(projectID))/t3-code/threads", method: "POST", body: request.body())
-    }
-}
-
-
 #if WONDER_DIAGNOSTICS
 extension ConnectionModel {
     /// Counts only, so a hop line shows when the newest reply (an item after the user's message) reached the screen's data.
+    /// Replies with any text: one more than at Send means the first streamed text arrived.
+    static func latencyReplies(_ thread: T3ThreadProjection?) -> Int {
+        var count = 0
+        for case .assistantMessage(let message) in thread?.turnItems ?? [] where !message.text.isEmpty { count += 1 }
+        return count
+    }
     fileprivate func latencyShape(_ id: String) -> String {
         let items = (projection.snapshots[id]?.thread.turns ?? []).flatMap(\.items)
         return "items=\(items.count) last=\(items.last?.type ?? "-")"
@@ -9700,5 +8869,60 @@ enum LatencyHops {
         let uptime = ProcessInfo.processInfo.systemUptime * 1000
         logger.notice("hop=\(hop, privacy: .public) up=\(uptime, format: .fixed(precision: 1), privacy: .public) chat=\(String(chat.prefix(8)), privacy: .public) \(detail, privacy: .public)")
     }
+
+    // Whole-flow times for the Diagnostics journal (operation `perf.*`, `durationMs`), so a phone's
+    // numbers can be read from the app's own files (Application Support/Diagnostics) without a log stream.
+    @MainActor private static var flows: [String: Double] = [:]
+    @MainActor private static var counts: [String: Int] = [:]
+    @MainActor private static var launchRecorded: Set<String> = []
+    /// A flow starts (a tap). `count` is whatever its end compares against.
+    @MainActor static func begin(_ flow: String, _ chat: String = "", count: Int = 0) {
+        flows[flow + ":" + chat] = ProcessInfo.processInfo.systemUptime
+        counts[flow + ":" + chat] = count
+    }
+    @MainActor static func baseline(_ flow: String, _ chat: String = "") -> Int? {
+        flows[flow + ":" + chat] == nil ? nil : counts[flow + ":" + chat]
+    }
+    /// The flow's end, once: records `operation` with the time since `begin`.
+    @MainActor static func end(_ flow: String, _ chat: String = "", as operation: String, count: Int = 0) {
+        guard let start = flows.removeValue(forKey: flow + ":" + chat) else { return }
+        counts[flow + ":" + chat] = nil
+        let ms = (ProcessInfo.processInfo.systemUptime - start) * 1000
+        DiagnosticJournal.shared.record(DiagnosticEvent(operation: operation, phase: "flow", durationMs: ms, count: UInt64(max(0, count))))
+        mark(operation, chat, "ms=\(Int(ms)) count=\(count)")
+    }
+    /// Milliseconds since this process started (a cold launch's whole wait so far).
+    static func sinceProcessStart() -> Double? {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+        guard sysctl(&name, 4, &info, &size, nil, 0) == 0 else { return nil }
+        let started = Double(info.kp_proc.p_starttime.tv_sec) + Double(info.kp_proc.p_starttime.tv_usec) / 1_000_000
+        return (Date().timeIntervalSince1970 - started) * 1000
+    }
+    /// Once per launch: `operation` with the time since the process started.
+    @MainActor static func launched(_ operation: String, count: Int = 0) {
+        guard launchRecorded.insert(operation).inserted, let ms = sinceProcessStart() else { return }
+        DiagnosticJournal.shared.record(DiagnosticEvent(operation: operation, phase: "flow", durationMs: ms, count: UInt64(max(0, count))))
+        mark(operation, "", "ms=\(Int(ms)) count=\(count)")
+    }
 }
 #endif
+
+/// A Stop sent for a chat's background work: the rows it was sent for, and
+/// whether T3 has taken it.
+struct BackgroundWorkStop: Equatable {
+    enum State: Equatable, CustomStringConvertible {
+        case ready, stopping, replyRunning
+        var description: String {
+            switch self {
+            case .ready: "ready"
+            case .stopping: "stopping"
+            case .replyRunning: "replyRunning"
+            }
+        }
+    }
+    let id = UUID()
+    let rows: Set<String>
+    var sent = false
+}

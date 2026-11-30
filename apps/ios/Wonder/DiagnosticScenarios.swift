@@ -104,181 +104,6 @@ private struct UIKitSizeClass: UIViewControllerRepresentable {
     }
 }
 
-/// Synthetic, offline catalog thread. Optional component selection keeps every
-/// catalog entry reachable in a bounded simulator capture at large text sizes.
-enum DiagnosticNativeUIFixture {
-    static let source = #"""
-    {
-      "version": 1,
-      "fallback": "A weekend walking plan with options and preferences.",
-      "components": [
-        {
-          "id": "card",
-          "type": "card",
-          "title": "Weekend plan",
-          "body": "Take the riverside walk, then stop for lunch. Leave Sunday open."
-        },
-        {
-          "id": "table",
-          "type": "table",
-          "title": "Options",
-          "columns": [
-            "Route",
-            "Time"
-          ],
-          "rows": [
-            [
-              "Riverside",
-              "45 minutes"
-            ],
-            [
-              "Hilltop loop",
-              "70 minutes"
-            ]
-          ]
-        },
-        {
-          "id": "list",
-          "type": "list",
-          "title": "Bring along",
-          "items": [
-            "Water and a small snack",
-            "A light jacket for the walk home"
-          ]
-        },
-        {
-          "id": "keyValue",
-          "type": "keyValue",
-          "title": "Details",
-          "entries": [
-            {
-              "label": "Meet at",
-              "value": "Riverside station"
-            },
-            {
-              "label": "When",
-              "value": "Saturday, 10:00"
-            }
-          ]
-        },
-        {
-          "id": "chart",
-          "type": "chart",
-          "title": "Weekly distance (km)",
-          "bars": [
-            {
-              "label": "Monday",
-              "value": 3
-            },
-            {
-              "label": "Wednesday",
-              "value": 5
-            },
-            {
-              "label": "Saturday",
-              "value": 8
-            }
-          ]
-        },
-        {
-          "id": "progress",
-          "type": "progress",
-          "title": "Preparation",
-          "value": 0.6,
-          "label": "3 of 5 items ready"
-        },
-        {
-          "id": "button",
-          "type": "button",
-          "title": "Draft a shorter route",
-          "message": "Suggest a shorter riverside route."
-        },
-        {
-          "id": "form",
-          "type": "form",
-          "title": "Adjust the plan",
-          "fields": [
-            {
-              "id": "notes",
-              "kind": "text",
-              "label": "Notes",
-              "required": true
-            },
-            {
-              "id": "pace",
-              "kind": "select",
-              "label": "Pace",
-              "options": [
-                "Relaxed",
-                "Brisk"
-              ]
-            },
-            {
-              "id": "lunch",
-              "kind": "toggle",
-              "label": "Include lunch"
-            }
-          ],
-          "submit": "Draft my preferences",
-          "message": "Update the walking plan with these preferences."
-        },
-        {
-          "id": "diagram",
-          "type": "diagram",
-          "title": "How the day flows",
-          "steps": [
-            "Meet at the station",
-            "Walk beside the river",
-            "Lunch near the park"
-          ]
-        }
-      ]
-    }
-    """#
-    /// A small agent-written report page: figures, a table, a callout and an
-    /// SVG route map, shown as a picture.
-    static let page = #"""
-    <!doctype html><html><head><title>Weekend report</title><style>.card{border:1px solid #ddd}</style></head>
-    <body><h1>Weekend report</h1>
-    <section class="grid"><div class="card stat"><div class="n">12 km</div><div class="l">walked on Saturday</div></div>
-    <div class="card stat"><div class="n">3</div><div class="l">parks visited</div></div></section>
-    <h2>Stops</h2>
-    <table><thead><tr><th>Stop</th><th>Time</th><th>Note</th></tr></thead>
-    <tbody><tr><td>Station</td><td>9:00</td><td>Meet by the clock</td></tr>
-    <tr><td>Riverside</td><td>10:30</td><td>Shaded path</td></tr></tbody></table>
-    <div class="callout"><b>Rain plan:</b> the covered market opens at 10.</div>
-    <h2>Route</h2>
-    <svg viewBox="0 0 200 60" aria-label="Route map from the station to the park"><path d="M10,50 L190,10" stroke="#3b82f6" stroke-width="4" fill="none"/></svg>
-    </body></html>
-    """#
-
-    static func snapshot(component: String?) -> ConversationSnapshot? {
-        guard var document = try? JSONSerialization.jsonObject(with: Data(source.utf8)) as? [String: Any] else { return nil }
-        if let component, let entries = document["components"] as? [[String: Any]] {
-            document["components"] = entries.filter { $0["type"] as? String == component }
-        }
-        guard let encoded = try? JSONSerialization.data(withJSONObject: document, options: [.sortedKeys]),
-              var json = String(data: encoded, encoding: .utf8) else { return nil }
-        switch component {
-        case "malformed": json = "{ malformed JSON"
-        case "unknown": json = #"{"version":1,"fallback":"The walking plan is available as text.","components":[{"id":"unknown","type":"webView","title":"Unsupported"}]}"#
-        case "oversized": json = String(repeating: "x", count: 32_769)
-        default: break
-        }
-        let text = component == "html" ? "Here is the weekend report as a page.\n\n```html\n" + page + "\n```"
-            : "Native UI catalog · synthetic fixture\n\n```wonder-ui\n" + json + "\n```"
-        let fixture: [String: Any] = ["conversationId": "preview", "hostEpoch": "preview", "lastSequence": 1,
-            "messages": [], "assistantMessages": [], "thread": ["hydrated": true, "turns": [
-                ["id": "genui-turn", "status": "completed", "items": [
-                    ["id": "genui-reply", "type": "agentMessage", "state": "completed", "text": text,
-                     "createdAt": "1000", "payload": ["phase": "final_answer"]]
-                ]]
-            ]]]
-        guard let data = try? JSONSerialization.data(withJSONObject: fixture) else { return nil }
-        return try? JSONDecoder().decode(ConversationSnapshot.self, from: data)
-    }
-}
-
 /// The real PairingAPI and row loader use this isolated URLProtocol transport.
 /// The suffix is beyond the compact prefix; Copy All must preserve every byte.
 enum DiagnosticLazyOutputFixture {
@@ -444,51 +269,6 @@ enum DiagnosticSourceRoot {
             return URL(fileURLWithPath: root, isDirectory: true)
         }
         return URL(fileURLWithPath: filePath).deletingLastPathComponent().deletingLastPathComponent()
-    }
-}
-
-/// A Codex turn that shows the reader visuals with Cupola's own
-/// `wonder_show_visual`, as the Mac projects it: a first draft page, the page
-/// that replaced it (literal colours, a table) and a wonder-ui document. The
-/// visuals are the host test fixtures (apps/ios/SnapshotTests/Fixtures
-/// visual-tool-*), read from the checkout the build came from; no runtime or
-/// model is contacted.
-enum DiagnosticShownVisualFixture {
-    static func make() -> (snapshot: ConversationSnapshot?, bytes: [String: Data]) {
-        let folder = DiagnosticSourceRoot.url().appendingPathComponent("SnapshotTests/Fixtures")
-        let draft = Data("<h2>Routes</h2><p>Riverside is shorter.</p>".utf8)
-        let page = (try? Data(contentsOf: folder.appendingPathComponent("visual-tool-page.html"))) ?? Data()
-        let document = (try? Data(contentsOf: folder.appendingPathComponent("visual-tool-components.json"))) ?? Data()
-        func file(_ id: String, _ name: String, _ mime: String, _ data: Data) -> [String: Any] {
-            ["id": id, "name": name, "mimeType": mime, "byteSize": data.count, "sha256": ConversationFile.digest(data),
-             "state": "available", "updatedAt": "Synthetic fixture"]
-        }
-        func visual(_ id: String, at: String, title: String, kind: String, file record: [String: Any], replaces: String? = nil) -> [String: Any] {
-            var shown: [String: Any] = ["title": title, "file": record]
-            var result: [String: Any] = ["visualId": record["id"] ?? "", "title": title, "kind": kind]
-            if let replaces { shown["replaces"] = replaces; result["replaces"] = replaces }
-            let text = (try? JSONSerialization.data(withJSONObject: result)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
-            let argument = kind == "html" ? ["title": title, "html": "[HTML page, 2 KB]"] : ["title": title, "components": "[4 components]"]
-            return ["id": id, "type": "dynamicToolCall", "state": "completed", "createdAt": at, "payload": [
-                "tool": "wonder_show_visual", "status": "completed", "success": true, "arguments": argument,
-                "contentItems": [["type": "inputText", "text": text]], "htmlRender": shown]]
-        }
-        let items: [[String: Any]] = [
-            visual("show-draft", at: "2000", title: "Routes", kind: "html", file: file("visual-draft", "Routes.html", "text/html", draft)),
-            visual("show-page", at: "3000", title: "Riverside or Hilltop", kind: "html",
-                   file: file("visual-page", "Riverside or Hilltop.html", "text/html", page), replaces: "visual-draft"),
-            visual("show-components", at: "4000", title: "At a glance", kind: "components",
-                   file: file("visual-components", "At a glance.json", ConversationFile.wonderUIType, document)),
-            ["id": "answer", "type": "agentMessage", "state": "completed", "createdAt": "5000",
-             "text": "Take the riverside walk; the hilltop loop is steeper and closes at dusk.", "payload": ["phase": "final_answer"]],
-        ]
-        let fixture: [String: Any] = ["conversationId": "preview", "hostEpoch": "fixture", "lastSequence": 1,
-            "messages": [["messageId": "stored", "clientMessageId": "fixture-user", "codexTurnId": "visual-turn",
-                          "body": "Which walk should we do on Saturday? Show me.", "state": "completed",
-                          "createdAt": "1000", "attachmentIds": []]], "assistantMessages": [],
-            "thread": ["hydrated": true, "turns": [["id": "visual-turn", "status": "completed", "items": items]]]]
-        let snapshot = (try? JSONSerialization.data(withJSONObject: fixture)).flatMap { try? JSONDecoder().decode(ConversationSnapshot.self, from: $0) }
-        return (snapshot, ["visual-draft": draft, "visual-page": page, "visual-components": document])
     }
 }
 
@@ -1094,6 +874,9 @@ enum DiagnosticSubagentFixture {
         if arguments.contains("-diagnostics-offline-studio") { return "diagnostic-host-studio" }
         return nil
     }
+    /// With `-diagnostics-mac-offline`: the computer does not answer at all while it is gone (off or
+    /// asleep), instead of refusing the connection as a computer that is on with Cupola stopped does.
+    static var macSilent: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-mac-silent") }
     static var macOffline: Bool { (macOfflineFixture && signalled("mac-gone") && !signalled("mac-back")) || hostIsDown }
 
     // MARK: Cupola stopped on the computer, its supervisor still answering
@@ -1105,8 +888,6 @@ enum DiagnosticSubagentFixture {
     /// With `-diagnostics-host-down-stays`, Restart is accepted but Cupola never starts: the
     /// supervisor then reports that it gave up.
     static var hostStaysDown: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-host-down-stays") }
-    /// With `-diagnostics-host-down-early`, Cupola stops as the chat starts to open, so the chat
-    /// has nothing saved to show and the open-chat screen carries the notice.
     static var hostDownEarly: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-host-down-early") }
     /// With `-diagnostics-host-wedged`, the supervisor says Cupola is running although it does not answer.
     static var hostWedged: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-host-wedged") }
@@ -1249,7 +1030,6 @@ enum DiagnosticSubagentFixture {
     static var sidebarFiltersFixture: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-sidebar-filters") }
     static let sidebarWaitingConversationID = "sidebar-waiting"
     static var projectArchiveFixture: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-project-archive") }
-    static var bulkArchiveFixture: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-bulk-archive") }
     /// A page of a paged fixture catalog, read the way the Mac reads it: pinned
     /// rows lead the first page, then up to `limit` (1-30) other rows. A refresh
     /// at a larger limit therefore re-reads the rows Show more already added.
@@ -1270,28 +1050,19 @@ enum DiagnosticSubagentFixture {
     static var projectSpeedFixture: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-project-speed") }
     /// `-diagnostics-opencode-list`: OpenCode lists many models from several providers.
     static var opencodeListFixture: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-opencode-list") }
-    static var defaultModelsFixture: Bool { recoveryCase != nil || ProcessInfo.processInfo.arguments.contains("-diagnostics-default-models") }
-    static var defaultModelsFailsOnce: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-default-models-fail-once") }
-    static var computerUseFixture: Bool { recoveryCase != nil || ProcessInfo.processInfo.arguments.contains("-diagnostics-computer-use") }
-    /// Hold the visible operation before URLSession starts its real request
-    /// timeout. Slow accessibility navigation must not time out a synthetic save.
-    static func holdComputerUseRequest(method: String) async throws {
-        guard computerUseFixture else { return }
-        let flag = method == "PUT" ? "-diagnostics-computer-use-save-held" : "-diagnostics-computer-use-load-held"
-        let signal = method == "PUT" ? "computer-use-save" : "computer-use-load"
-        guard ProcessInfo.processInfo.arguments.contains(flag) else { return }
-        while !signalled(signal) {
-            try await Task.sleep(for: .milliseconds(100))
+    /// `-diagnostics-t3-wire`: the computer stores New chat's per-provider defaults (Cupola's settings module on T3).
+    static var t3WireDefaults: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-t3-wire") }
+    /// The stored defaults as "family=model/effort/speed", by family.
+    static var defaultModelEntries: [String] {
+        let entries = DiagnosticSubagentURLProtocol.state.lock.withLock { DiagnosticSubagentURLProtocol.state.defaultModelEntries }
+        return entries.keys.sorted().compactMap { family in
+            guard let entry = entries[family] else { return nil }
+            func text(_ key: String) -> String { entry[key] as? String ?? "-" }
+            return "\(family)=\(text("model"))/\(text("effort"))/\(text("serviceTier"))"
         }
     }
-    /// The synthetic host's storage survives an app relaunch; a scenario explicitly resets it.
-    static var computerUseDefaults: UserDefaults { UserDefaults(suiteName: "wonder.diagnostics.computer-use")! }
-    /// The Mac publishes Codex and Claude with Wonder's skills; Settings lists them, all off.
-    static var wonderSkillsFixture: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-wonder-skills") }
-    /// A skill switch stays saving until `signal wonder-skill-save`.
-    static var wonderSkillsHeld: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-wonder-skills-held") }
-    /// The first skill switch is refused by the Mac.
-    static var wonderSkillsFailsOnce: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-wonder-skills-fail-once") }
+    static var defaultModelsFixture: Bool { recoveryCase != nil || ProcessInfo.processInfo.arguments.contains("-diagnostics-default-models") }
+    static var defaultModelsFailsOnce: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-default-models-fail-once") }
     static var projectProviderSwitchFixture: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-project-provider-switch") }
     /// The Mac found Codex signed out; Claude is signed in (new chats must not default to Codex).
     static var codexSignedOutFixture: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-codex-signed-out") }
@@ -1340,26 +1111,6 @@ enum DiagnosticSubagentFixture {
     static var projectLastModelFixture: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-project-last-model") }
     /// A started Codex Project thread that can be forked, copied and read as Markdown.
     static var projectActionsFixture: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-project-actions") }
-    /// The Project's Archived list also holds threads their home app closed:
-    /// one settled in T3 Code, one snoozed there until tomorrow 9:00 and one
-    /// archived in the Claude app, as wonderd lists them.
-    static var settledElsewhereFixture: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-settled-elsewhere") }
-    static var settledElsewhereRows: [[String: Any]] {
-        guard settledElsewhereFixture else { return [] }
-        let calendar = Calendar.current
-        let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: Date()))!
-        let returns = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: tomorrow)!
-        func row(_ reference: String, _ family: String, _ title: String, _ extra: [String: Any]) -> [String: Any] {
-            ["reference": reference, "conversationId": NSNull(), "title": title, "family": family, "updatedAt": 1,
-             "isPinned": false, "hasUnread": false, "isWorking": false].merging(extra) { $1 }
-        }
-        return [
-            row("claude:settled-fixture", "claude", "Audit provider updates", ["closedIn": "Settled in T3 Code", "reopensThere": true]),
-            row("codex:snoozed-fixture", "codex", "Fix the queue", ["closedIn": "Snoozed in T3 Code", "reopensThere": true,
-                                                                   "returnsAt": returns.formatted(.iso8601)]),
-            row("claude:claude-app-fixture", "claude", "Orchestrator UI improvements", ["closedIn": "Archived in the Claude app"]),
-        ]
-    }
     /// Adds a Claude Code `!` command and slash command to the project-actions thread.
     static var projectCommandBlocksFixture: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-project-command-blocks") }
     /// A pasted prompt taller than the screen (with `-diagnostics-project-actions`).
@@ -1459,10 +1210,6 @@ enum DiagnosticSubagentFixture {
     /// background tasks running, so messages wait for it until a send with
     /// `takeOver` (Send now); the Mac then sends every waiting message in order.
     static var sendHeldByAppFixture: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-send-held-by-app") }
-    /// The fixture Mac can connect to T3 Code: Connect waits for approval in
-    /// its browser, which arrives two status checks later. With
-    /// send-held-by-app, T3 Code's thread then takes messages without waiting.
-    static var t3CodePairingFailureFixture: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-t3-code-pairing-failure") }
     static var t3CodeFixture: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-t3-code") }
     /// With t3-code: the fixture Mac's sign-in to T3 Code ended; Connect
     /// signs it in again as above.
@@ -1481,9 +1228,12 @@ enum DiagnosticSubagentFixture {
     static var providerVersionsFixture: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-provider-versions") }
     /// host-update: Cupola on the fixture Mac is behind; the page shows the Homebrew command.
     static var hostUpdateFixture: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-host-update") }
-    /// host-older: the fixture Mac sends no `host` in the providers list (an earlier Cupola).
+    /// host-older: the fixture Mac has no update entry of its own (an earlier Cupola).
     static var hostOlderFixture: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-host-older") }
-    /// host-no-providers: the fixture Mac has no providers list at all (404).
+    /// host-current: the fixture Mac is a T3-era Cupola 2.0.6 answering its own update entry, with a
+    /// feed that still ends at the Rust host's 1.0.259 (and a wrong "available": the app compares itself).
+    static var hostCurrentFixture: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-host-current") }
+    /// host-no-providers: the fixture Mac has no update entry and T3 lists no providers.
     static var hostNoProvidersFixture: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-host-no-providers") }
     static var t3CodeUnreachableFixture: Bool { t3CodeFixture && ProcessInfo.processInfo.arguments.contains("-diagnostics-t3-code-unreachable") }
     /// With send-held-by-app and t3-code: a reply runs in T3 Code's thread.
@@ -1498,7 +1248,6 @@ enum DiagnosticSubagentFixture {
     /// No T3 Code or model work.
     static var t3CodeLaunchFixture: Bool { t3CodeFixture && ProcessInfo.processInfo.arguments.contains("-diagnostics-t3-code-launch") }
     static var t3CodePickerFixture: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-t3-code-picker") }
-    static var t3CodePickerUnavailable: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-t3-code-picker-unavailable") }
     /// The launches the fixture Mac got, in order (`T3CodeLaunchRequest` fields).
     static var t3CodeLaunches: [[String: Any]] { DiagnosticSubagentURLProtocol.state.lock.withLock { DiagnosticSubagentURLProtocol.state.t3CodeLaunches } }
     /// The Project thread's name; `-diagnostics-long-thread-title` gives it one
@@ -1537,39 +1286,6 @@ enum DiagnosticSubagentFixture {
     static var t3CodeRunningFixture: Bool { t3CodeFixture && ProcessInfo.processInfo.arguments.contains("-diagnostics-t3-code-running") }
     /// What T3 Code last did to the running reply: "steered", "restarted" or "stopped".
     static var t3CodeAction: String? { DiagnosticSubagentURLProtocol.state.lock.withLock { DiagnosticSubagentURLProtocol.state.t3CodeAction } }
-    /// `-diagnostics-stream-long-markdown` (with `-diagnostics-stream-reply`): a
-    /// 10 KB Markdown reply (headings, lists, inline code, a table, a code block)
-    /// streamed in 96-character deltas, 300 ms apart.
-    static let longMarkdownStream: [String] = {
-        let section = """
-        ## Step 1: Read the failing path
-
-        The **refresh** runs from `TokenRefresher.refresh()` and _awaits_ one request at a time; see [the notes](https://example.com/notes).
-
-        - First, `reconnect()` clears the cached token.
-        - Then the actor queues each caller and returns the **same** result.
-        - Finally the tests cover three cases:
-          - an expired token
-          - a revoked token
-
-        | Case | Result |
-        | --- | --- |
-        | expired | refreshed once |
-        | revoked | signed out |
-
-        ```swift
-        actor TokenRefresher { func refresh() async throws -> Token { try await current ?? start() } }
-        ```
-
-
-        """
-        let text = (1...12).map { section.replacingOccurrences(of: "Step 1", with: "Step \($0)") }.joined()
-        return stride(from: 0, to: text.count, by: 96).map { offset in
-            let start = text.index(text.startIndex, offsetBy: offset)
-            return String(text[start..<(text.index(start, offsetBy: 96, limitedBy: text.endIndex) ?? text.endIndex)])
-        }
-    }()
-    static var streamReplyFixture: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-stream-reply") }
     /// `-diagnostics-large-history`: the chat-layout thread starts with 690
     /// older turns (about 2,100 rows, each with a wrapped multi-line command),
     /// and a streamed reply also takes a tool step with each part. For
@@ -1594,15 +1310,6 @@ enum DiagnosticSubagentFixture {
     /// What the last Project delete forgot on this device (purged, and any still cached or listed).
     nonisolated(unsafe) static var projectDeleteReceipt: [String: Any] = [:]
     static var requestCounts: [String: Int] { DiagnosticSubagentURLProtocol.state.lock.withLock { DiagnosticSubagentURLProtocol.state.requestCounts } }
-    /// What the send-state fixture's computer received, for scenarios: each
-    /// message once however often it was resent (`duplicates` counts resends),
-    /// how many it queued, and how many were retried after a refusal.
-    static func recordReachability(text: String, sequence: UInt64) {
-        DiagnosticSubagentURLProtocol.state.lock.withLock {
-            DiagnosticSubagentURLProtocol.state.reachabilityText = text
-            DiagnosticSubagentURLProtocol.state.reachabilitySequence = sequence
-        }
-    }
     static var sendReceipts: [String: Any] {
         DiagnosticSubagentURLProtocol.state.lock.withLock { () -> [String: Any] in
             let state = DiagnosticSubagentURLProtocol.state
@@ -1619,11 +1326,7 @@ enum DiagnosticSubagentFixture {
     static var inAppBannerFixture: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-in-app-banner") }
     static let bannerChatID = "fixture-banner-chat"
     static let bannerApprovalChatID = "fixture-banner-approval-chat"
-    static func markBannerApproval() { DiagnosticSubagentURLProtocol.state.lock.withLock { DiagnosticSubagentURLProtocol.state.bannerApproval = true } }
     static let bannerTurnID = "fixture-banner-turn", bannerReplyItemID = "fixture-banner-reply"
-    /// The open chat finished its reply: from now on the computer's read of that chat includes it.
-    static func markBannerOpenChatReply() { DiagnosticSubagentURLProtocol.state.lock.withLock { DiagnosticSubagentURLProtocol.state.bannerOpenChatReplied = true } }
-    static func markMacWrote() { DiagnosticSubagentURLProtocol.state.lock.withLock { DiagnosticSubagentURLProtocol.state.macWrote = true } }
     /// With sidebar-status: a Claude thread is writing a reply on the Mac until
     /// `wonderctl signal mac-waiting`; then it waits on a permission prompt in
     /// Claude on the Mac and the host's `native_status` event reaches the phone.
@@ -1635,14 +1338,8 @@ enum DiagnosticSubagentFixture {
     /// With mac-waiting: the wait is a macOS dialog (`waitingOnMacPermission`)
     /// rather than the agent's own prompt, and `signal mac-permission-closed` closes it.
     static var macPermissionFixture: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-mac-permission") }
-    static func markMacWaiting() { DiagnosticSubagentURLProtocol.state.lock.withLock { DiagnosticSubagentURLProtocol.state.macWaiting = true } }
-    /// With sidebar-status: on `wonderctl signal mac-archive` the onboarding
-    /// copy thread is archived on the computer (not from this phone): its
-    /// thread lists stop naming it and the host's `native_status` event arrives.
-    static var macArchiveFixture: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-mac-archive") }
     static let macArchivedReference = "claude:7d1c9e42-5b3a-4f60-8e21-0a9b8c7d6e54"
     static var macArchived: Bool { DiagnosticSubagentURLProtocol.state.lock.withLock { DiagnosticSubagentURLProtocol.state.macArchived } }
-    static func markMacArchived() { DiagnosticSubagentURLProtocol.state.lock.withLock { DiagnosticSubagentURLProtocol.state.macArchived = true } }
     /// With send-states: once dispatch takes a message, the Mac refuses it
     /// (the reason travels as `deliveryError`) until the bubble's Retry sends it again.
     static var sendRefusedFixture: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-send-refused") }
@@ -1776,6 +1473,54 @@ enum DiagnosticSubagentFixture {
         }
     }
 
+    /// The synthetic computer of `-diagnostics-t3-wire`: this transport answers
+    /// its session check, and the scripted T3 server (`DiagnosticT3Fixture`)
+    /// holds its chats. Each launch starts with no saved Projects, history
+    /// or New chat draft (an earlier launch's agent choice would carry over).
+    /// `-diagnostics-durable-store` keeps the saved Projects across launches
+    /// (until `-diagnostics-durable-store-reset`), as a relaunched phone has them.
+    @MainActor static func t3WireModel() -> ConnectionModel {
+        let host = ProjectLibrary.cacheKeySuffix(savedConnection())
+        let arguments = ProcessInfo.processInfo.arguments
+        if !arguments.contains("-diagnostics-durable-store") || arguments.contains("-diagnostics-durable-store-reset") {
+            UserDefaults.standard.removeObject(forKey: "wonder.projects." + host)
+            UserDefaults.standard.removeObject(forKey: "wonder.projects.recent." + host)
+        }
+        NewChatDraftStore.remove(host: hostID)
+        // This phone's own preferences start at their defaults each run.
+        for key in [NewChatPlanDefault.storageKey, ReturnKeySends.storageKey, PhoneChatDetail.storageKey] {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [DiagnosticSubagentURLProtocol.self]
+        // A computer that stops and starts (`-diagnostics-mac-offline`) is found again by the
+        // app's own recovery loop, so that loop runs here as it does on a paired computer.
+        return ConnectionModel(cameraFixtureStoreRoot: fixtureStoreRoot(), saved: savedConnection(), chat: nil,
+                               api: PairingAPI(configuration: configuration), replayEnabled: macOfflineFixture,
+                               signingIdentity: syntheticSigningIdentity(key: DiagnosticT3Fixture.deviceKey))
+    }
+    /// Requests the fixture transport got for today's chat routes (Projects,
+    /// threads, conversations). A connection on T3 makes none.
+    static var chatRouteRequests: [String] {
+        // Dev servers and per-chat notification choices stay Cupola's own routes on a T3 computer.
+        requestCounts.keys.filter { $0.contains("/api/v1/projects") || $0.contains("/api/v1/conversations") // phone-routes: not a call (a filter over the fixture's request log)
+            || $0.contains("/api/v1/project-conversations") || $0.contains("/api/v1/sync/") } // phone-routes: not a call (a filter over the fixture's request log)
+            .filter { !$0.hasSuffix("/preview/servers") && !$0.hasSuffix("/notifications") }.sorted()
+    }
+
+    /// Requests for Cupola's own Project settings (auto-archive, continuing
+    /// work), which a connection on T3 replaces with T3's settings keys.
+    static var projectSettingsRequests: [String] {
+        requestCounts.keys.filter { $0.contains(ProjectDiscoverySettings.path) }.sorted()
+    }
+
+    /// Requests for Cupola's own secrets, usage and connected-apps routes,
+    /// which a connection on T3 replaces with T3's (FS-PHONE-T3-SERVICES).
+    static var serviceRouteRequests: [String] {
+        requestCounts.keys.filter { $0.contains("/api/v1/secrets") || $0.contains("/api/v1/secret-requests") // phone-routes: not a call (a filter over the fixture's request log)
+            || $0.contains("/api/v1/account/usage") || $0.contains("/api/v1/connected-apps") }.sorted() // phone-routes: not a call (a filter over the fixture's request log)
+    }
+
     @MainActor static func model() -> ConnectionModel {
         _ = prepareHeldMinimap
         _ = resetVoiceAskBefore
@@ -1799,9 +1544,6 @@ enum DiagnosticSubagentFixture {
             DiagnosticSubagentURLProtocol.state.lock.withLock {
                 DiagnosticSubagentURLProtocol.state.projectAccessMode = "workspace"
             }
-        }
-        if computerUseFixture && ProcessInfo.processInfo.arguments.contains("-diagnostics-computer-use-reset") {
-            computerUseDefaults.set(true, forKey: hostID)
         }
         if approvalSettingsFixture {
             if ProcessInfo.processInfo.arguments.contains("-diagnostics-project-access-reset") {
@@ -1849,13 +1591,6 @@ enum DiagnosticSubagentFixture {
             api: PairingAPI(configuration: configuration), replayEnabled: false,
             signingIdentity: syntheticSigningIdentity())
         if liveReachabilityFixture { reachabilityModel = model }
-        if approvalResyncFixture {
-            var opened = false
-            model.startDiagnosticReplay(hostEpoch: "fixture") { _ in
-                defer { opened = true }
-                return opened ? DiagnosticIdleEventStream() : DiagnosticResyncEventStream()
-            }
-        }
         if chatLayoutFixture && !performanceFixture {
             model.snapshots[parentID] = try! JSONDecoder().decode(ConversationSnapshot.self, from: JSONSerialization.data(withJSONObject: chatLayoutSnapshot()))
             let entries = ChatFeedEntry.grouping(model.feedRows(for: parentChat()))
@@ -1869,8 +1604,7 @@ enum DiagnosticSubagentFixture {
         }
         return model
     }
-    static func syntheticSigningIdentity() -> SigningIdentity {
-        let key = P256.Signing.PrivateKey()
+    static func syntheticSigningIdentity(key: P256.Signing.PrivateKey = P256.Signing.PrivateKey()) -> SigningIdentity {
         return SigningIdentity(read: { key.rawRepresentation }, save: { _ in },
             restore: { _ in EnrollmentSigningIdentity(publicKey: key.publicKey, representation: key.rawRepresentation,
                                                       sign: { try key.signature(for: $0) }) },
@@ -1913,6 +1647,8 @@ enum DiagnosticSubagentFixture {
                     ["id": "wide-code-answer", "type": "agentMessage", "state": "completed", "text": "Here are the steps:\n\n" + code, "createdAt": "2000"]
                 ]]]]]
     }
+    /// Each chat-layout reply's text after "Reply N. ".
+    static let layoutReplyText = "The update is ready.\n\n- The action, filename, and counts stay together.\n- The extra metadata has been removed.\n- A completed change uses the same compact spacing.\n\nThe new build includes these changes.\n\nThe layout should already be in place when this conversation opens."
     static func chatLayoutSnapshot() -> [String: Any] {
         if wideCodeFixture { return wideCodeSnapshot() }
         if ProcessInfo.processInfo.arguments.contains("-diagnostics-render-sanitize") { return renderSanitizeSnapshot() }
@@ -1938,7 +1674,13 @@ enum DiagnosticSubagentFixture {
         let live = DiagnosticSubagentURLProtocol.state.lock.withLock {
             (text: DiagnosticSubagentURLProtocol.state.reachabilityText, sequence: DiagnosticSubagentURLProtocol.state.reachabilitySequence)
         }
-        let text = "The update is ready.\n\n- The action, filename, and counts stay together.\n- The extra metadata has been removed.\n- A completed change uses the same compact spacing.\n\nThe new build includes these changes.\n\nThe layout should already be in place when this conversation opens."
+        let text = layoutReplyText
+        if DiagnosticT3Projected.requested && !largeHistoryFixture && !projectActionsFixture {
+            // The same twelve turns, from T3 records through T3Projection.
+            return DiagnosticT3Projected.snapshotJSON(
+                title: projectThreadTitle, question: "Please check the compact layout and keep the same content spacing.", reply: text,
+                agents: projectSubagentFixture ? [(childThreadID, "Scout"), (secondChildThreadID, "Builder")] : [])
+        }
         var turns: [[String: Any]] = (1...12).map { index -> [String: Any] in
             let work: [String: Any] = ["id": "layout-work-\(index)", "type": "commandExecution", "state": "completed", "createdAt": String(index * 1000 + 100), "payload": ["command": "fixture check", "exitCode": 0]]
             let reply: [String: Any] = ["id": "layout-reply-\(index)", "type": "agentMessage", "state": "completed", "createdAt": String(index * 1000 + 900), "text": "Reply \(index). " + text]
@@ -2381,18 +2123,6 @@ enum DiagnosticSubagentFixture {
     }
 }
 
-/// Delivers owned fixture frames through the actual live-replay consumer.
-final class DiagnosticReachabilityEventStream: LiveEventStream, @unchecked Sendable {
-    private let frames = AsyncThrowingStream<Data, Error>.makeStream()
-    func yield(_ data: Data) { frames.continuation.yield(data) }
-    func receiveFrame() async throws -> Data {
-        for try await frame in frames.stream { return frame }
-        throw CancellationError()
-    }
-    func acknowledge(hostEpoch: String, sequence: UInt64) async throws {}
-    func confirmAlive() async throws {}
-    func close() { frames.continuation.finish(throwing: CancellationError()) }
-}
 
 private final class DiagnosticSubagentURLProtocol: URLProtocol, @unchecked Sendable {
     final class State: @unchecked Sendable {
@@ -2421,10 +2151,6 @@ private final class DiagnosticSubagentURLProtocol: URLProtocol, @unchecked Senda
         var chatOpenAttachAttempts = 0
         var chatResolveReads = 0
         var chatOpenAttached = false
-        var bulkArchived: Set<String> = []
-        /// Closed-elsewhere rows restored (`-diagnostics-settled-elsewhere`).
-        var settledRestored: Set<String> = []
-        var bulkArchiveRefused = false
         var projectServiceTier = "default"
         var defaultModelEntries: [String: [String: Any]] = DiagnosticSubagentFixture.recoveryCase == "model"
             ? ["claude": ["family": "claude", "model": "claude:sonnet", "effort": NSNull(), "serviceTier": NSNull()]] : [:]
@@ -2458,14 +2184,12 @@ private final class DiagnosticSubagentURLProtocol: URLProtocol, @unchecked Senda
         /// Send now took the held-by-app fixture's thread over from T3 Code.
         var takenOver = false
         /// The T3 Code fixture's connection, and status checks while it waits for approval.
-        var t3CodeState = DiagnosticSubagentFixture.recoveryCase == "expired" ? "expired" : ProcessInfo.processInfo.arguments.contains("-diagnostics-t3-code-default-disconnected") ? "disconnected" : DiagnosticSubagentFixture.t3CodeLaunchFixture || DiagnosticSubagentFixture.t3CodePermissionFixture || DiagnosticSubagentFixture.t3CodeUnreachableFixture ? "connected"
+        var t3CodeState = DiagnosticSubagentFixture.recoveryCase == "expired" || DiagnosticSubagentFixture.t3CodeRevokedFixture ? "expired" : ProcessInfo.processInfo.arguments.contains("-diagnostics-t3-code-default-disconnected") ? "disconnected" : DiagnosticSubagentFixture.t3CodeLaunchFixture || DiagnosticSubagentFixture.t3CodePermissionFixture || DiagnosticSubagentFixture.t3CodeUnreachableFixture
+            // `-diagnostics-t3-code-connected`: T3 Code was connected before launch (Settings no longer connects it).
+            || ProcessInfo.processInfo.arguments.contains("-diagnostics-t3-code-connected") ? "connected"
             : DiagnosticSubagentFixture.t3CodeExpiredFixture || DiagnosticSubagentFixture.t3CodeRevokedFixture ? "expired" : "disconnected"
-        var t3CodeRevoked = DiagnosticSubagentFixture.t3CodeRevokedFixture
         /// As wonderd: connected, messages go into T3 Code's thread, unless T3 Code isn't answering.
         var t3CodeSends: Bool { t3CodeState == "connected" && (!DiagnosticSubagentFixture.t3CodeUnreachableFixture || DiagnosticSubagentFixture.signalled("recovery-resolved")) }
-        var t3CodeChecks = 0
-        var t3CodeConnectAttempts = 0
-        var t3CodePairingFailed = false
         /// connected-apps: Codex's Linear reads linked after the first refreshed read.
         var linearLinked = false
         var t3CodeLaunches: [[String: Any]] = []
@@ -2488,17 +2212,12 @@ private final class DiagnosticSubagentURLProtocol: URLProtocol, @unchecked Senda
         var voiceSentNow: Set<String> = []
         var bannerApproval = false
         var bannerOpenChatReplied = false
-        /// Wonder's skills the fixture Mac has turned on, and whether its one refusal happened.
-        var wonderSkillsEnabled: Set<String> = []
-        var wonderSkillsRefused = false
-        var computerUseSaveRefused = false
         /// Which fixture computers have an OpenAI key for voice; Laptop has none.
         var voiceKeys: [String: Bool] = ["diagnostic-host-laptop": false]
         /// The fixture Mac's voice limits; Settings → Voice changes them.
         var voiceSettings: [String: Any] = ["sessionLimitMinutes": 15, "sessionLimitMaxMinutes": 55, "dailyMinutes": NSNull(),
                                             "dailyDollars": NSNull(), "keepTranscripts": true,
                                             "today": ["spokenSeconds": 312, "estimatedDollars": 0.42]]
-        var computerUseLoadRefused = false
         var workspaceChanged = false
         /// The mac-wake fixture's reply written by another app, and whether a
         /// history refresh has imported it (as the host's does) since.
@@ -2531,9 +2250,8 @@ private final class DiagnosticSubagentURLProtocol: URLProtocol, @unchecked Senda
         /// provider-runtime: each provider's saved runtime fields, as the fixture computer reports them (secret values are never kept).
         var providerRuntime: [String: [String: Any]] = [:]
         var hostChatDetail: [String: [String: String]] = [:]
-        /// Each fixture computer's custom instruction (on, text) and thread tools per provider; PUTs stay in memory.
+        /// Each fixture computer's custom instruction (on, text) per provider; PUTs stay in memory.
         var hostInstructions: [String: [String: (enabled: Bool, text: String)]] = [:]
-        var hostThreadTools: [String: [String: Bool]] = [:]
         var goalPresent = DiagnosticSubagentFixture.goalFixture
         /// `notify-followed` starts the fixture chat on Follow, so a capture shows the bell without a tap.
         var notificationLevels: [String: String] = ProcessInfo.processInfo.arguments.contains("-diagnostics-notify-followed")
@@ -2559,6 +2277,10 @@ private final class DiagnosticSubagentURLProtocol: URLProtocol, @unchecked Senda
         let method = request.httpMethod ?? "GET"
         let path = url.path
         Self.state.lock.withLock { Self.state.requestCounts[method + " " + path, default: 0] += 1 }
+        if DiagnosticT3ImportFixture.enabled, path == T3CodeImport.path {
+            let answer = DiagnosticT3ImportFixture.answer(method: method)
+            finish(status: answer.status, body: json(answer.body)); return
+        }
         if DiagnosticLazyOutputFixture.enabled, method == "GET" {
             let base = "/api/v1/conversations/" + DiagnosticSubagentFixture.parentID
             if path == base || path == base + "/history" {
@@ -2596,8 +2318,14 @@ private final class DiagnosticSubagentURLProtocol: URLProtocol, @unchecked Senda
            let (status, body) = DiagnosticSubagentFixture.rescueReply(url.lastPathComponent) {
             finish(status: status, body: json(body)); return
         }
-        if DiagnosticSubagentFixture.macOffline
-            || DiagnosticSubagentFixture.offlineComputer.map({ $0 == "all" || $0 == fixtureHost }) == true {
+        if DiagnosticSubagentFixture.macOffline {
+            // Cupola stopped on a computer that is still on: it refuses the connection, as a
+            // closed port does. `-diagnostics-mac-silent`: nothing answers at all (off or asleep).
+            client?.urlProtocol(self, didFailWithError: DiagnosticSubagentFixture.macSilent ? URLError(.timedOut)
+                : URLError(.cannotConnectToHost, userInfo: [NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(ECONNREFUSED))]))
+            return
+        }
+        if DiagnosticSubagentFixture.offlineComputer.map({ $0 == "all" || $0 == fixtureHost }) == true {
             client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
             return
         }
@@ -2640,82 +2368,6 @@ private final class DiagnosticSubagentURLProtocol: URLProtocol, @unchecked Senda
             let signature = (try? key.signature(for: Data("wonder-host-proof-v1\n\(origin)\n\(nonce)".utf8)).rawRepresentation) ?? Data()
             finish(status: 200, body: json(["hostKey": key.publicKey.derRepresentation.base64URL, "signature": signature.base64URL])); return
         }
-        if path == "/api/v1/connected-apps" {
-            let arguments = ProcessInfo.processInfo.arguments
-            if arguments.contains("-diagnostics-connected-apps-unsupported") {
-                finish(status: 501, body: Data("{}".utf8)); return
-            }
-            let family = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "agentFamily" }?.value ?? "codex"
-            let names = family == "claude" ? ["Claude.ai: Claude Docs", "claude.ai Gmail", "Claude.ai Google Calendar", "claude.ai Google Drive"] : ["Gmail", "Google Drive", "GitHub", "OpenAI Platform", "Linear", "Sites", "Flashloop", "Adobe Acrobat"]
-            // Codex's Linear isn't linked to the ChatGPT account until a
-            // refreshed read after Connect, as if it was linked in ChatGPT.
-            let refreshed = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "refresh" }?.value == "true"
-            let linked = Self.state.lock.withLock {
-                if refreshed { Self.state.linearLinked = true }
-                return Self.state.linearLinked
-            }
-            let response: [String: Any] = [
-                "hostInstallationId": DiagnosticSubagentFixture.hostID, "agentFamily": family,
-                "apps": names.map { name -> [String: Any] in
-                    guard family == "codex", name == "Linear", !linked else { return ["id": "\(family):\(name)", "name": name, "status": "available"] }
-                    return ["id": "\(family):\(name)", "name": name, "status": "not_connected", "setupUrl": "https://chatgpt.com/apps/linear"]
-                }
-            ]
-            finish(status: 200, body: json(response)); return
-        }
-        if DiagnosticSubagentFixture.t3CodeFixture, path == "/api/v1/t3-code" || path == "/api/v1/t3-code/connect" {
-            let status: [String: Any] = Self.state.lock.withLock {
-                switch (method, path) {
-                case ("POST", "/api/v1/t3-code/connect"):
-                    Self.state.t3CodeChecks = 0; Self.state.t3CodeRevoked = false
-                    let browser = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.contains { $0.name == "browser" && $0.value == "true" } == true
-                    if DiagnosticSubagentFixture.t3CodePairingFailureFixture && !browser {
-                        Self.state.t3CodeConnectAttempts += 1
-                        Self.state.t3CodePairingFailed = Self.state.t3CodeConnectAttempts != 2
-                        Self.state.t3CodeState = Self.state.t3CodePairingFailed ? "disconnected" : "connected"
-                    } else {
-                        Self.state.t3CodePairingFailed = false
-                        Self.state.t3CodeState = "waiting"
-                    }
-                case ("DELETE", _):
-                    Self.state.t3CodeState = "disconnected"; Self.state.t3CodePairingFailed = false
-                default:
-                    if Self.state.t3CodeState == "waiting" {
-                        Self.state.t3CodeChecks += 1
-                        if DiagnosticSubagentFixture.t3CodePairingFailureFixture
-                            ? DiagnosticSubagentFixture.signalled("t3-browser-approve")
-                            : Self.state.t3CodeChecks >= 2 {
-                            // As wonderd: once connected, waiting messages go into T3 Code's thread.
-                            Self.state.t3CodeState = "connected"
-                            if Self.state.t3CodeSends {
-                                for index in Self.state.sentMessages.indices { Self.state.sentMessages[index].queued = false }
-                            }
-                        }
-                    }
-                }
-                let unreadableReply = Self.state.t3CodeConnectAttempts >= 3
-                let reason = unreadableReply
-                    ? "T3 Code returned an unreadable approval reply. Update or reopen T3 Code, then try again."
-                    : "T3 Code took too long to approve Cupola on this computer."
-                var answer: [String: Any] = ["installed": true, "running": true, "reachable": DiagnosticSubagentFixture.recoveryCase == "unreachable" && DiagnosticSubagentFixture.recoveryUnresolved ? false : NSNull(), "state": Self.state.t3CodeState,
-                        "error": Self.state.t3CodePairingFailed ? reason : NSNull(),
-                        "pairingFailure": Self.state.t3CodePairingFailed ? (unreadableReply ? "invalid_response" : "timeout") : NSNull(), "launches": true,
-                        "launchProviders": DiagnosticSubagentFixture.t3CodeProvidersFixture ? ["claude", "codex", "opencode", "cursor"] : ["claude", "codex"], "revoked": Self.state.t3CodeRevoked,
-                        "expiresAt": Self.state.t3CodeState == "connected" ? "2026-11-18T12:00:00Z" : NSNull()]
-                if DiagnosticSubagentFixture.t3CodePickerFixture, fixtureHost == "diagnostic-host-studio" {
-                    answer["state"] = "disconnected"; answer["installed"] = false; answer["running"] = false
-                } else if Self.state.t3CodeState == "connected" {
-                    if DiagnosticSubagentFixture.t3CodePickerUnavailable, !DiagnosticSubagentFixture.signalled("t3-picker-catalog-ready") {
-                        answer["launchCatalogError"] = "Couldn’t read T3 Code’s models. Try again."
-                    } else {
-                        let search = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "search" }?.value }
-                        answer["launchCatalog"] = DiagnosticSubagentFixture.t3PickerCatalog(search: search)
-                    }
-                }
-                return answer
-            }
-            finish(status: 200, body: json(status)); return
-        }
         let body: Data?
         if let data = request.httpBody { body = data }
         else if let stream = request.httpBodyStream {
@@ -2730,164 +2382,19 @@ private final class DiagnosticSubagentURLProtocol: URLProtocol, @unchecked Senda
             }
             body = data
         } else { body = nil }
-        let work = DispatchWorkItem { [weak self] in self?.respond(method: method, path: path, body: body) }
-        let delayedApproval = DiagnosticSubagentFixture.approvalSettingsFixture && method == "PATCH" && path == "/api/v1/project-conversations/\(DiagnosticSubagentFixture.parentID)"
-        if delayedApproval { DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(250), execute: work) }
-        else { work.perform() }
+        respond(method: method, path: path, body: body)
     }
 
     override func stopLoading() {}
 
     private func respond(method: String, path: String, body: Data?) {
-        if DiagnosticSubagentFixture.chatResolveHeldFixture, method == "GET",
-           path == "/api/v1/project-conversations/\(DiagnosticSubagentFixture.parentID)",
-           Self.state.lock.withLock({ Self.state.chatResolveReads += 1; return Self.state.chatResolveReads }) == 1 {
-            DiagnosticSubagentFixture.afterSignal("chat-resolve") { [self] in
-                client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
-            }
-            return
-        }
         do {
-            if DiagnosticSubagentFixture.performanceFixture,
-               let id = path.split(separator: "/").dropFirst(3).first.map(String.init),
-               DiagnosticSubagentFixture.performanceIDs.contains(id) {
-                if path == "/api/v1/project-conversations/\(id)" {
-                    finish(status: 200, body: json(["conversationId": id, "projectId": "read-project",
-                        "projectName": "Overnight fixtures 2026-10-18", "title": "Performance thread \(id.dropFirst(12))",
-                        "family": "codex", "model": "gpt-6.1", "effort": "medium", "accessMode": "read_only",
-                        "workingFolder": "/fixture", "workingFolderName": "fixture", "isPinned": true, "hasUnread": false,
-                        "hasNativeSession": true, "folderInProject": true])); return
-                }
-                if path == "/api/v1/conversations/\(id)" {
-                    finish(status: 200, body: json(DiagnosticSubagentFixture.performanceSnapshot(id))); return
-                }
-                if path.hasSuffix("/history/refresh") { finish(status: 200, body: json(["state": "completed"])); return }
-                if path.hasSuffix("/queue") || path.hasSuffix("/questions") || path.hasSuffix("/files") {
-                    finish(status: 200, body: Data("[]".utf8)); return
-                }
-            }
-            if DiagnosticSubagentFixture.macWaitingFixture, let response = macWaitingResponse(method: method, path: path, body: body) {
-                finish(status: 200, body: json(response)); return
-            }
             let conversation = DiagnosticSubagentFixture.parentID
             let archiveFixture = DiagnosticSubagentFixture.projectArchiveFixture
             let speedFixture = DiagnosticSubagentFixture.projectSpeedFixture
             let family = DiagnosticSubagentFixture.projectFamily.rawValue
             let archived = Self.state.lock.withLock { Self.state.projectArchived }
             let deleted = Self.state.lock.withLock { Self.state.projectDeleted }
-            if method == "DELETE", path.hasPrefix("/api/v1/projects/"), !path.dropFirst("/api/v1/projects/".count).contains("/") {
-                let id = String(path.dropFirst("/api/v1/projects/".count))
-                Self.state.lock.withLock { _ = Self.state.deletedProjects.insert(id) }
-                // As wonderd: the deleted chats, including one this device never listed.
-                finish(status: 200, body: json(["projectId": id, "deleted": true,
-                                                "conversationIds": [DiagnosticSubagentFixture.parentID, "\(id)-earlier-session-chat"]])); return
-            }
-            if path == "/api/v1/project-conversations/\(conversation)", method == "DELETE" {
-                if ProcessInfo.processInfo.arguments.contains("-diagnostics-delete-fail-once"),
-                   Self.state.lock.withLock({ let failed = Self.state.deleteFailedOnce; Self.state.deleteFailedOnce = true; return !failed }) {
-                    finish(status: 503, body: Data("Nothing was removed. Try again.".utf8)); return
-                }
-                Self.state.lock.withLock { Self.state.projectDeleted = true }
-                finish(status: 200, body: json(["conversationId": conversation, "deleted": true])); return
-            }
-            if deleted, path == "/api/v1/project-conversations/\(conversation)" || path == "/api/v1/conversations/\(conversation)/history" {
-                finish(status: 404, body: Data()); return
-            }
-            if DiagnosticSubagentFixture.bulkArchiveFixture, bulkArchiveResponse(method: method, path: path, body: body) { return }
-            if DiagnosticSubagentFixture.t3CodeLaunchFixture, method == "POST",
-               ["read-project", "scratch"].contains(where: { path == "/api/v1/projects/\($0)/t3-code/threads" }) {
-                var fields = body.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] ?? [:]
-                // As wonderd: the first launch's answer is lost, so T3 Code may have started it.
-                let started = Self.state.lock.withLock { () -> Bool in
-                    fields["started"] = !Self.state.t3CodeLaunches.isEmpty
-                    Self.state.t3CodeLaunches.append(fields)
-                    return fields["started"] as! Bool
-                }
-                if !started {
-                    finish(status: 504, body: Data("T3 Code may have started the thread. Check T3 Code on your computer before trying again.".utf8)); return
-                }
-                // As wonderd: the thread's conversation, opened at once; its
-                // session joins it a few seconds later (`t3LaunchBound`).
-                Self.state.lock.withLock { Self.state.t3LaunchedAt = Date() }
-                finish(status: 201, body: json(["threadId": "t3-launched-1",
-                                                "conversationId": DiagnosticSubagentFixture.t3LaunchedChatID])); return
-            }
-            if DiagnosticSubagentFixture.rewindFixture,
-               let reply = DiagnosticRewindState.shared.respond(method: method, path: path, body: body, conversation: conversation) {
-                let send: @Sendable () -> Void = { [self] in finish(status: reply.status, body: reply.body,
-                    contentType: reply.status == 200 ? "application/json" : "text/plain") }
-                if reply.held { DiagnosticSubagentFixture.afterSignal("rewind", send) } else { send() }
-                return
-            }
-            if DiagnosticSubagentFixture.voiceCommandFixture {
-                if path == "/api/v1/approvals" {
-                    let resolved = Self.state.lock.withLock { Self.state.voiceApprovalResolved }
-                    finish(status: 200, body: json(resolved ? [] : [["approvalId": "voice-approval", "conversationId": conversation,
-                        "actionNonce": "voice-nonce", "method": "item/commandExecution/requestApproval",
-                        "params": ["threadId": DiagnosticSubagentFixture.parentThreadID, "turnId": "send-running-turn",
-                                   "command": "swift test", "availableDecisions": ["accept", "decline"]]]])); return
-                }
-                if path == "/api/v1/approvals/voice-approval/resolve" {
-                    let value = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-                    guard method == "POST", value["actionNonce"] as? String == "voice-nonce",
-                          value["expectedState"] as? String == "pending", value["decision"] as? String == "accept",
-                          !(value["signature"] as? String ?? "").isEmpty,
-                          !(value["idempotencyKey"] as? String ?? "").isEmpty else {
-                        finish(status: 400, body: Data("{}".utf8)); return
-                    }
-                    Self.state.lock.withLock { Self.state.voiceApprovalResolved = true }
-                    finish(status: 200, body: Data("{}".utf8)); return
-                }
-                if method == "POST", path.hasPrefix("/api/v1/conversations/\(conversation)/queue/") {
-                    let value = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-                    let queueID = String(path.split(separator: "/").last ?? "")
-                    let client = Self.state.lock.withLock { Self.state.sentMessages.first { "sent-" + $0.client == queueID }?.client }
-                    guard let client, value["expectedRevision"] as? Int == 1,
-                          value["expectedTurnId"] as? String == "send-running-turn" else {
-                        finish(status: 409, body: Data("{}".utf8)); return
-                    }
-                    Self.state.lock.withLock { Self.state.voiceSentNow.insert(client) }
-                    finish(status: 200, body: Data("{}".utf8)); return
-                }
-                // A second Project: Voice Beta is recent there; the walrus plan
-                // is older than any first page and only search finds it.
-                let errands = DiagnosticSubagentFixture.voiceErrands
-                let errandThreads = ["voice-beta": "Voice Beta", "voice-walrus": "Quarterly walrus plan"]
-                let row = { (id: String) -> [String: Any] in
-                    ["reference": "codex:\(id)", "conversationId": id, "title": errandThreads[id] ?? "", "family": "codex",
-                     "updatedAt": id == "voice-beta" ? 2 : 0, "isPinned": false, "hasUnread": false, "isWorking": false]
-                }
-                if path == "/api/v1/threads/recent" {
-                    finish(status: 200, body: json(["threads": [
-                        ["projectId": errands.id, "projectName": errands.name, "thread": row("voice-beta")],
-                        ["projectId": "read-project", "projectName": "Read status", "thread": projectReadThread()]],
-                        "partial": []])); return
-                }
-                if path == "/api/v1/projects/\(errands.id)/threads" {
-                    finish(status: 200, body: json(["threads": [row("voice-beta")], "nextCursor": NSNull(), "partial": []])); return
-                }
-                if path == "/api/v1/search" {
-                    let query = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?
-                        .queryItems?.first { $0.name == "q" }?.value?.lowercased() ?? ""
-                    let results: [[String: Any]] = query.contains("walrus") ? [
-                        ["kind": "thread", "id": "voice-walrus", "title": "Quarterly walrus plan", "snippet": NSNull(),
-                         "conversationId": "voice-walrus", "updatedAt": "1700000000000", "deepLink": "#/chats/voice-walrus",
-                         "projectId": errands.id, "reference": "codex:voice-walrus", "family": "codex"]] : []
-                    finish(status: 200, body: json(["results": results, "nextCursor": NSNull(), "partial": false])); return
-                }
-                for (id, title) in errandThreads {
-                    if path == "/api/v1/project-conversations/\(id)" {
-                        finish(status: 200, body: json(["conversationId": id, "projectId": errands.id, "projectName": errands.name,
-                            "title": title, "family": "codex", "model": "gpt-fixture", "accessMode": "read_only",
-                            "workingFolder": "/errands", "workingFolderName": "errands", "hasNativeSession": true,
-                            "folderInProject": true, "isPinned": false, "hasUnread": false])); return
-                    }
-                    if path == "/api/v1/conversations/\(id)" {
-                        finish(status: 200, body: json(["conversationId": id, "hostEpoch": "fixture", "lastSequence": 1,
-                            "messages": [], "assistantMessages": [], "thread": ["hydrated": true, "turns": []]])); return
-                    }
-                }
-            }
             switch path {
             case "/api/v1/pairing/session/refresh-challenge":
                 let now = UInt64(Date().timeIntervalSince1970 * 1000)
@@ -2896,86 +2403,6 @@ private final class DiagnosticSubagentURLProtocol: URLProtocol, @unchecked Senda
                     "offerId": "", "issuedAtMs": now, "expiresAtMs": now + 60_000])); return
             case "/api/v1/pairing/session":
                 finish(status: 200, body: try! JSONEncoder().encode(DiagnosticSubagentFixture.savedConnection(host: fixtureHost).credential)); return
-            case ChatDetailSettings.path where method == "GET":
-                finish(status: 200, body: json(chatDetailSettings())); return
-            case let put where method == "PUT" && put.hasPrefix(ChatDetailSettings.path + "/"):
-                let family = String(put.dropFirst(ChatDetailSettings.path.count + 1))
-                let detail = (body.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any])?["detail"] as? String
-                guard AgentFamily(rawValue: family) != nil, let detail, ChatDetailLevel(rawValue: detail) != nil else {
-                    finish(status: 422, body: Data("{}".utf8)); return
-                }
-                Self.state.lock.withLock { Self.state.hostChatDetail[fixtureHost, default: Self.state.chatDetail][family] = detail }
-                finish(status: 200, body: json(chatDetailSettings())); return
-            case let put where method == "PUT" && put.hasPrefix("/api/v1/conversations/") && put.hasSuffix("/chat-detail"):
-                // `-diagnostics-chat-detail-save-fails`: the Mac refuses the save.
-                if ProcessInfo.processInfo.arguments.contains("-diagnostics-chat-detail-save-fails") {
-                    finish(status: 503, body: Data("{}".utf8)); return
-                }
-                let conversation = String(put.dropFirst("/api/v1/conversations/".count).dropLast("/chat-detail".count))
-                let fields = body.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
-                let detail = fields?["detail"] as? String
-                guard fields?["detail"] is NSNull || detail.flatMap({ ChatDetailLevel(rawValue: $0) }) != nil else {
-                    finish(status: 422, body: Data("{}".utf8)); return
-                }
-                Self.state.lock.withLock { Self.state.hostChatDetailOverrides[fixtureHost, default: [:]][conversation] = detail }
-                finish(status: 200, body: json(chatDetailSettings())); return
-            case CustomInstructionSettings.path where method == "GET":
-                finish(status: 200, body: json(customInstructionSettings())); return
-            case let put where method == "PUT" && put.hasPrefix(CustomInstructionSettings.path + "/"):
-                // Refused as the Mac words it (crates/wonderd/src/agent_settings.rs).
-                let family = String(put.dropFirst(CustomInstructionSettings.path.count + 1))
-                let request = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-                guard Self.instructionFamilies.contains(family), let enabled = request["enabled"] as? Bool,
-                      let text = (request["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) else {
-                    finish(status: 422, body: Data("{}".utf8)); return
-                }
-                if text.unicodeScalars.count > CustomInstructionSettings.defaultMaxLength {
-                    finish(status: 422, body: Data("Keep the instruction to 4,000 characters or fewer.".utf8), contentType: "text/plain; charset=utf-8"); return
-                }
-                if enabled && text.isEmpty {
-                    finish(status: 422, body: Data("Write an instruction before turning it on.".utf8), contentType: "text/plain; charset=utf-8"); return
-                }
-                Self.state.lock.withLock { Self.state.hostInstructions[fixtureHost, default: [:]][family] = (enabled, text) }
-                finish(status: 200, body: json(customInstructionSettings())); return
-            case ThreadToolSettings.path where method == "GET":
-                finish(status: 200, body: json(threadToolSettings())); return
-            case let put where method == "PUT" && put.hasPrefix(ThreadToolSettings.path + "/"):
-                let family = String(put.dropFirst(ThreadToolSettings.path.count + 1))
-                let enabled = (body.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any])?["enabled"] as? Bool
-                guard Self.instructionFamilies.contains(family), let enabled else {
-                    finish(status: 422, body: Data("{}".utf8)); return
-                }
-                Self.state.lock.withLock { Self.state.hostThreadTools[fixtureHost, default: [:]][family] = enabled }
-                finish(status: 200, body: json(threadToolSettings())); return
-            case "/api/v1/projects/read-project" where method == "PATCH":
-                let request = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-                let allowed = request.filter { $0.key == "isIncluded" || $0.key == "isPinned" || $0.key == "name" }
-                Self.state.lock.withLock { Self.state.readProjectFields[fixtureHost, default: [:]].merge(allowed) { $1 } }
-                finish(status: 200, body: json(readProject())); return
-            case "/api/v1/projects" where method == "POST":
-                // New folder: a name already taken in its location is refused as the Mac words it.
-                let request = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-                let name = request["name"] as? String ?? ""
-                let path: String
-                if let newFolder = request["newFolder"] as? [String: Any] {
-                    if name == "Taken" {
-                        finish(status: 409, body: Data("A folder with this name already exists there. Choose another name, or add it as an existing folder.".utf8)); return
-                    }
-                    path = (newFolder["parent"] as? String ?? "/Users/fixture") + "/" + name
-                } else {
-                    path = (request["folders"] as? [String])?.first ?? "/fixture/\(name)"
-                }
-                let project: [String: Any] = ["id": "created-\(name.lowercased().replacingOccurrences(of: " ", with: "-"))", "name": name,
-                    "isIncluded": true, "isPinned": false, "rootsRevision": 1, "createdAt": "fixture",
-                    "folders": [["id": "created-folder", "path": path, "name": URL(fileURLWithPath: path).lastPathComponent, "isPrimary": true, "isAvailable": true]]]
-                Self.state.lock.withLock { Self.state.createdProjects.insert(project, at: 0) }
-                finish(status: 201, body: json(project)); return
-            case "/api/v1/projects/candidates":
-                finish(status: 200, body: json(["candidates": [
-                    ["name": "Website", "folders": ["/Users/fixture/Code/Website"], "sources": ["claude"], "updatedAt": 2, "isIncluded": false],
-                    ["name": "Read status", "folders": ["/fixture"], "sources": ["codex"], "updatedAt": 1, "isIncluded": true]],
-                    "partial": []])); return
-            case "/api/v1/automations": finish(status: 200, body: Data("[]".utf8)); return
             case "/api/v1/voice":
                 let configured = Self.state.lock.withLock { Self.state.voiceKeys[fixtureHost] ?? true }
                 finish(status: 200, body: json(["provider": "openai", "configured": configured, "model": "gpt-realtime-2.1"])); return
@@ -2993,1075 +2420,13 @@ private final class DiagnosticSubagentURLProtocol: URLProtocol, @unchecked Senda
                 finish(status: 200, body: json(settings)); return
             case "/api/v1/voice/transcripts" where method == "DELETE":
                 finish(status: 200, body: json(["deletedSessions": 2])); return
-            case ComputerUseSettings.path where DiagnosticSubagentFixture.computerUseFixture:
-                let respond: @Sendable () -> Void = { [self] in
-                    if method == "PUT" {
-                        guard let body, let request = try? JSONDecoder().decode([String: Bool].self, from: body),
-                              let enabled = request["cuaDriverEnabled"] else {
-                            finish(status: 422, body: Data("Supply the Cua Driver on/off setting.".utf8)); return
-                        }
-                        let refuse = Self.state.lock.withLock {
-                            guard ProcessInfo.processInfo.arguments.contains("-diagnostics-computer-use-save-fails-once"), !Self.state.computerUseSaveRefused else { return false }
-                            Self.state.computerUseSaveRefused = true; return true
-                        }
-                        if refuse { finish(status: 503, body: Data("The setting could not be saved. Try again.".utf8)); return }
-                        DiagnosticSubagentFixture.computerUseDefaults.set(enabled, forKey: fixtureHost)
-                    } else {
-                        let refuse = Self.state.lock.withLock {
-                            guard ProcessInfo.processInfo.arguments.contains("-diagnostics-computer-use-load-fails-once"), !Self.state.computerUseLoadRefused else { return false }
-                            Self.state.computerUseLoadRefused = true; return true
-                        }
-                        if refuse { finish(status: 503, body: Data("Try again.".utf8)); return }
-                    }
-                    finish(status: 200, body: json(computerUseSettings()))
-                }
-                respond()
-                return
-            case "/api/v1/settings/wonder-skills" where DiagnosticSubagentFixture.wonderSkillsFixture:
-                finish(status: 200, body: json(wonderSkillSettings())); return
-            case let put where DiagnosticSubagentFixture.wonderSkillsFixture && method == "PUT" && put.hasPrefix("/api/v1/settings/wonder-skills/"):
-                let id = String(put.dropFirst("/api/v1/settings/wonder-skills/".count))
-                let enabled = (body.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any])?["enabled"] as? Bool ?? false
-                let refuse = Self.state.lock.withLock {
-                    guard DiagnosticSubagentFixture.wonderSkillsFailsOnce, !Self.state.wonderSkillsRefused else { return false }
-                    Self.state.wonderSkillsRefused = true; return true
-                }
-                let respond: @Sendable () -> Void = { [self] in
-                    if refuse { finish(status: 503, body: Data("The setting could not be saved. Try again.".utf8)); return }
-                    Self.state.lock.withLock {
-                        if enabled { Self.state.wonderSkillsEnabled.insert(id) } else { Self.state.wonderSkillsEnabled.remove(id) }
-                    }
-                    finish(status: 200, body: json(wonderSkillSettings()))
-                }
-                if DiagnosticSubagentFixture.wonderSkillsHeld { DiagnosticSubagentFixture.afterSignal("wonder-skill-save", respond) }
-                else { respond() }
-                return
-            case "/api/v1/account/usage" where DiagnosticSubagentFixture.providerComputersFixture:
-                let family = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?
-                    .first { $0.name == "agentFamily" }?.value ?? "codex"
-                // `-diagnostics-usage-studio-fails`: the second computer can't read its usage.
-                if fixtureHost == "diagnostic-host-studio", ProcessInfo.processInfo.arguments.contains("-diagnostics-usage-studio-fails") {
-                    finish(status: 503, body: Data("unavailable".utf8)); return
-                }
-                // Both computers are signed in to one Codex account (same key, same reading);
-                // Claude is a different account on each.
-                let remaining = family == "codex" || fixtureHost != "diagnostic-host-studio" ? 73 : 41
-                finish(status: 200, body: json(["agentFamily": family, "checkedAtMs": 1_700_000_000_000,
-                    "accountKey": family == "codex" ? "fixture-codex" : "fixture-\(fixtureHost)",
-                    "accountLabel": family == "codex" ? "owner@example.org" : "\(fixtureHost)@example.com",
-                    "planType": family == "codex" ? "pro" : "max",
-                    "windows": [["id": "primary", "label": "5 hours", "usedPercent": 100 - remaining,
-                                 "remainingPercent": remaining, "windowDurationMins": 300]]])); return
-            case "/api/v1/providers":
-                if DiagnosticSubagentFixture.recoveryCase == "signed-out", !DiagnosticSubagentFixture.recoveryUnresolved,
-                   URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.contains(where: { $0.name == "refresh" && $0.value == "true" }) == true {
-                    Self.state.lock.withLock { Self.state.recoveryProviderRefreshed = true }
-                }
-                // Codex has an update waiting; -diagnostics-providers-working keeps an agent busy.
-                let working = ProcessInfo.processInfo.arguments.contains("-diagnostics-providers-working")
-                let reconnected = Self.state.lock.withLock { Self.state.codexReconnectedHosts.contains(fixtureHost) }
-                if DiagnosticSubagentFixture.hostNoProvidersFixture {
-                    finish(status: 404, body: json(["detail": "Not found"])); return
-                }
-                var providersBody: [String: Any] = ["providers": [
-                    providerFixture("codex", updatePending: !reconnected && !DiagnosticSubagentFixture.providerVersionsFixture, working: working),
-                    providerFixture("claude", updatePending: false, working: false),
-                    providerFixture("opencode", updatePending: false, working: false)]
-                    // The OpenCode fixture's Mac has not installed Cursor (O11).
-                    + (DiagnosticSubagentFixture.opencodeFixture ? [providerFixture("cursor", updatePending: false, working: false)] : [[String: Any]]())]
-                if !DiagnosticSubagentFixture.hostOlderFixture {
-                    let behind = DiagnosticSubagentFixture.hostUpdateFixture
-                    providersBody["host"] = ["version": "1.0.256", "latestVersion": behind ? "1.0.300" : "1.0.256", "available": behind,
-                                             "command": "brew upgrade --cask cupola"] as [String: Any]
-                }
-                finish(status: 200, body: json(providersBody)); return
-            case "/api/v1/providers/claude/update" where method == "POST" && DiagnosticSubagentFixture.providerUpdatesFixture:
-                Self.state.lock.withLock { Self.state.claudeUpdate = "updating"; Self.state.claudeUpdateChecks = 0 }
-                finish(status: 202, body: json(["id": "claude", "update": claudeUpdateFixture() as Any])); return
-            case "/api/v1/settings/provider-runtime" where DiagnosticSubagentFixture.providerUpdatesFixture:
-                finish(status: 200, body: json(["providers": ["codex", "claude", "opencode", "cursor"].map { Self.fixtureProviderRuntime($0) }])); return
-            case let put where DiagnosticSubagentFixture.providerUpdatesFixture && method == "PUT" && put.hasPrefix("/api/v1/settings/provider-runtime/"):
-                // Stands in for the computer's checks (provider_runtime_config.rs): a program that is not there is refused in words.
-                let family = String(put.dropFirst("/api/v1/settings/provider-runtime/".count))
-                guard let fields = (try? JSONSerialization.jsonObject(with: body ?? Data())) as? [String: Any] else { finish(status: 400, body: Data("Bad request.".utf8)); return }
-                if let binary = fields["binary"] as? String, !binary.hasPrefix("/fixture/") {
-                    finish(status: 400, body: Data("Nothing is at \(binary).".utf8)); return
-                }
-                for variable in fields["env"] as? [[String: Any]] ?? [] {
-                    if let name = variable["name"] as? String, name.hasPrefix("CUPOLA_") {
-                        finish(status: 400, body: Data("\(name) is set by Cupola or the system and can't be changed here.".utf8)); return
-                    }
-                }
-                let env: [[String: Any]] = (fields["env"] as? [[String: Any]] ?? []).map { variable in
-                    let secret = variable["secret"] as? Bool ?? false
-                    let previous = Self.state.lock.withLock { Self.state.providerRuntime[family]?["env"] as? [[String: Any]] }?.first { $0["name"] as? String == variable["name"] as? String }
-                    return ["name": variable["name"] ?? "", "secret": secret,
-                            "value": secret ? NSNull() : (variable["value"] ?? ""),
-                            "set": secret ? (variable["value"] != nil || previous?["set"] as? Bool == true) : true]
-                }
-                Self.state.lock.withLock {
-                    Self.state.providerRuntime[family] = ["binary": fields["binary"] ?? NSNull(), "arguments": fields["arguments"] ?? "", "env": env, "home": fields["home"] ?? NSNull()]
-                }
-                finish(status: 200, body: json(["providers": ["codex", "claude", "opencode", "cursor"].map { Self.fixtureProviderRuntime($0) }])); return
-            case "/api/v1/settings/claude-app" where DiagnosticSubagentFixture.providerUpdatesFixture:
-                if method == "PUT", let body, let saved = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
-                   let enabled = saved["enabled"] as? Bool {
-                    Self.state.lock.withLock { Self.state.claudeAppSync = enabled }
-                }
-                finish(status: 200, body: json(["enabled": Self.state.lock.withLock { Self.state.claudeAppSync }, "appInstalled": true])); return
-            case "/api/v1/providers/codex/reconnect" where method == "POST":
-                if ProcessInfo.processInfo.arguments.contains("-diagnostics-providers-working") {
-                    finish(status: 409, body: json(["detail": "An agent is still working. Reconnect after it finishes."])); return
-                }
-                let respond: @Sendable () -> Void = { [self] in
-                    Self.state.lock.withLock { _ = Self.state.codexReconnectedHosts.insert(fixtureHost) }
-                    finish(status: 200, body: json(providerFixture("codex", updatePending: false, working: false)))
-                }
-                if ProcessInfo.processInfo.arguments.contains("-diagnostics-providers-held") {
-                    DiagnosticSubagentFixture.afterSignal("provider-reconnect", respond)
-                } else {
-                    DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(2), execute: respond)
-                }
-                return
-            case "/api/v1/projects/slow-project/threads" where DiagnosticSubagentFixture.slowProjectFixture:
-                let respond: @Sendable () -> Void = { [self] in
-                    let first = Self.state.lock.withLock { Self.state.slowProjectReads += 1; return Self.state.slowProjectReads == 1 }
-                    if first {
-                        finish(status: 200, body: json(["threads": [Any](), "nextCursor": "still-reading", "partial": [Any](), "loading": true])); return
-                    }
-                    finish(status: 200, body: json(["threads": [["reference": "codex:slow-plan", "conversationId": NSNull(), "title": "Slow project plan",
-                        "family": "codex", "updatedAt": 4, "isPinned": false, "hasUnread": false, "isWorking": false]],
-                        "nextCursor": NSNull(), "partial": [Any]()]))
-                }
-                DiagnosticSubagentFixture.afterSignal("slow-project-rows", respond)
-                return
-            case "/api/v1/projects/reorder-project/threads" where DiagnosticSubagentFixture.sidebarReorderFixture:
-                finish(status: 200, body: json(["threads": [], "nextCursor": NSNull(), "partial": []])); return
-            case let created where created.hasPrefix("/api/v1/projects/created-") && created.hasSuffix("/threads"):
-                finish(status: 200, body: json(["threads": [], "nextCursor": NSNull(), "partial": []])); return
-            case "/api/v1/settings/projects":
-                if method == "PUT", let body,
-                   let saved = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] {
-                    Self.state.lock.withLock {
-                        if let include = saved["includeWorktrees"] as? Bool { Self.state.projectIncludeWorktrees = include }
-                        if let rule = saved["autoArchive"] as? [String: Any] { Self.state.projectAutoArchive = rule }
-                        if let on = saved["resumeAfterLimit"] as? Bool { Self.state.resumeAfterLimit = on }
-                        if let on = saved["continueAfterRestart"] as? Bool { Self.state.continueAfterRestart = on }
-                    }
-                }
-                finish(status: 200, body: json(Self.state.lock.withLock {
-                    ["includeWorktrees": Self.state.projectIncludeWorktrees, "autoArchive": Self.state.projectAutoArchive,
-                     "resumeAfterLimit": Self.state.resumeAfterLimit, "continueAfterRestart": Self.state.continueAfterRestart]
-                })); return
-            case "/api/v1/conversations/\(conversation)/usage-resume" where method == "DELETE":
-                let had = Self.state.lock.withLock { () -> Bool in
-                    defer { Self.state.usageResumeAt = nil }
-                    return Self.state.usageResumeAt != nil
-                }
-                finish(status: had ? 204 : 404, body: Data()); return
-            case "/api/v1/projects":
-                let created = Self.state.lock.withLock { Self.state.createdProjects }
-                let deletedProjects = Self.state.lock.withLock { Self.state.deletedProjects }
-                // The OpenCode fixture's Mac found Cursor not installed: pickers leave it out (O11).
-                let uninstalledCursor: [[String: Any]] = DiagnosticSubagentFixture.opencodeFixture
-                    ? [["family": AgentFamily.cursor.rawValue, "available": false, "installed": false,
-                        "capabilities": ProviderCapabilities.fixtureMacJSON(.cursor)]] : []
-                finish(status: 200, body: json([
-                    "skillsVersion": 1,
-                    "terminalVersion": ProcessInfo.processInfo.arguments.contains("-diagnostics-terminal-available") ? 1 : 0,
-                    "projects": (created + (DiagnosticSubagentFixture.voiceCommandFixture ? [DiagnosticSubagentFixture.voiceErrandsProject] : [])
-                        + [readProject()] + (DiagnosticSubagentFixture.sidebarReorderFixture
-                            ? [["id": "reorder-project", "name": "Weekend plans", "isIncluded": true, "isPinned": false, "rootsRevision": 1, "folders": [], "createdAt": "fixture"]] : [])
-                        + (DiagnosticSubagentFixture.slowProjectFixture ? [DiagnosticSubagentFixture.slowProject] : [])
-                        + (DiagnosticSubagentFixture.noProjectFixture
-                            ? [["id": "scratch", "name": "No project", "isIncluded": true, "isPinned": false, "rootsRevision": 1,
-                              // As wonderd lists it once a chat has used it: its one folder.
-                              "folders": DiagnosticSubagentFixture.t3CodeLaunchFixture
-                                ? [["id": "scratch-folder", "path": "/fixture-scratch", "name": "Cupola Scratch", "isPrimary": true, "isAvailable": true]] : [],
-                              "createdAt": "fixture"]] : []))
-                        .filter { !deletedProjects.contains($0["id"] as? String ?? "") },
-                    "families": DiagnosticSubagentFixture.rewindFixture ? DiagnosticSubagentFixture.rewindFamilies()
-                        : DiagnosticSubagentFixture.wonderSkillsFixture ? wonderSkillFamilies()
-                        : [DiagnosticSubagentFixture.composerCompletionFixture
-                        ? ["family": family, "available": true, "capabilities": DiagnosticSubagentFixture.composerCompletionCapabilities()]
-                        : ["family": family, "available": true, "capabilities": ProviderCapabilities.fixtureMacJSON(DiagnosticSubagentFixture.projectFamily)]
-                            .merging(DiagnosticSubagentFixture.codexSignedOutFixture && family == AgentFamily.codex.rawValue ? ["signedOut": true] : [:]) { $1 }]
-                        // A switch to Claude needs Claude's record: a family the host
-                        // does not describe offers nothing (no access choices).
-                        + (DiagnosticSubagentFixture.projectProviderSwitchFixture
-                           ? [["family": AgentFamily.claude.rawValue, "available": true, "capabilities": ProviderCapabilities.fixtureMacJSON(.claude)]] : [])
-                        // The T3 Code launch fixture's Mac also runs OpenCode (DeepSeek).
-                        + (DiagnosticSubagentFixture.t3CodeLaunchFixture
-                           ? [["family": AgentFamily.opencode.rawValue, "available": true, "capabilities": ProviderCapabilities.fixtureMacJSON(.opencode)]] : [])
-                        + uninstalledCursor,
-                    "modesVersion": 1, "archiveVersion": 2,
-                    "deleteVersion": ProcessInfo.processInfo.arguments.contains("-diagnostics-delete-unsupported") ? 0 : 1,
-                    "projectDeleteVersion": 1,
-                    "pinned": archived || deleted || deletedProjects.contains("read-project") || (DiagnosticSubagentFixture.worktreesFixture && !Self.state.lock.withLock { Self.state.projectIncludeWorktrees }) ? [] : (DiagnosticSubagentFixture.performanceFixture
-                        ? DiagnosticSubagentFixture.performanceIDs.map(DiagnosticSubagentFixture.performanceThread)
-                        : projectReadThreads() + bannerThreads()).map { ["projectId": "read-project", "thread": $0] }
-                ])); return
-            case "/api/v1/conversations/\(conversation)/commands" where DiagnosticSubagentFixture.composerCompletionFixture:
-                finish(status: 200, body: json(DiagnosticSubagentFixture.composerCommands)); return
-            case "/api/v1/conversations/\(conversation)/workspace/search" where DiagnosticSubagentFixture.composerCompletionFixture:
-                let query = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems }?
-                    .first { $0.name == "q" }?.value ?? ""
-                finish(status: 200, body: json(DiagnosticSubagentFixture.composerFileSearch(query))); return
-            case "/api/v1/conversations/\(conversation)/mentions/threads" where DiagnosticSubagentFixture.composerCompletionFixture:
-                let query = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems }?
-                    .first { $0.name == "q" }?.value ?? ""
-                finish(status: 200, body: json(DiagnosticSubagentFixture.composerThreadSearch(query))); return
-            case "/api/v1/search":
-                // Message search: a thread on the Mac Wonder has not opened yet
-                // and a message Wonder stored, both for "scout".
-                let query = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?
-                    .queryItems?.first { $0.name == "q" }?.value?.lowercased() ?? ""
-                let hourAgo = String(Int(Date().timeIntervalSince1970 * 1000) - 3_600_000)
-                let results: [[String: Any]] = query.contains("scout") ? [
-                    ["kind": "thread", "id": "fixture-native-thread", "title": "Scout follow-up on the Mac",
-                     "snippet": "Ask the <mark>Scout</mark> for a rainy-day option", "conversationId": NSNull(),
-                     "updatedAt": hourAgo, "deepLink": "#/chats", "projectId": "read-project",
-                     "reference": "\(family):read-fixture", "family": family],
-                    ["kind": "message", "id": "fixture-parent-message", "title": DiagnosticSubagentFixture.threadName,
-                     "snippet": "Start the verified <mark>Scout</mark>.", "conversationId": conversation,
-                     "updatedAt": String(Int(Date().timeIntervalSince1970 * 1000) - 2 * 86_400_000),
-                     "deepLink": "#/chats/\(conversation)?focus=fixture-parent-message&kind=message"]
-                ] : []
-                finish(status: 200, body: json(["results": results, "nextCursor": NSNull(), "partial": false])); return
-            case "/api/v1/conversations/\(conversation)/search/occurrences":
-                finish(status: 200, body: json(["supported": true, "occurrences": [
-                    ["itemId": "fixture-parent-reply", "turnId": "fixture-parent-turn", "snippet": "The <mark>Scout</mark> is ready."]]])); return
-            case "/api/v1/projects/read-project/threads":
-                if DiagnosticSubagentFixture.recoveryCase != nil, method == "POST" {
-                    // Metadata-only reservation, as createThread asks. The real
-                    // composer then uploads and submits through send-states.
-                    finish(status: 201, body: json(["conversation": projectReadThread()])); return
-                }
-                let arguments = ProcessInfo.processInfo.arguments
-                // The Mac cannot list threads at all (its store failed); retrying cannot help yet.
-                if arguments.contains("-diagnostics-project-threads-down") {
-                    finish(status: 503, body: Data("{}".utf8)); return
-                }
-                // A busy Mac answers before Codex finishes reading: no rows yet,
-                // a cursor and `loading`, twice per launch; then the rows.
-                if arguments.contains("-diagnostics-project-threads-still-reading"),
-                   Self.state.lock.withLock({ Self.state.stillReadingReads += 1; return Self.state.stillReadingReads <= 2 }) {
-                    finish(status: 200, body: json(["threads": [Any](), "nextCursor": "still-reading", "partial": [Any](), "loading": true])); return
-                }
-                // Codex keeps not answering; no native rows have arrived yet. With
-                // project-threads-recovers it answers after `wonderctl signal threads-recover`,
-                // and its one thread (not pinned) joins the list.
-                let recovered = arguments.contains("-diagnostics-project-threads-partial")
-                    && arguments.contains("-diagnostics-project-threads-recovers")
-                    && DiagnosticSubagentFixture.signalled("threads-recover")
-                let partial = arguments.contains("-diagnostics-project-threads-partial") && !recovered
-                let isFilter = DiagnosticSubagentFixture.sidebarFiltersFixture
-                var rows = (archived || deleted ? [] : projectReadThreads() + bannerThreads()) + sidebarStatusThreads()
-                var filterCursor: String?
-                if isFilter {
-                    // Two rows without a running reply fill the first page (limit 5), so
-                    // Older task waits behind Show more and a refresh keeps it once read.
-                    // Watch the build still runs background work, so Working keeps it.
-                    let older: [[String: Any]] = [("codex:filters-idle-1", "codex", "Plan the sprint", 1),
-                        ("claude:filters-background", "claude", "Watch the build", 1),
-                        ("opencode:older-filter", "opencode", "Older task", 0)].map { reference, family, title, updatedAt in
-                        ["reference": reference, "conversationId": reference == "opencode:older-filter" ? "older-filter-chat" : NSNull(),
-                         "title": title, "family": family, "updatedAt": updatedAt, "isPinned": false, "hasUnread": false,
-                         "isWorking": reference == "opencode:older-filter",
-                         "backgroundWork": reference == "claude:filters-background"]
-                    }
-                    let query = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems ?? []
-                    let page = DiagnosticSubagentFixture.catalogPage(rows + older, query: query)
-                    rows = page.threads; filterCursor = page.nextCursor
-                }
-                if DiagnosticSubagentFixture.worktreesFixture {
-                    if Self.state.lock.withLock({ Self.state.projectIncludeWorktrees }) {
-                        rows = [projectReadThread()] + [AgentFamily.claude, .opencode].map { provider in
-                            ["reference": provider.rawValue + ":worktree-fixture", "conversationId": NSNull(),
-                             "title": provider.title + " worktree task", "family": provider.rawValue,
-                             "updatedAt": 1, "isPinned": false, "hasUnread": false, "isWorking": true,
-                             "worktreeLabel": "agent/fixture-worker"] as [String: Any]
-                        }
-                    } else { rows = [] }
-                }
-                if DiagnosticSubagentFixture.performanceFixture { rows = DiagnosticSubagentFixture.performanceIDs.map(DiagnosticSubagentFixture.performanceThread) }
-                let staleWorking = DiagnosticSubagentFixture.staleWorkingFixture
-                if staleWorking { rows += DiagnosticSubagentFixture.staleWorkerThreads() }
-                if partial { rows = [] }
-                if DiagnosticSubagentFixture.projectT3TasksFixture {
-                    // The Mac leaves T3 Code's delegate children of this chat out of Chats (they list under
-                    // its agent tasks); a child whose chat T3 Code no longer has is listed, marked.
-                    rows.append(["reference": "claude:t3-orphan-fixture", "conversationId": NSNull(), "title": "Audit the old captures",
-                                 "family": "claude", "updatedAt": 0, "isPinned": false, "hasUnread": false, "isWorking": false,
-                                 "isSubagent": true])
-                }
-                if recovered {
-                    rows.append(["reference": "codex:recovered-fixture", "conversationId": NSNull(), "title": "Recovered thread",
-                                 "family": "codex", "updatedAt": 2, "isPinned": false, "hasUnread": false, "isWorking": false])
-                }
-                let page = json(["threads": rows, "nextCursor": partial ? "pending-native-head" as Any : filterCursor.map { $0 as Any } ?? NSNull(),
-                    "partial": partial ? [["family": "codex", "detail": "Codex threads could not be loaded."]]
-                        : staleWorking ? [["family": "claude", "detail": "Some Claude Code activity could not be refreshed."]] : []])
-                // A Mac that scans Codex's saved threads answers in 13-24 s (measured);
-                // this one takes 17 s.
-                if arguments.contains("-diagnostics-project-threads-slow") {
-                    DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(17)) { [self] in finish(status: 200, body: page) }
-                    return
-                }
-                finish(status: 200, body: page); return
-            case "/api/v1/projects/read-project/threads/archived":
-                let closed = DiagnosticSubagentFixture.settledElsewhereRows.filter { row in
-                    !Self.state.lock.withLock { Self.state.settledRestored.contains(row["reference"] as? String ?? "") }
-                }
-                finish(status: 200, body: json(["threads": (archived && !deleted ? [projectReadThread()] : []) + closed, "partial": []])); return
-            case "/api/v1/projects/read-project/threads/attach" where DiagnosticSubagentFixture.settledElsewhereFixture:
-                // Restore attaches a closed-elsewhere row first; it leaves the list.
-                if let body, let fields = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
-                   let reference = fields["reference"] as? String,
-                   DiagnosticSubagentFixture.settledElsewhereRows.contains(where: { $0["reference"] as? String == reference }) {
-                    _ = Self.state.lock.withLock { Self.state.settledRestored.insert(reference) }
-                }
-                finish(status: 200, body: json(projectReadThread())); return
-            case "/api/v1/projects/read-project/threads/attach":
-                if DiagnosticSubagentFixture.chatOpenRefusedFixture {
-                    finish(status: 403, body: json(["error": "This thread is outside the project's folders."])); return
-                }
-                if DiagnosticSubagentFixture.chatOpenOutsideFixture {
-                    Self.state.lock.withLock { Self.state.chatOpenAttached = true }
-                    finish(status: 200, body: json(projectReadThread())); return
-                }
-                if DiagnosticSubagentFixture.chatOpenTimeoutFixture || DiagnosticSubagentFixture.chatOpenHeldFixture {
-                    let attempt = Self.state.lock.withLock { Self.state.chatOpenAttachAttempts += 1; return Self.state.chatOpenAttachAttempts }
-                    if DiagnosticSubagentFixture.chatOpenTimeoutFixture, attempt == 1 {
-                        client?.urlProtocol(self, didFailWithError: URLError(.timedOut)); return
-                    }
-                    let complete: @Sendable () -> Void = { [self] in
-                        Self.state.lock.withLock { Self.state.chatOpenAttached = true }
-                        finish(status: 200, body: json(projectReadThread()))
-                    }
-                    if DiagnosticSubagentFixture.chatOpenHeldFixture { DiagnosticSubagentFixture.afterSignal("chat-open", complete) }
-                    else { complete() }
-                    return
-                }
-                if DiagnosticSubagentFixture.performanceFixture {
-                    guard let body, let fields = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
-                          let reference = fields["reference"] as? String,
-                          let id = reference.split(separator: ":").last.map(String.init),
-                          DiagnosticSubagentFixture.performanceIDs.contains(id) else {
-                        finish(status: 400, body: Data("{}".utf8)); return
-                    }
-                    finish(status: 200, body: json(DiagnosticSubagentFixture.performanceThread(id))); return
-                }
-                finish(status: 200, body: json(projectReadThread())); return
-            case "/api/v1/conversations/\(conversation)/history/activity"
-                where DiagnosticSubagentFixture.taskFinishesIdleFixture:
-                // Identical before/after the child finishes: no parent turn or
-                // item-count change can accidentally refresh the roster.
-                finish(status: 200, body: json(["latestTurnId": "idle-parent-turn", "latestTurnStatus": "completed",
-                    "latestTurnItems": 1, "runningElsewhere": false, "openElsewhere": false, "tasksOnMac": false])); return
-            case "/api/v1/conversations/\(conversation)/history/activity"
-                where ProcessInfo.processInfo.arguments.contains("-diagnostics-current-step-finishes"):
-                // The open chat's activity check sees the computer's turn finish, so the app
-                // re-reads the history, the agent tasks and the sidebar as it does for a real Mac.
-                let finished = DiagnosticSubagentFixture.currentStepFinished
-                finish(status: 200, body: json(["latestTurnId": "current-step-turn", "latestTurnStatus": finished ? "completed" : "inProgress",
-                    "latestTurnItems": 1, "runningElsewhere": !finished, "openElsewhere": false, "tasksOnMac": false])); return
-            case "/api/v1/conversations/\(conversation)/history/activity" where DiagnosticSubagentFixture.sendHeldByAppFixture:
-                let (free, t3Code, t3CodeSends) = Self.state.lock.withLock { (Self.state.takenOver, Self.state.t3CodeState, Self.state.t3CodeSends) }
-                // Connected to T3 Code, the Mac sends into its thread instead of waiting.
-                let sends = DiagnosticSubagentFixture.t3CodeFixture && t3CodeSends
-                // A reply T3 Code runs, until Stop.
-                let running = DiagnosticSubagentFixture.t3CodeRunningFixture && DiagnosticSubagentFixture.t3CodeAction != "stopped"
-                var activity: [String: Any] = ["latestTurnId": DiagnosticSubagentFixture.t3CodeRunningFixture ? "t3-running-turn" : "held-by-app-turn",
-                    "latestTurnStatus": running ? "inProgress" : "completed", "latestTurnItems": 1,
-                    "runningElsewhere": running, "openElsewhere": !free && !sends, "tasksOnMac": false]
-                if !free {
-                    let tasks = DiagnosticSubagentFixture.t3CodeRunningFixture ? 0 : 2
-                    var holder: [String: Any] = ["app": "T3 Code", "kind": "app", "replying": running, "background": tasks > 0, "backgroundTasks": tasks,
-                                                 "waits": !sends, "canTakeOver": true]
-                    if DiagnosticSubagentFixture.t3CodeFixture {
-                        // As wonderd: how messages reach T3 Code's thread, or why they wait.
-                        let (delivery, reason): (String, String?) = sends ? ("sends", nil)
-                            : t3Code == "connected" ? ("notFound", "unreachable")
-                            : t3Code == "expired" ? ("connect", "expired") : ("connect", "signedOut")
-                        holder["t3Code"] = delivery
-                        if let reason { holder["t3CodeReason"] = reason }
-                    }
-                    activity["heldBy"] = holder
-                }
-                finish(status: 200, body: json(activity)); return
-            case "/api/v1/conversations/\(conversation)/history/activity" where DiagnosticSubagentFixture.nativeSessionFixture:
-                finish(status: 200, body: json(["latestTurnId": "current-step-turn", "latestTurnStatus": "completed",
-                    "latestTurnItems": 1, "runningElsewhere": false, "openElsewhere": false, "tasksOnMac": false,
-                    "threadStatus": ["type": DiagnosticSubagentFixture.nativeSessionIdle ? "idle" : "active", "activeFlags": []]])); return
-            case "/api/v1/conversations/\(conversation)/history/activity" where DiagnosticSubagentFixture.contextUsageOfflineFixture:
-                finish(status: 503, body: json(["error": "offline"])); return
-            case "/api/v1/conversations/\(conversation)/history/activity" where DiagnosticSubagentFixture.contextUsageUnreportedFixture:
-                finish(status: 200, body: json(["latestTurnId": "layout-turn-last", "latestTurnStatus": "completed",
-                    "runningElsewhere": false, "openElsewhere": false, "tasksOnMac": false,
-                    "contextUsage": NSNull(),
-                    "contextUsageNote": "Codex has not reported this chat's context yet. It shows once a reply reports it."])); return
-            case "/api/v1/conversations/\(conversation)/history/activity" where DiagnosticSubagentFixture.contextUsageTypicalFixture:
-                finish(status: 200, body: json(["latestTurnId": "layout-turn-last", "latestTurnStatus": "completed",
-                    "runningElsewhere": false, "openElsewhere": false, "tasksOnMac": false,
-                    "contextUsage": ["usedTokens": 84_210, "windowTokens": 1_000_000, "windowIsTypical": true,
-                                     "atMs": Int(Date().timeIntervalSince1970 * 1000)]])); return
-            case "/api/v1/conversations/\(conversation)/history/activity" where DiagnosticSubagentFixture.contextUsageTokensOnlyFixture:
-                finish(status: 200, body: json(["latestTurnId": "layout-turn-last", "latestTurnStatus": "completed",
-                    "runningElsewhere": false, "openElsewhere": false, "tasksOnMac": false,
-                    "contextUsage": ["usedTokens": 61_600, "windowTokens": 0, "atMs": Int(Date().timeIntervalSince1970 * 1000) - 3 * 3_600_000]])); return
-            case "/api/v1/conversations/\(conversation)/history/activity" where DiagnosticSubagentFixture.contextUsageFixture:
-                finish(status: 200, body: json(["latestTurnId": "layout-turn-last", "latestTurnStatus": "completed",
-                    "runningElsewhere": false, "openElsewhere": false, "tasksOnMac": false,
-                    "contextUsage": ["usedTokens": 84_210, "windowTokens": 258_400, "atMs": Int(Date().timeIntervalSince1970 * 1000) - 3 * 3_600_000]])); return
-            case "/api/v1/conversations/\(conversation)/history/activity" where DiagnosticSubagentFixture.macWakeFixture:
-                finish(status: 200, body: json(["latestTurnId": "mac-turn", "latestTurnStatus": "completed", "latestTurnItems": 1,
-                    "runningElsewhere": false, "openElsewhere": false, "tasksOnMac": false])); return
-            case "/api/v1/conversations/\(conversation)/history/refresh":
-                Self.state.lock.withLock { Self.state.historyRefreshes += 1; if Self.state.macWrote { Self.state.macImported = true } }
-                finish(status: 200, body: json(["state": "completed"])); return
-            case "/api/v1/conversations/\(conversation)/turns/t3-running-turn/steer" where DiagnosticSubagentFixture.t3CodeRunningFixture && method == "POST":
-                // As wonderd: Send now goes into T3 Code's running reply there.
-                guard let body, let request = try? JSONDecoder().decode(SendRequest.self, from: body) else {
-                    finish(status: 400, body: Data("{}".utf8)); return
-                }
-                Self.state.lock.withLock {
-                    Self.state.t3CodeAction = "steered"
-                    Self.state.sentMessages.append((request.clientMessageId, request.body, Date(), false))
-                }
-                finish(status: 202, body: json(["clientMessageId": request.clientMessageId,
-                    "wonderMessageId": "sent-\(request.clientMessageId)", "conversationId": conversation,
-                    "bodySha256": ConversationFile.digest(Data(request.body.utf8)), "deliveryState": "accepted_by_wonder",
-                    "queued": false])); return
-            case "/api/v1/conversations/\(conversation)/turns/t3-running-turn/interrupt" where DiagnosticSubagentFixture.t3CodeRunningFixture && method == "POST":
-                // As wonderd: T3 Code takes the Stop; the reply ends a moment later.
-                Self.state.lock.withLock { Self.state.t3CodeAction = "stopped" }
-                finish(status: 202, body: json(["stopConfirmed": false])); return
-            case let steer where DiagnosticSubagentFixture.sendGuideEndedFixture && method == "POST"
-                && steer.hasPrefix("/api/v1/conversations/\(conversation)/turns/") && steer.hasSuffix("/steer"):
-                guard let body, let request = try? JSONDecoder().decode(SendRequest.self, from: body) else {
-                    finish(status: 400, body: Data("{}".utf8)); return
-                }
-                Self.state.lock.withLock { Self.state.sentMessages.append((request.clientMessageId, request.body, Date(), true)) }
-                finish(status: 202, body: json(["clientMessageId": request.clientMessageId,
-                    "wonderMessageId": "sent-\(request.clientMessageId)", "conversationId": conversation,
-                    "bodySha256": ConversationFile.digest(Data(request.body.utf8)), "deliveryState": "accepted_by_wonder",
-                    "queued": true])); return
-            case let steer where DiagnosticSubagentFixture.sendStatesFixture && method == "POST"
-                && steer.hasPrefix("/api/v1/conversations/\(conversation)/turns/") && steer.hasSuffix("/steer"):
-                guard let body, let request = try? JSONDecoder().decode(SendRequest.self, from: body),
-                      request.expectedTurnId == "send-running-turn" else {
-                    finish(status: 409, body: Data("{}".utf8)); return
-                }
-                Self.state.lock.withLock {
-                    if !Self.state.sentMessages.contains(where: { $0.client == request.clientMessageId }) {
-                        Self.state.sentMessages.append((request.clientMessageId, request.body, Date(), false))
-                    } else { Self.state.duplicateSends += 1 }
-                }
-                finish(status: 202, body: json(["clientMessageId": request.clientMessageId,
-                    "wonderMessageId": "sent-\(request.clientMessageId)", "conversationId": conversation,
-                    "bodySha256": ConversationFile.digest(Data(request.body.utf8)), "deliveryState": "accepted_by_wonder", "queued": false])); return
-            case "/api/v1/conversations/\(conversation)/files" where DiagnosticSubagentFixture.sendStatesFixture && method == "POST":
-                // As the Mac: stores an attachment and answers with its record, which the app verifies.
-                guard let body, let upload = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
-                      let id = upload["clientUploadId"] as? String, let encoded = upload["contentBase64"] as? String,
-                      let data = Data(base64Encoded: encoded) else {
-                    finish(status: 400, body: Data("{}".utf8)); return
-                }
-                Self.state.lock.withLock { Self.state.uploadedFiles += 1; Self.state.uploadedHashes.append(ConversationFile.digest(data)) }
-                finish(status: 200, body: json(["id": "upload-\(id)", "name": upload["name"] as? String ?? "Attachment",
-                    "mimeType": (upload["mimeType"] as? String).map { $0 as Any } ?? NSNull(), "byteSize": data.count,
-                    "sha256": ConversationFile.digest(data), "state": "available", "updatedAt": "fixture"])); return
-            case "/api/v1/conversations/\(conversation)/messages" where DiagnosticSubagentFixture.sendHostStatus != nil && method == "POST":
-                // The Mac answers every send with one status and stores nothing: 422 is a
-                // lasting refusal (the draft returns), 503 can pass (the send stays pending).
-                finish(status: DiagnosticSubagentFixture.sendHostStatus ?? 503, body: Data("{}".utf8)); return
-            case "/api/v1/conversations/\(conversation)/messages" where DiagnosticSubagentFixture.sendStatesFixture && method == "POST":
-                guard let body, let request = try? JSONDecoder().decode(SendRequest.self, from: body) else {
-                    finish(status: 400, body: Data("{}".utf8)); return
-                }
-                // Holds the moment before the Mac's receipt arrives.
-                let afterReceiptHold: (@escaping @Sendable () -> Void) -> Void = DiagnosticSubagentFixture.liveReachabilityFixture
-                    ? { DiagnosticSubagentFixture.afterSignal("probe-back", $0) }
-                    : DiagnosticSubagentFixture.sendHeldFixture
-                    ? { DiagnosticSubagentFixture.afterSignal("receipt", $0) }
-                    : { DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(1500), execute: $0) }
-                afterReceiptHold { [self] in
-                    // Queued behind the running reply, or behind an earlier message's turn.
-                    // Idempotent by client id, as the Mac is (UNIQUE device_id, client_message_id):
-                    // a resend of the same message returns its first receipt, never a second, queued one.
-                    let queued = Self.state.lock.withLock {
-                        if let sent = Self.state.sentMessages.first(where: { $0.client == request.clientMessageId }) {
-                            Self.state.duplicateSends += 1
-                            NSLog("diagnostics fixture: resend of message %@ (%d)", request.clientMessageId, Self.state.duplicateSends)
-                            return sent.queued
-                        }
-                        Self.state.sentAttachments += request.attachmentIds.count
-                        if DiagnosticSubagentFixture.t3CodeRunningFixture, Self.state.t3CodeState == "connected", request.takeOver != true,
-                           Self.state.t3CodeAction != "stopped" {
-                            // As wonderd: sent into T3 Code's thread, which queues it behind its reply.
-                            Self.state.t3Queued.insert(request.clientMessageId)
-                            Self.state.sentMessages.append((request.clientMessageId, request.body, Date(), false))
-                            return false
-                        }
-                        if DiagnosticSubagentFixture.t3CodeRunningFixture, Self.state.t3CodeState == "connected", request.takeOver == true {
-                            // As wonderd: T3 Code restarts its reply with the message and keeps the thread.
-                            Self.state.t3CodeAction = "restarted"
-                            Self.state.sentMessages.append((request.clientMessageId, request.body, Date(), false))
-                            return false
-                        }
-                        if DiagnosticSubagentFixture.sendHeldByAppFixture, request.takeOver == true {
-                            // As wonderd: the holder stops, then waiting messages go first.
-                            Self.state.takenOver = true
-                            for index in Self.state.sentMessages.indices { Self.state.sentMessages[index].queued = false }
-                            Self.state.sentMessages.append((request.clientMessageId, request.body, Date(), false))
-                            return false
-                        }
-                        // As wonderd, and as this fixture's history projects it: connected,
-                        // T3 Code's thread takes the message at once and no turn runs here,
-                        // so nothing is left for a later message to wait behind.
-                        let intoT3Code = DiagnosticSubagentFixture.t3CodeFixture && DiagnosticSubagentFixture.sendHeldByAppFixture
-                            && Self.state.t3CodeSends && !Self.state.takenOver
-                        let heldByApp = DiagnosticSubagentFixture.sendHeldByAppFixture && !Self.state.takenOver && !intoT3Code
-                        let queued = !intoT3Code && (DiagnosticSubagentFixture.sendRunningFixture || !Self.state.sentMessages.isEmpty || heldByApp)
-                        Self.state.sentMessages.append((request.clientMessageId, request.body, Date(), queued))
-                        return queued
-                    }
-                    var receipt: [String: Any] = ["clientMessageId": request.clientMessageId,
-                        "wonderMessageId": "sent-\(request.clientMessageId)", "conversationId": conversation,
-                        "bodySha256": ConversationFile.digest(Data(request.body.utf8)), "deliveryState": "accepted_by_wonder"]
-                    if !DiagnosticSubagentFixture.sendLegacyQueueFixture { receipt["queued"] = queued }
-                    finish(status: 202, body: json(receipt))
-                }
-                return
-            case let retry where DiagnosticSubagentFixture.sendRefusedFixture && method == "POST"
-                && retry.hasPrefix("/api/v1/messages/sent-") && retry.hasSuffix("/retry"):
-                let client = String(retry.dropFirst("/api/v1/messages/sent-".count).dropLast("/retry".count))
-                let body = Self.state.lock.withLock {
-                    Self.state.retriedMessages.insert(client)
-                    return Self.state.sentMessages.first { $0.client == client }?.body ?? ""
-                }
-                finish(status: 202, body: json(["clientMessageId": client, "wonderMessageId": "sent-\(client)", "conversationId": conversation,
-                    "bodySha256": ConversationFile.digest(Data(body.utf8)), "deliveryState": "accepted_by_wonder"])); return
-            case let path where DiagnosticSubagentFixture.t3CodeRunningFixture && method == "POST"
-                && path.hasPrefix("/api/v1/conversations/\(conversation)/queue/sent-"):
-                // As wonderd: Send now on a message T3 Code queued steers T3 Code's running reply with it.
-                let value = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-                let client = String(path.dropFirst("/api/v1/conversations/\(conversation)/queue/sent-".count))
-                let steered = Self.state.lock.withLock { () -> Bool in
-                    guard value["expectedRevision"] as? Int == 1, value["expectedTurnId"] as? String == "t3-running-turn",
-                          Self.state.t3CodeAction != "stopped", Self.state.t3Queued.remove(client) != nil else { return false }
-                    Self.state.t3CodeAction = "steered"
-                    return true
-                }
-                finish(status: steered ? 200 : 409, body: Data("{}".utf8)); return
-            case let path where DiagnosticSubagentFixture.sendStatesFixture && method == "POST"
-                && path.hasPrefix("/api/v1/conversations/\(conversation)/queue/sent-"):
-                let value = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-                let client = String(path.dropFirst("/api/v1/conversations/\(conversation)/queue/sent-".count))
-                let changed = Self.state.lock.withLock { () -> Bool in
-                    guard let index = Self.state.sentMessages.firstIndex(where: { $0.client == client && $0.queued }),
-                          value["expectedRevision"] as? Int == (Self.state.queueRevisions[client] ?? 1) else { return false }
-                    if value["cancel"] as? Bool == true {
-                        Self.state.voiceSentNow.insert(client)
-                        Self.state.removedQueued.insert(client)
-                    } else if let turn = value["expectedTurnId"] as? String {
-                        guard turn == "send-running-turn" else { return false }
-                        Self.state.sentMessages[index].queued = false
-                        Self.state.voiceSentNow.insert(client)
-                    } else if let text = value["body"] as? String {
-                        Self.state.sentMessages[index].body = text
-                        Self.state.queueRevisions[client] = (Self.state.queueRevisions[client] ?? 1) + 1
-                    } else { return false }
-                    return true
-                }
-                finish(status: changed ? 200 : 409, body: Data("{}".utf8)); return
-            case "/api/v1/conversations/\(conversation)/queue" where DiagnosticSubagentFixture.sendStatesFixture:
-                let (sent, sentNow, inT3Code) = Self.state.lock.withLock { (Self.state.sentMessages, Self.state.voiceSentNow, Self.state.t3Queued) }
-                let listed = sent.filter { !sentNow.contains($0.client) && ($0.queued || inT3Code.contains($0.client)
-                    || (DiagnosticSubagentFixture.sendLegacyQueueFixture && !DiagnosticSubagentFixture.sendDispatched($0.acceptedAt))) }
-                finish(status: 200, body: json(listed.map { message -> [String: Any] in
-                    var item: [String: Any] = ["id": "sent-\(message.client)", "clientMessageId": message.client,
-                        "body": message.body, "revision": Self.state.lock.withLock { Self.state.queueRevisions[message.client] ?? 1 }, "attachmentIds": [String]()]
-                    if inT3Code.contains(message.client) { item["waitsInT3Code"] = true }
-                    return item
-                })); return
-            case "/api/v1/project-conversations/\(conversation)/fork" where DiagnosticSubagentFixture.projectActionsFixture && method == "POST":
-                let respond: @Sendable () -> Void = { [self] in
-                    if ProcessInfo.processInfo.arguments.contains("-diagnostics-project-fork-conflict") {
-                        finish(status: 409, body: Data("{}".utf8))
-                    } else {
-                        finish(status: 200, body: json(["reference": "codex:fork-fixture", "conversationId": DiagnosticSubagentFixture.forkID,
-                            "title": "Read status fixture (fork)", "family": "codex", "updatedAt": 2, "isPinned": false,
-                            "hasUnread": false, "isWorking": false]))
-                    }
-                }
-                if DiagnosticSubagentFixture.forkHeldFixture {
-                    DiagnosticSubagentFixture.afterSignal("fork", respond)
-                } else { respond() }
-                return
-            case "/api/v1/project-conversations/\(DiagnosticSubagentFixture.forkID)" where DiagnosticSubagentFixture.projectActionsFixture:
-                finish(status: 200, body: json([
-                    "conversationId": DiagnosticSubagentFixture.forkID, "projectId": "read-project", "projectName": "Read status",
-                    "title": "Read status fixture (fork)", "family": "codex", "model": "gpt-fixture", "effort": "high",
-                    "serviceTier": NSNull(), "accessMode": "read_only", "workingFolder": "/fixture", "workingFolderName": "fixture",
-                    "isPinned": false, "hasUnread": false, "hasNativeSession": true, "folderInProject": true,
-                    "claudeApproval": "ask", "planMode": false, "isArchived": false
-                ])); return
-            case "/api/v1/conversations/\(DiagnosticSubagentFixture.forkID)" where DiagnosticSubagentFixture.projectActionsFixture:
-                var snapshot = DiagnosticSubagentFixture.chatLayoutSnapshot()
-                snapshot["conversationId"] = DiagnosticSubagentFixture.forkID
-                finish(status: 200, body: json(snapshot)); return
-            case "/api/v1/project-conversations/\(DiagnosticSubagentFixture.t3LaunchedChatID)" where DiagnosticSubagentFixture.t3CodeLaunchFixture:
-                finish(status: 200, body: json(t3LaunchedDetail())); return
-            case let path where DiagnosticSubagentFixture.inAppBannerFixture &&
-                [DiagnosticSubagentFixture.bannerChatID, DiagnosticSubagentFixture.bannerApprovalChatID]
-                    .contains(where: { path == "/api/v1/project-conversations/\($0)" }):
-                let id = String(path.dropFirst("/api/v1/project-conversations/".count))
-                let title = id == DiagnosticSubagentFixture.bannerChatID ? "Weekend plans" : "Release checklist"
-                finish(status: 200, body: json([
-                    "conversationId": id, "projectId": "read-project", "projectName": "Read status",
-                    "title": title, "family": "codex", "accessMode": "workspace",
-                    "workingFolder": "/fixture", "workingFolderName": "fixture", "isPinned": true,
-                    "hasUnread": true, "hasNativeSession": true, "folderInProject": true
-                ])); return
-            case "/api/v1/project-conversations/\(DiagnosticSubagentFixture.outsideHistoryID)" where DiagnosticSubagentFixture.chatOpenOutsideFixture:
-                guard method == "GET" else { finish(status: 404, body: Data("{}".utf8)); return }
-                finish(status: 200, body: json([
-                    "conversationId": DiagnosticSubagentFixture.outsideHistoryID,
-                    "projectId": "read-project", "projectName": "Read status",
-                    "title": DiagnosticSubagentFixture.legacySignInHistoryFixture ? "Earlier sign-in" : "Review outside", "family": "codex", "accessMode": "read_only",
-                    "workingFolder": "/outside", "workingFolderName": "outside",
-                    "isPinned": false, "hasUnread": false, "hasNativeSession": true,
-                    "isArchived": false, "folderInProject": DiagnosticSubagentFixture.legacySignInHistoryFixture,
-                    "readOnlyReason": DiagnosticSubagentFixture.outsideHistoryReason
-                ])); return
-            case "/api/v1/project-conversations/\(conversation)":
-                // The catalog was read before this chat was archived on the computer.
-                if method == "GET", DiagnosticSubagentFixture.chatOpenArchivedFixture {
-                    Self.state.lock.withLock {
-                        if !Self.state.chatOpenArchiveDiscovered {
-                            Self.state.chatOpenArchiveDiscovered = true
-                            Self.state.projectArchived = true
-                        }
-                    }
-                }
-                if method == "PATCH", let fields = (try? JSONSerialization.jsonObject(with: body ?? Data())) as? [String: Any] {
-                    if DiagnosticSubagentFixture.acpFixture,
-                       fields["accessMode"] != nil || fields["claudeApproval"] != nil {
-                        finish(status: 422, body: Data("Change permissions in \(DiagnosticSubagentFixture.projectFamily.title) settings on your computer.".utf8)); return
-                    }
-                    if let value = fields["isArchived"] as? Bool {
-                        let fail = Self.state.lock.withLock {
-                            if Self.state.archiveFailures > 0 { Self.state.archiveFailures -= 1; return true }
-                            Self.state.projectArchived = value; return false
-                        }
-                        if fail { finish(status: 503, body: Data("The archive could not be confirmed. Try again.".utf8)); return }
-                    }
-                    if let unread = fields["hasUnread"] as? Bool { Self.state.lock.withLock { Self.state.projectUnread = unread } }
-                    if let access = fields["accessMode"] as? String {
-                        Self.state.lock.withLock { Self.state.projectAccessMode = access }
-                        if DiagnosticSubagentFixture.approvalSettingsFixture {
-                            DiagnosticSubagentFixture.approvalDefaults.set(access, forKey: "accessMode")
-                        }
-                    }
-                    if let approval = fields["claudeApproval"] as? String { Self.state.lock.withLock { Self.state.projectClaudeApproval = approval } }
-                    if let plan = fields["planMode"] as? Bool { Self.state.lock.withLock { Self.state.projectPlanMode = plan } }
-                    if let tier = fields["serviceTier"] as? String { Self.state.lock.withLock { Self.state.projectServiceTier = tier } }
-                    if let saved = fields["model"] as? String { Self.state.lock.withLock { Self.state.projectSavedModel = saved } }
-                }
-                var detail: [String: Any] = [
-                    "conversationId": conversation, "projectId": "read-project", "projectName": "Read status",
-                    "title": DiagnosticSubagentFixture.projectThreadTitle, "family": family,
-                    "model": DiagnosticSubagentFixture.projectModelID(saved: Self.state.lock.withLock { Self.state.projectSavedModel }),
-                    "effort": DiagnosticSubagentFixture.acpFixture ? NSNull() : "high" as Any,
-                    "serviceTier": speedFixture ? Self.state.lock.withLock { Self.state.projectServiceTier } as Any : NSNull(),
-                    "accessMode": Self.state.lock.withLock { Self.state.projectAccessMode },
-                    "workingFolder": "/fixture", "workingFolderName": "fixture",
-                    "isPinned": true, "hasUnread": Self.state.lock.withLock { Self.state.projectUnread },
-                    "hasNativeSession": DiagnosticSubagentFixture.projectActionsFixture || archiveFixture || DiagnosticSubagentFixture.projectSubagentFixture || DiagnosticSubagentFixture.projectFilesSendFixture || DiagnosticSubagentFixture.projectProviderSwitchFixture || DiagnosticSubagentFixture.sendStatesFixture, "folderInProject": true, "claudeApproval": Self.state.lock.withLock { Self.state.projectClaudeApproval }, "planMode": Self.state.lock.withLock { Self.state.projectPlanMode },
-                    "isArchived": Self.state.lock.withLock { Self.state.projectArchived }
-                ]
-                if DiagnosticSubagentFixture.t3CodePermissionFixture, DiagnosticSubagentFixture.t3PermissionMode != "unreadable" {
-                    detail["t3CodePermissions"] = ["runtimeMode": DiagnosticSubagentFixture.t3PermissionMode, "interactionMode": "default"]
-                }
-                if DiagnosticSubagentFixture.worktreesFixture { detail["worktreeLabel"] = "agent/fixture-worker" }
-                if let at = Self.state.lock.withLock({ Self.state.usageResumeAt }) { detail["resumesAt"] = at }
-                if DiagnosticSubagentFixture.codexQueueNoticeFixture {
-                    detail["hasNativeSession"] = true
-                    detail["notice"] = DiagnosticSubagentFixture.codexQueueNotice
-                }
-                finish(status: 200, body: json(detail)); return
-            case "/api/v1/project-conversations/\(conversation)/pull-requests" where DiagnosticSubagentFixture.projectPullRequestsFixture:
-                // As the Mac reports them: an open PR from the thread's branch with
-                // checks running, a merged one it linked whose checks failed, and
-                // a closed one in another repository.
-                let refresh = request.url?.query?.contains("refresh=true") == true
-                // Background reads return the refreshed cache, just like the Mac.
-                let refreshes = Self.state.lock.withLock {
-                    if refresh { Self.state.pullRequestRefreshes += 1 }
-                    return Self.state.pullRequestRefreshes
-                }
-                if refresh && refreshes == 2 && DiagnosticSubagentFixture.projectPullRequestsRefreshFails {
-                    DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(800)) { [self] in
-                        finish(status: 503, body: Data("GitHub could not be reached from your computer. Try again.".utf8))
-                    }
-                    return
-                }
-                func pr(_ number: Int, _ repository: String, _ title: String, _ state: String, _ checks: [String: Any]) -> [String: Any] {
-                    var row: [String: Any] = ["number": number, "repository": repository, "title": title, "state": state, "checks": checks,
-                     "url": "https://github.com/\(repository)/pull/\(number)"]
-                    if let details = DiagnosticPullRequestDetails.fields(number: number, refreshed: refreshes > 2) { row["details"] = details }
-                    return row
-                }
-                let signedOut = DiagnosticSubagentFixture.projectPullRequestsSignedOut
-                let needsAttention = ProcessInfo.processInfo.arguments.contains("-diagnostics-pull-requests-attention")
-                finish(status: 200, body: json(["version": 1, "available": !signedOut,
-                    "total": DiagnosticSubagentFixture.projectPullRequestsMany && !signedOut ? 148 : 3,
-                    "detail": signedOut ? "Sign in with the GitHub CLI (gh auth login) on your computer to see pull requests." : NSNull(),
-                    "pullRequests": signedOut ? [] : [
-                        pr(128, "example/wonder", "Show a thread's pull requests", "open",
-                           needsAttention ? ["state": "failing", "passed": 3, "failed": 1, "pending": 1]
-                                          : ["state": "pending", "passed": 3, "failed": 0, "pending": 2]),
-                        pr(121, "example/wonder", "Keep the composer above the keyboard", needsAttention ? "draft" : "merged",
-                           ["state": "failing", "passed": 4, "failed": 1, "pending": 0]),
-                        pr(7, "example/wonder-docs", "Document GitHub sign-in", "closed",
-                           ["state": "none", "passed": 0, "failed": 0, "pending": 0]),
-                    ]])); return
-            case "/api/v1/project-conversations/\(conversation)/subagents/\(DiagnosticSubagentFixture.thirdChildThreadID)/stop" where DiagnosticSubagentFixture.projectSubagentFixture && method == "POST":
-                if ProcessInfo.processInfo.arguments.contains("-diagnostics-project-claude-stop-fails") {
-                    finish(status: 409, body: Data("This task is running in Claude on your computer. Stop it there.".utf8)); return
-                }
-                Self.state.lock.withLock { _ = Self.state.projectTasksStopped.insert(DiagnosticSubagentFixture.thirdChildThreadID) }
-                finish(status: 200, body: json(["parentConversationId": conversation, "threadId": DiagnosticSubagentFixture.thirdChildThreadID,
-                    "title": "Audit the release checklist", "agentNickname": NSNull(), "agentRole": "general-purpose",
-                    "status": "interrupted", "isArchived": false, "canAcceptDirectInput": false, "namedSubagents": false,
-                    "kind": "agent", "canStop": false, "runningElsewhere": false, "updatedAt": "2026-10-08T10:30:00Z"])); return
-            case "/api/v1/project-conversations/\(conversation)/subagents/\(DiagnosticSubagentFixture.codexCommandID)/stop" where DiagnosticSubagentFixture.projectCodexCommandFixture && method == "POST":
-                Self.state.lock.withLock { _ = Self.state.projectTasksStopped.insert(DiagnosticSubagentFixture.codexCommandID) }
-                finish(status: 200, body: json(["parentConversationId": conversation, "threadId": DiagnosticSubagentFixture.codexCommandID,
-                    "title": "npm run dev", "agentNickname": NSNull(), "agentRole": "Background command",
-                    "status": "interrupted", "isArchived": false, "canAcceptDirectInput": false, "namedSubagents": false,
-                    "kind": "command", "canStop": false, "runningElsewhere": false, "updatedAt": NSNull()])); return
-            case "/api/v1/project-conversations/\(conversation)/subagents" where DiagnosticSubagentFixture.projectSubagentFixture:
-                if Self.state.lock.withLock({ Self.state.projectSubagentRosterFails }) {
-                    finish(status: 503, body: Data("Agent tasks could not be loaded".utf8)); return
-                }
-                if DiagnosticSubagentFixture.projectT3TasksFixture {
-                    // As the Mac lists them for a thread T3 Code holds: its delegate children are
-                    // `t3Task` rows with the relationship T3 Code reports; a background command
-                    // is listed with them.
-                    func row(_ id: String, _ title: String, _ role: String, _ kind: String, _ status: String, seconds: Int? = nil) -> [String: Any] {
-                        var row: [String: Any] = ["parentConversationId": conversation, "threadId": id, "title": title,
-                            "agentNickname": NSNull(), "agentRole": role, "status": status, "isArchived": false,
-                            "canAcceptDirectInput": false, "namedSubagents": false, "kind": kind, "canStop": false,
-                            "runningElsewhere": kind == "t3Task" && status == "active", "updatedAt": "2026-10-08T10:30:00Z"]
-                        if let seconds { row["durationSeconds"] = seconds }
-                        return row
-                    }
-                    finish(status: 200, body: json(["available": true, "detail": NSNull(), "subagents": [
-                        row(DiagnosticSubagentFixture.t3DoneTaskID, "Duo feedback videos: transcribe, find issues, visualize", "subagent", "t3Task", "completed"),
-                        row(DiagnosticSubagentFixture.t3RunningTaskID, "Check the release notes", "subagent", "t3Task", "active"),
-                        row(DiagnosticSubagentFixture.t3UnreadableTaskID, "Archive the old captures", "subagent", "t3Task", "completed"),
-                        row("t3-command-watch", "/tmp/asc/watch.sh", "Background command", "command", "completed", seconds: 807),
-                    ], "nextCurrentCursor": NSNull(), "nextArchivedCursor": NSNull()])); return
-                }
-                if DiagnosticSubagentFixture.taskFinishesIdleFixture {
-                    let finished = DiagnosticSubagentFixture.idleTaskFinished
-                    finish(status: 200, body: json(["available": true, "detail": NSNull(), "subagents": [[
-                        "parentConversationId": conversation, "threadId": DiagnosticSubagentFixture.thirdChildThreadID,
-                        "title": "Audit the release checklist", "agentRole": "general-purpose", "kind": "agent",
-                        "status": finished ? "completed" : "running", "isArchived": false,
-                        "canAcceptDirectInput": false, "namedSubagents": false, "canStop": !finished,
-                        "updatedAt": "2026-10-08T10:30:00Z"
-                    ]], "nextCurrentCursor": NSNull(), "nextArchivedCursor": NSNull()])); return
-                }
-                let staleProbe = ProcessInfo.processInfo.arguments.contains("-diagnostics-project-subagents-stale")
-                let pagedProbe = ProcessInfo.processInfo.arguments.contains("-diagnostics-project-subagents-paged")
-                let cycleProbe = ProcessInfo.processInfo.arguments.contains("-diagnostics-project-subagents-cycle")
-                let cursor = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems }?.first { $0.name == "cursor" }?.value
-                let scout: [String: Any] = [
-                    "parentConversationId": conversation, "threadId": DiagnosticSubagentFixture.childThreadID,
-                    "title": "Scout", "agentNickname": "Scout", "agentRole": "research",
-                    "status": staleProbe ? "active" : "notLoaded", "isArchived": false, "canAcceptDirectInput": false
-                ]
-                let builder: [String: Any] = [
-                    "parentConversationId": conversation, "threadId": DiagnosticSubagentFixture.secondChildThreadID,
-                    "title": "Builder", "agentNickname": "Builder", "agentRole": "implementation",
-                    "status": "completed", "isArchived": false, "canAcceptDirectInput": false
-                ]
-                if ProcessInfo.processInfo.arguments.contains("-diagnostics-project-claude-tasks") {
-                    // Claude Code background commands and agents, as the host lists them: no
-                    // nicknames, listed in an order that is not grouped, with a stoppable agent.
-                    let stopped = Self.state.lock.withLock { Self.state.projectTasksStopped }
-                    func task(_ id: String, _ title: String, _ kind: String, _ role: String, _ status: String,
-                              _ updatedAt: String, canStop: Bool = false, elsewhere: Bool = false, seconds: Int? = nil) -> [String: Any] {
-                        var row: [String: Any] = ["parentConversationId": conversation, "threadId": id, "title": title,
-                         "agentNickname": NSNull(), "agentRole": role, "status": status, "isArchived": false,
-                         "canAcceptDirectInput": false, "namedSubagents": false, "kind": kind,
-                         "canStop": canStop && status == "running", "runningElsewhere": elsewhere, "updatedAt": updatedAt]
-                        if let seconds { row["durationSeconds"] = seconds }
-                        if DiagnosticSubagentFixture.currentStepFixture && id == DiagnosticSubagentFixture.thirdChildThreadID {
-                            if !ProcessInfo.processInfo.arguments.contains("-diagnostics-native-subagent-missing") {
-                                row["currentActivity"] = DiagnosticSubagentFixture.currentStepItem(task: true)
-                            }
-                            if DiagnosticSubagentFixture.currentStepFinished { row["status"] = "completed"; row["canStop"] = false }
-                        }
-                        if ProcessInfo.processInfo.arguments.contains("-diagnostics-claude-task-progress")
-                            && id == DiagnosticSubagentFixture.thirdChildThreadID && row["status"] as? String == "running" {
-                            row["progressSummary"] = "Comparing release requirements"
-                        }
-                        return row
-                    }
-                    let thirdStopped = stopped.contains(DiagnosticSubagentFixture.thirdChildThreadID)
-                    let tasks: [[String: Any]] = [
-                        task(DiagnosticSubagentFixture.secondChildThreadID, "Review the parser", "agent", "Explore", "completed", "2026-10-08T10:00:00Z"),
-                        task(DiagnosticSubagentFixture.failedChildThreadID, "Check the lockfile", "agent", "general-purpose", "failed", "2026-10-08T09:00:00Z"),
-                        task(DiagnosticSubagentFixture.thirdChildThreadID, "Audit the release checklist", "agent", "general-purpose",
-                             thirdStopped ? "interrupted" : "running", thirdStopped ? "2026-10-08T10:30:00Z" : "2026-10-08T08:00:00Z", canStop: true),
-                        task(DiagnosticSubagentFixture.childThreadID, "Run focused UI tests", "command", "Background command", "running", "2026-10-08T09:30:00Z", canStop: true),
-                        // Claude counts monitors among running tasks.
-                        task("fixture-monitor-task", "Watch the build log", "monitor", "Monitor", "running", "2026-10-08T07:00:00Z", canStop: true),
-                        // A background command that already finished, with how long it ran.
-                        task("fixture-finished-command", "Build the app", "command", "Background command", "completed", "2026-10-08T09:45:00Z", seconds: 294),
-                    ]
-                    finish(status: 200, body: json(["available": true, "detail": NSNull(), "subagents": tasks,
-                        "nextCurrentCursor": NSNull(), "nextArchivedCursor": NSNull()])); return
-                }
-                if pagedProbe && cursor == "older-page" {
-                    finish(status: 200, body: json(["available": true, "detail": NSNull(),
-                        "subagents": [builder], "nextCurrentCursor": cycleProbe ? "second-page" as Any : NSNull(),
-                        "nextArchivedCursor": NSNull()])); return
-                }
-                if cycleProbe && cursor == "second-page" {
-                    var updatedBuilder = builder
-                    updatedBuilder["status"] = "active"
-                    finish(status: 200, body: json(["available": true, "detail": NSNull(),
-                        "subagents": [updatedBuilder], "nextCurrentCursor": "older-page",
-                        "nextArchivedCursor": NSNull()])); return
-                }
-                // Codex's other child outcomes: one failed, one stopped, one waiting on an approval.
-                var outcomes: [[String: Any]] = []
-                if ProcessInfo.processInfo.arguments.contains("-diagnostics-project-subagents-outcomes") {
-                    for (id, name, status) in [("fixture-failed-codex-child", "Auditor", "errored"),
-                                               ("fixture-stopped-codex-child", "Fixer", "interrupted"),
-                                               ("fixture-waiting-codex-child", "Reviewer", "waitingOnApproval")] {
-                        outcomes.append(["parentConversationId": conversation, "threadId": id, "title": name, "agentNickname": name,
-                                         "agentRole": "review", "status": status, "isArchived": false, "canAcceptDirectInput": false])
-                    }
-                }
-                // As the Mac lists a command Codex left running: no history, stoppable
-                // from Cupola's own runtime, and gone from the list once stopped.
-                let codexCommand: [[String: Any]] = DiagnosticSubagentFixture.projectCodexCommandFixture
-                    && !Self.state.lock.withLock({ Self.state.projectTasksStopped.contains(DiagnosticSubagentFixture.codexCommandID) })
-                    ? [["parentConversationId": conversation, "threadId": DiagnosticSubagentFixture.codexCommandID,
-                        "title": "npm run dev", "agentNickname": NSNull(), "agentRole": "Background command",
-                        "status": "running", "isArchived": false, "canAcceptDirectInput": false, "namedSubagents": false,
-                        "kind": "command", "canStop": true, "runningElsewhere": false, "updatedAt": NSNull()]] : []
-                finish(status: 200, body: json(["available": true,
-                    "detail": pagedProbe ? "More agent tasks are available." as Any : NSNull(),
-                    "subagents": pagedProbe ? [scout] : [scout, builder] + outcomes + codexCommand,
-                    "nextCurrentCursor": pagedProbe ? "older-page" as Any : NSNull(),
-                    "nextArchivedCursor": NSNull()])); return
-            case "/api/v1/project-conversations/\(conversation)/subagents/\(DiagnosticSubagentFixture.childThreadID)/transcript" where DiagnosticSubagentFixture.projectSubagentFixture:
-                if ProcessInfo.processInfo.arguments.contains("-diagnostics-project-subagents-stale") {
-                    Self.state.lock.withLock { Self.state.projectSubagentRosterFails = true }
-                }
-                if DiagnosticSubagentFixture.projectSubagentLivePaged {
-                    finish(status: 200, body: json(projectSubagentLivePage(conversation: conversation, request: request))); return
-                }
-                finish(status: 200, body: json(["subagent": [
-                    "parentConversationId": conversation, "threadId": DiagnosticSubagentFixture.childThreadID,
-                    "title": "Scout", "agentNickname": "Scout", "agentRole": "research",
-                    "status": ProcessInfo.processInfo.arguments.contains("-diagnostics-project-claude-tasks") ? "running" : "notLoaded", "isArchived": false, "canAcceptDirectInput": false
-                ], "snapshot": [
-                    "conversationId": "project-agent:\(conversation):\(DiagnosticSubagentFixture.childThreadID)",
-                    "hostEpoch": "fixture", "lastSequence": 0, "messages": [], "assistantMessages": [],
-                    "thread": ["threadId": DiagnosticSubagentFixture.childThreadID, "nextCursor": NSNull(),
-                        "hydrated": true, "turns": [["id": "project-child-turn", "status": ProcessInfo.processInfo.arguments.contains("-diagnostics-project-claude-tasks") ? "inProgress" : "completed",
-                            "createdAt": "1000", "updatedAt": "2000", "items": ProcessInfo.processInfo.arguments.contains("-diagnostics-project-claude-tasks") ? Self.claudeTaskItems(running: true) : [[
-                                "id": "project-child-reply", "type": "agentMessage", "state": "completed",
-                                "createdAt": "2000", "text": "Scout found the parser issue."
-                            ]]]]]
-                ]])); return
-            case "/api/v1/project-conversations/\(conversation)/subagents/\(DiagnosticSubagentFixture.secondChildThreadID)/transcript" where DiagnosticSubagentFixture.projectSubagentFixture:
-                finish(status: 200, body: json(["subagent": [
-                    "parentConversationId": conversation, "threadId": DiagnosticSubagentFixture.secondChildThreadID,
-                    "title": "Builder", "agentNickname": "Builder", "agentRole": "implementation",
-                    "status": "completed", "isArchived": false, "canAcceptDirectInput": false
-                ], "snapshot": [
-                    "conversationId": "project-agent:\(conversation):\(DiagnosticSubagentFixture.secondChildThreadID)",
-                    "hostEpoch": "fixture", "lastSequence": 0, "messages": [], "assistantMessages": [],
-                    "thread": ["threadId": DiagnosticSubagentFixture.secondChildThreadID, "nextCursor": NSNull(),
-                        "hydrated": true, "turns": [["id": "project-second-child-turn", "status": "completed",
-                            "createdAt": "1000", "updatedAt": "2000", "items": ProcessInfo.processInfo.arguments.contains("-diagnostics-project-claude-tasks") ? Self.claudeTaskItems(running: false) : [[
-                                // A picture the task viewed, as Codex records it: a path
-                                // on the Mac and no file Cupola saved, so the transcript
-                                // says where to see it.
-                                "id": "project-second-child-chart", "type": "imageView", "state": "completed", "createdAt": "1500",
-                                "payload": ["path": "charts/Parser chart.png"]
-                            ], [
-                                "id": "project-second-child-reply", "type": "agentMessage", "state": "completed",
-                                "createdAt": "2000", "text": "Builder completed the file review."
-                            ]]]]]
-                ]])); return
-            case "/api/v1/project-conversations/\(conversation)/subagents/\(DiagnosticSubagentFixture.thirdChildThreadID)/transcript" where DiagnosticSubagentFixture.projectSubagentFixture:
-                // The running (or stopped) Claude agent the roster lists; a real host serves
-                // every listed task's transcript, so the fixture does too.
-                let stopped = Self.state.lock.withLock { Self.state.projectTasksStopped.contains(DiagnosticSubagentFixture.thirdChildThreadID) }
-                finish(status: 200, body: json(["subagent": [
-                    "parentConversationId": conversation, "threadId": DiagnosticSubagentFixture.thirdChildThreadID,
-                    "title": "Audit the release checklist", "agentNickname": NSNull(), "agentRole": "general-purpose",
-                    "status": stopped ? "interrupted" : "running", "isArchived": false, "canAcceptDirectInput": false,
-                    "namedSubagents": false, "kind": "agent"
-                ], "snapshot": [
-                    "conversationId": "project-agent:\(conversation):\(DiagnosticSubagentFixture.thirdChildThreadID)",
-                    "hostEpoch": "fixture", "lastSequence": 0, "messages": [], "assistantMessages": [],
-                    "thread": ["threadId": DiagnosticSubagentFixture.thirdChildThreadID, "nextCursor": NSNull(), "hydrated": true,
-                        "turns": [["id": "project-third-child-turn", "status": stopped ? "interrupted" : "inProgress",
-                            "createdAt": "1000", "updatedAt": "2000", "items": [
-                                ["id": "audit-note", "type": "agentMessage", "state": "completed", "createdAt": "1100",
-                                 "text": "Checking the release checklist against the last tag."]]]]]
-                ]])); return
-            case "/api/v1/project-conversations/\(conversation)/subagents/\(DiagnosticSubagentFixture.t3UnreadableTaskID)/transcript" where DiagnosticSubagentFixture.projectT3TasksFixture:
-                // T3 Code is not answering for this child: the host says so in plain words.
-                finish(status: 503, body: Data("T3 Code did not answer, so this task's messages can't be read here.".utf8)); return
-            case "/api/v1/project-conversations/\(conversation)/subagents/\(DiagnosticSubagentFixture.t3DoneTaskID)/transcript" where DiagnosticSubagentFixture.projectT3TasksFixture,
-                 "/api/v1/project-conversations/\(conversation)/subagents/\(DiagnosticSubagentFixture.t3RunningTaskID)/transcript" where DiagnosticSubagentFixture.projectT3TasksFixture:
-                // A delegate child read from T3 Code: the brief it was given, then its reply.
-                let done = request.url?.path.contains(DiagnosticSubagentFixture.t3DoneTaskID) == true
-                let id = done ? DiagnosticSubagentFixture.t3DoneTaskID : DiagnosticSubagentFixture.t3RunningTaskID
-                var items: [[String: Any]] = [
-                    ["id": "t3:\(id):0", "type": "userMessage", "state": "completed", "createdAt": "1000",
-                     "text": done ? "Transcribe the Duo feedback videos, find the issues and visualize them." : "Check the release notes against the last tag."],
-                ]
-                if done {
-                    items.append(["id": "t3:\(id):1", "type": "agentMessage", "state": "completed", "createdAt": "2000",
-                                  "text": "Found 4 issues across the 3 videos: the sheet clipped at the hinge, the rail count was stale, Done repeated the header, and the composer jumped when the keyboard closed."])
-                } else {
-                    items.append(["id": "t3:\(id):1", "type": "agentMessage", "state": "completed", "createdAt": "2000",
-                                  "text": "Reading the release notes now."])
-                }
-                finish(status: 200, body: json(["subagent": [
-                    "parentConversationId": conversation, "threadId": id,
-                    "title": done ? "Duo feedback videos: transcribe, find issues, visualize" : "Check the release notes",
-                    "agentNickname": NSNull(), "agentRole": "subagent", "status": done ? "completed" : "active",
-                    "isArchived": false, "canAcceptDirectInput": false, "namedSubagents": false, "kind": "t3Task",
-                    "canStop": false, "runningElsewhere": !done
-                ], "snapshot": [
-                    "conversationId": "project-agent:\(conversation):\(id)",
-                    "hostEpoch": "fixture", "lastSequence": 0, "messages": [], "assistantMessages": [],
-                    "thread": ["threadId": id, "nextCursor": NSNull(), "hydrated": true,
-                        "turns": [["id": id, "status": done ? "completed" : "inProgress",
-                            "createdAt": "1000", "updatedAt": "2000", "items": items]]]
-                ]])); return
-            case "/api/v1/project-conversations/\(conversation)/subagents/fixture-finished-command/transcript" where DiagnosticSubagentFixture.projectSubagentFixture:
-                // A finished background command's details as the Claude host serves them:
-                // the command and its latest output as fenced blocks. The command is a long
-                // one-line loop, like a zone-retry script, so it must wrap on a phone.
-                let command = "P=wonder-511821; L=.local/vm-restarts.log; for round in 1 2 3; do for z in us-central1-b us-central1-a us-central1-c us-east1-c us-east4-a us-west1-a us-west4-b europe-west4-a europe-west1-b; do out=$(gcloud compute instances create acr-win-t4 --project $P --zone $z --machine-type n1-standard-8 --accelerator type=nvidia-tesla-t4,count=1 --maintenance-policy TERMINATE --provisioning-model STANDARD --create-disk boot=yes,source-snapshot=acr-win-snap4,size=200,type=pd-balanced,auto-delete=yes 2>&1); rc=$?; echo \"$(date -u +%T) r$round $z rc=$rc\" | tee -a $L; [ $rc = 0 ] && exit 0; done; sleep 60; done; echo ALL-ZONES-EXHAUSTED"
-                let output = "18:17:22 r1 us-west4-b rc=1 EXHAUSTED\n18:23:10 r1 europe-west4-a rc=1 EXHAUSTED\n18:32:20 r1 europe-west1-b rc=0 CREATED acr-win-t4\n\n[exited with code 0]"
-                finish(status: 200, body: json(["subagent": [
-                    "parentConversationId": conversation, "threadId": "fixture-finished-command",
-                    "title": "Build the app", "agentNickname": NSNull(), "agentRole": "Background command",
-                    "status": "completed", "isArchived": false, "canAcceptDirectInput": false,
-                    "namedSubagents": false, "kind": "command"
-                ], "snapshot": [
-                    "conversationId": "project-agent:\(conversation):fixture-finished-command",
-                    "hostEpoch": "fixture", "lastSequence": 0, "messages": [], "assistantMessages": [],
-                    "thread": ["threadId": "fixture-finished-command", "nextCursor": NSNull(), "hydrated": true,
-                        "turns": [["id": "fixture-finished-command-turn", "status": "completed", "createdAt": "1000", "updatedAt": "2000", "items": [
-                            ["id": "fixture-finished-command:0", "type": "agentMessage", "state": "completed", "createdAt": "1100",
-                             "text": "Command\n\n```\n\(command)\n```"],
-                            ["id": "fixture-finished-command:1", "type": "agentMessage", "state": "completed", "createdAt": "1200",
-                             "text": "Latest output\n\n```\n\(output)\n```"]]]]]
-                ]])); return
-            case "/api/v1/agent-options" where DiagnosticSubagentFixture.acpFixture:
-                finish(status: 200, body: json(["models": DiagnosticSubagentFixture.acpModels,
-                    "allowedApprovalPolicies": [], "timezone": "UTC"])); return
-            case "/api/v1/agent-options" where DiagnosticSubagentFixture.sendClaudeFixture:
-                // The launch fixture also lists OpenCode's DeepSeek, which T3 Code
-                // runs but whose threads there Cupola doesn't show.
-                let deepSeek: [[String: Any]] = DiagnosticSubagentFixture.t3CodeLaunchFixture
-                    ? [["id": "opencode:opencode/deepseek-v4.1-flash-free", "displayName": "DeepSeek V4.1 Flash Free", "hidden": false,
-                        "agentFamily": "opencode", "isDefault": true, "defaultReasoningEffort": NSNull(), "reasoningEfforts": []]] : []
-                finish(status: 200, body: json(["models": (DiagnosticSubagentFixture.recoveryCase == "model" && DiagnosticSubagentFixture.recoveryUnresolved ? DiagnosticSubagentFixture.claudeModels.filter { $0["id"] as? String != "claude:sonnet" } : DiagnosticSubagentFixture.claudeModels) + deepSeek,
-                    "allowedApprovalPolicies": [], "timezone": "UTC"])); return
-            case "/api/v1/agent-options" where DiagnosticSubagentFixture.defaultModelsFixture:
-                func model(_ id: String, _ name: String, _ family: String, _ isDefault: Bool, _ efforts: [String], _ tiers: Bool) -> [String: Any] {
-                    var value: [String: Any] = ["id": id, "displayName": name, "hidden": false, "agentFamily": family,
-                        "isDefault": isDefault, "defaultReasoningEffort": efforts.first ?? "medium",
-                        "reasoningEfforts": efforts.map { ["id": $0, "label": $0.capitalized] }]
-                    if tiers { value["serviceTiers"] = [["id": "default", "label": "Standard", "description": "Standard speed"], ["id": "fast", "label": "Fast", "description": "Faster responses"]] }
-                    return value
-                }
-                let hidden = Self.state.lock.withLock { Self.state.hiddenModels }
-                    .filter { $0.key.hasPrefix(fixtureHost + ":") }.values.flatMap { $0 }
-                let opencode = DiagnosticSubagentFixture.opencodeListFixture
-                    ? Self.fixtureOpenCodeModels.enumerated().map { index, entry in
-                        model(entry.id, entry.name, "opencode", index == 0, [], false) } : []
-                finish(status: 200, body: json([
-                    "models": ([model("gpt-fixture", "Codex Fixture", "codex", true, ["medium", "high"], true),
-                               model("gpt-fixture-mini", "Codex Fixture Mini", "codex", false, ["low", "medium"], false),
-                               model("claude-fixture", "Claude Fixture", "claude", true, ["medium", "high"], false),
-                               model("claude-fixture-small", "Claude Fixture Small", "claude", false, ["low"], false)] + opencode)
-                        .filter { !hidden.contains($0["id"] as? String ?? "") },
-                    "allowedApprovalPolicies": [], "timezone": "UTC"
-                ])); return
-            case "/api/v1/settings/model-visibility" where DiagnosticSubagentFixture.defaultModelsFixture:
-                finish(status: 200, body: json(Self.fixtureModelVisibility(host: fixtureHost))); return
-            case let put where DiagnosticSubagentFixture.defaultModelsFixture && method == "PUT" && put.hasPrefix("/api/v1/settings/model-visibility/"):
-                let family = String(put.dropFirst("/api/v1/settings/model-visibility/".count))
-                guard let fields = (try? JSONSerialization.jsonObject(with: body ?? Data())) as? [String: Any],
-                      let hidden = fields["hiddenModels"] as? [String] else { finish(status: 400, body: Data("{}".utf8)); return }
-                Self.state.lock.withLock { Self.state.hiddenModels[fixtureHost + ":" + family] = hidden }
-                finish(status: 200, body: json(Self.fixtureModelVisibility(host: fixtureHost))); return
-            case "/api/v1/settings/default-models" where method == "PUT":
-                guard let fields = (try? JSONSerialization.jsonObject(with: body ?? Data())) as? [String: Any],
-                      let enabled = fields["startsInT3Code"] as? Bool else { finish(status: 422, body: Data("{}".utf8)); return }
-                Self.state.lock.withLock { Self.state.newChatsStartInT3Code = enabled }
-                finish(status: 200, body: json(["families": [], "startsInT3Code": enabled])); return
-            case "/api/v1/settings/default-models" where DiagnosticSubagentFixture.defaultModelsFixture:
-                let failed: Bool = Self.state.lock.withLock {
-                    guard DiagnosticSubagentFixture.defaultModelsFailsOnce, Self.state.defaultModelsLoadsFailed == 0 else { return false }
-                    Self.state.defaultModelsLoadsFailed = 1; return true
-                }
-                if failed { finish(status: 503, body: Data("{}".utf8)); return }
-                let entries = Self.state.lock.withLock { Self.state.defaultModelEntries }
-                finish(status: 200, body: json(["startsInT3Code": Self.state.lock.withLock { Self.state.newChatsStartInT3Code }, "families": ["codex", "claude"].map { entries[$0] ?? ["family": $0, "model": NSNull(), "effort": NSNull(), "serviceTier": NSNull()] }])); return
-            case "/api/v1/settings/default-models":
-                finish(status: 200, body: json(["families": [], "startsInT3Code": Self.state.lock.withLock { Self.state.newChatsStartInT3Code }])); return
-            case let put where DiagnosticSubagentFixture.defaultModelsFixture && method == "PUT" && put.hasPrefix("/api/v1/settings/default-models/"):
-                let family = String(put.dropFirst("/api/v1/settings/default-models/".count))
-                guard var fields = (try? JSONSerialization.jsonObject(with: body ?? Data())) as? [String: Any] else { finish(status: 400, body: Data("{}".utf8)); return }
-                fields["family"] = family
-                Self.state.lock.withLock { Self.state.defaultModelEntries[family] = fields }
-                finish(status: 200, body: json(["families": ["codex", "claude"].map { f in
-                    Self.state.lock.withLock { Self.state.defaultModelEntries[f] } ?? ["family": f, "model": NSNull(), "effort": NSNull(), "serviceTier": NSNull()] }])); return
-            case "/api/v1/agent-options" where DiagnosticSubagentFixture.projectProviderSwitchFixture:
-                func model(_ id: String, _ name: String, _ family: String, _ isDefault: Bool, _ efforts: [String]) -> [String: Any] {
-                    ["id": id, "displayName": name, "hidden": false, "agentFamily": family, "isDefault": isDefault,
-                     "defaultReasoningEffort": efforts.first ?? "medium", "reasoningEfforts": efforts.map { ["id": $0, "label": $0.capitalized] }]
-                }
-                finish(status: 200, body: json([
-                    "models": [model("gpt-fixture", "Codex Fixture", "codex", true, ["medium", "high"]),
-                               model("gpt-fixture-mini", "Codex Fixture Mini", "codex", false, ["low", "medium"]),
-                               model("claude-fixture", "Claude Fixture", "claude", true, ["medium", "high"])],
-                    "allowedApprovalPolicies": [], "timezone": "UTC"
-                ])); return
-            case "/api/v1/agent-options" where speedFixture:
-                finish(status: 200, body: json([
-                    "models": [["id":"gpt-fixture","displayName":"Fixture model","hidden":false,"agentFamily":"codex",
-                                "isDefault":true,"defaultReasoningEffort":"high",
-                                "reasoningEfforts":[["id":"medium","label":"Medium"],["id":"high","label":"High"]],
-                                "serviceTiers":[["id":"default","label":"Standard","description":"Standard speed"],
-                                                ["id":"fast","label":"Fast","description":"Faster responses"]]]],
-                    "allowedApprovalPolicies": [], "timezone": "UTC"
-                ])); return
-            case "/api/v1/conversations": finish(status: 200, body: Data("[]".utf8)); return
-            case "/api/v1/conversations/\(conversation)" where method == "PATCH":
-                Self.state.lock.withLock { Self.state.projectUnread = false }
-                finish(status: 204, body: Data()); return
+            case "/api/v1/host/update" where DiagnosticSubagentFixture.hostCurrentFixture:
+                finish(status: 200, body: json(["version": "2.0.6", "latestVersion": "1.0.259", "available": true, "command": "cupola update"])); return
+            case "/api/v1/host/update" where !DiagnosticSubagentFixture.hostOlderFixture && !DiagnosticSubagentFixture.hostNoProvidersFixture:
+                // Cupola on the fixture computer answers its own update entry; `host-update` puts it behind.
+                let behind = DiagnosticSubagentFixture.hostUpdateFixture
+                finish(status: 200, body: json(["version": "1.0.256", "latestVersion": behind ? "1.0.300" : "1.0.256", "available": behind,
+                                                "command": "brew upgrade --cask cupola"])); return
             default: break
             }
         }
@@ -4086,30 +2451,8 @@ private final class DiagnosticSubagentURLProtocol: URLProtocol, @unchecked Senda
             }
             return
         }
-        if path == "/api/v1/conversations/\(DiagnosticSubagentFixture.parentID)/goal" {
-            let state = Self.state
-            switch method {
-            case "GET":
-                finish(status: 200, body: json(["goal": state.lock.withLock { goalValue() }]))
-            case "PUT":
-                guard let values = (try? JSONSerialization.jsonObject(with: body ?? Data())) as? [String: Any] else {
-                    finish(status: 400, body: Data("{}".utf8)); return
-                }
-                state.lock.withLock {
-                    if let objective = values["objective"] as? String { state.goalObjective = objective }
-                    if values.keys.contains("tokenBudget") { state.goalTokenBudget = values["tokenBudget"] as? Int }
-                    if values.keys.contains("timeBudgetSeconds") { state.goalTimeBudgetSeconds = values["timeBudgetSeconds"] as? Int }
-                    if let status = values["status"] as? String { state.goalStatus = status }
-                    state.goalPresent = true
-                }
-                finish(status: 200, body: json(["goal": state.lock.withLock { goalValue() }]))
-            case "DELETE":
-                state.lock.withLock { state.goalPresent = false }
-                finish(status: 204, body: Data())
-            default:
-                finish(status: 405, body: Data("{}".utf8))
-            }
-            return
+        if DiagnosticHostControlsFixture.enabled, let answer = DiagnosticHostControlsFixture.answer(method: method, path: path, body: body) {
+            finish(status: answer.status, body: answer.body.map(json) ?? Data()); return
         }
         switch path {
         case "/api/v1/devices": finish(status: 200, body: json([["id": "diagnostic-device", "revokedAt": NSNull()]]))
@@ -4125,212 +2468,9 @@ private final class DiagnosticSubagentURLProtocol: URLProtocol, @unchecked Senda
             Self.state.lock.withLock { Self.state.hostName = name }
             finish(status: 200, body: json(["name": name ?? "Synthetic fixture", "systemName": "Synthetic fixture",
                                             "custom": name != nil, "maxLength": 60]))
-        case "/api/v1/approvals" where DiagnosticSubagentFixture.vaultFixture:
-            let resolved = Self.state.lock.withLock { Self.state.vaultResolved }
-            finish(status: 200, body: json(resolved ? [] : [["approvalId": "secret:fixture-vault",
-                "conversationId": DiagnosticSubagentFixture.parentID, "method": "wonder/requestSecret", "actionNonce": "fixture-vault",
-                "params": ["secretRequest": ["label": "TEST_TOKEN", "purpose": "Check the token’s length for this Project without showing its value.",
-                    "destination": "in this Project’s Keychain vault on your computer", "expiresAtMs": 4102444800000]]]]))
-        case "/api/v1/secret-requests/secret:fixture-vault" where DiagnosticSubagentFixture.vaultFixture:
-            guard method == "POST", let fields = (try? JSONSerialization.jsonObject(with: body ?? Data())) as? [String: Any],
-                  fields["actionNonce"] as? String == "fixture-vault", fields["expectedState"] as? String == "pending",
-                  let signature = fields["signature"] as? String, !signature.isEmpty,
-                  let decision = fields["decision"] as? String, ["save", "cancel"].contains(decision),
-                  decision == "cancel" || !(fields["value"] as? String ?? "").isEmpty else {
-                finish(status: 400, body: Data("{}".utf8)); return
-            }
-            // No value, body, hash or signature is retained by the fixture.
-            Self.state.lock.withLock { Self.state.vaultResolved = true; Self.state.vaultSaved = decision == "save" }
-            finish(status: 204, body: Data())
-        case "/api/v1/secrets" where DiagnosticSubagentFixture.vaultFixture && method == "DELETE":
-            guard let fields = (try? JSONSerialization.jsonObject(with: body ?? Data())) as? [String: String],
-                  fields == ["projectId": "fixture-vault-project", "secretRef": "secretRef:fixture-vault"] else {
-                finish(status: 400, body: Data("{}".utf8)); return
-            }
-            Self.state.lock.withLock { Self.state.vaultDeleted = true }
-            finish(status: 204, body: Data())
-        case "/api/v1/secrets" where DiagnosticSubagentFixture.vaultFixture:
-            let shown = Self.state.lock.withLock { !Self.state.vaultDeleted && (Self.state.vaultSaved || ProcessInfo.processInfo.arguments.contains("-diagnostics-vault-settings")) }
-            finish(status: 200, body: json(["secrets": shown ? [["secretRef": "secretRef:fixture-vault", "name": "TEST_TOKEN",
-                "projectId": "fixture-vault-project", "projectName": "Weekend project", "uses": [
-                    ["conversationId": DiagnosticSubagentFixture.parentID, "provider": "claude", "title": "Check deployment"],
-                    ["conversationId": "fixture-codex", "provider": "codex", "title": "Release checks"]]]] : []]))
-        case "/api/v1/approvals" where DiagnosticSubagentFixture.inAppBannerFixture:
-            let pending = Self.state.lock.withLock { Self.state.bannerApproval }
-            var requests: [[String: Any]] = pending ? [["approvalId": "fixture-banner-approval", "conversationId": DiagnosticSubagentFixture.bannerApprovalChatID,
-                "method": "item/commandExecution/requestApproval", "actionNonce": "fixture-banner",
-                "params": ["threadId": "fixture-banner-thread", "turnId": "fixture-banner-turn", "command": "swift test",
-                           "availableDecisions": ["accept", "decline"]]]] : []
-            // The open chat's own question (`-diagnostics-banner-wait`, after `signal voice-live-question`).
-            if DiagnosticSubagentFixture.signalled("voice-live-question") { requests.append(DiagnosticSubagentFixture.questionRequest()) }
-            finish(status: 200, body: json(requests))
-        case "/api/v1/conversations/\(DiagnosticSubagentFixture.t3LaunchedChatID)/history/activity" where DiagnosticSubagentFixture.t3CodeLaunchFixture:
-            let bound = DiagnosticSubagentFixture.t3LaunchBound
-            finish(status: 200, body: json(["latestTurnId": bound ? "fixture-t3-launched-turn" : NSNull() as Any, "latestTurnStatus": "completed",
-                "runningElsewhere": false, "openElsewhere": false, "tasksOnMac": false]))
-        case "/api/v1/conversations/\(DiagnosticSubagentFixture.t3LaunchedChatID)/history/refresh" where DiagnosticSubagentFixture.t3CodeLaunchFixture:
-            finish(status: 200, body: json(["state": "completed"]))
-        case let path where DiagnosticSubagentFixture.t3CodeLaunchFixture && path.hasPrefix("/api/v1/conversations/\(DiagnosticSubagentFixture.t3LaunchedChatID)/"):
-            finish(status: 200, body: Data("[]".utf8))
-        case "/api/v1/conversations/\(DiagnosticSubagentFixture.t3LaunchedChatID)" where DiagnosticSubagentFixture.t3CodeLaunchFixture:
-            finish(status: 200, body: json(t3LaunchedSnapshot()))
-        case let banner where DiagnosticSubagentFixture.inAppBannerFixture && [DiagnosticSubagentFixture.bannerChatID, DiagnosticSubagentFixture.bannerApprovalChatID].contains(where: { banner.hasPrefix("/api/v1/conversations/\($0)/") }):
-            finish(status: 200, body: Data("[]".utf8))
-        case let banner where DiagnosticSubagentFixture.inAppBannerFixture && [DiagnosticSubagentFixture.bannerChatID, DiagnosticSubagentFixture.bannerApprovalChatID].contains(where: { banner == "/api/v1/conversations/\($0)" }):
-            finish(status: 200, body: json(bannerSnapshot(String(banner.dropFirst("/api/v1/conversations/".count)))))
-        case "/api/v1/approvals" where DiagnosticSubagentFixture.questionResolutionFixture && !DiagnosticSubagentFixture.opencodeApprovalFixture:
-            let resolved = Self.state.lock.withLock { Self.state.questionResolved }
-            finish(status: 200, body: json(resolved ? [] : [DiagnosticSubagentFixture.questionRequest()]))
-        case "/api/v1/approvals/fixture-question/resolve" where DiagnosticSubagentFixture.questionResolutionFixture:
-            guard method == "POST", let body,
-                  let fields = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
-                  fields["actionNonce"] as? String == "fixture-question-nonce",
-                  let decision = fields["decision"] as? String,
-                  let response = fields["responseJson"] as? String,
-                  let responseData = response.data(using: .utf8),
-                  let answers = (try? JSONSerialization.jsonObject(with: responseData)) as? [String: Any],
-                  let values = answers["answers"] as? [String: [String: [String]]],
-                  let day = values["day"]?["answers"], let fixtures = values["fixtures"]?["answers"] else {
-                finish(status: 400, body: Data("{}".utf8)); return
-            }
-            let valid = decision == "respond" && day == ["Saturday"] && fixtures == ["A, B"]
-                || decision == "skip" && day.isEmpty && fixtures.isEmpty
-            guard valid else { finish(status: 400, body: Data("{}".utf8)); return }
-            Self.state.lock.withLock { Self.state.questionResolved = true }
-            finish(status: 200, body: Data("{}".utf8))
         case "/api/v1/sync/checkpoint" where DiagnosticSubagentFixture.approvalResyncFixture:
             finish(status: 200, body: json(["hostEpoch": "fixture-restarted", "lastSequence": 1,
                                             "hostInstallationId": DiagnosticSubagentFixture.hostID]))
-        case "/api/v1/approvals" where DiagnosticSubagentFixture.opencodeApprovalFixture:
-            let resolved = Self.state.lock.withLock { Self.state.opencodeApprovalResolved }
-                || (DiagnosticSubagentFixture.approvalResyncFixture && DiagnosticSubagentFixture.signalled("approval-retire"))
-            let alwaysAllow: [String: Any] = ["opencodePermission": ["optionId": "fixture-always-allow", "kind": "allow_always"]]
-            let alwaysDecline: [String: Any] = ["opencodePermission": ["optionId": "fixture-always-decline", "kind": "reject_always"]]
-            let alwaysOnly = ProcessInfo.processInfo.arguments.contains("-diagnostics-opencode-approval-always-only")
-            let longInput = ProcessInfo.processInfo.arguments.contains("-diagnostics-approval-long")
-            let decisions: [Any] = longInput ? ["accept", "decline", "cancel"] : alwaysOnly ? [alwaysAllow, alwaysDecline, "cancel"] : ["accept", alwaysAllow, "decline", alwaysDecline, "cancel"]
-            // Same tool approval envelope as Claude's bridge, with enough code
-            // to overflow a phone. No provider is contacted or code executed.
-            let code = (1...240).map { "print(\"Approval fixture line \($0)\")" }.joined(separator: "\n")
-            let command = longInput ? "mcp__roblox-studio__run_code: " + String(decoding: json(["code": code]), as: UTF8.self) : "swift test"
-            var requests: [[String: Any]] = resolved ? [] : [["approvalId": "fixture-opencode-approval",
-                "conversationId": DiagnosticSubagentFixture.parentID,
-                "method": "item/commandExecution/requestApproval", "actionNonce": "fixture-opencode-nonce",
-                "params": ["threadId": DiagnosticSubagentFixture.parentThreadID, "turnId": "fixture-parent-turn",
-                    "kind": longInput ? "tool" : "command", "command": command,
-                    "reason": longInput ? "Allow the agent to run code in Roblox Studio?" : "Allow OpenCode to run this command?", "availableDecisions": decisions]]]
-            if DiagnosticSubagentFixture.questionResolutionFixture, !Self.state.lock.withLock({ Self.state.questionResolved }) {
-                requests.append(DiagnosticSubagentFixture.questionRequest())
-            }
-            finish(status: 200, body: json(requests))
-        case "/api/v1/approvals/fixture-opencode-approval/resolve" where DiagnosticSubagentFixture.opencodeApprovalFixture:
-            guard method == "POST", let body,
-                  let fields = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
-                  fields["actionNonce"] as? String == "fixture-opencode-nonce",
-                  fields["expectedState"] as? String == "pending",
-                  let signature = fields["signature"] as? String, !signature.isEmpty,
-                  let idempotencyKey = fields["idempotencyKey"] as? String, !idempotencyKey.isEmpty else {
-                finish(status: 400, body: Data("{}".utf8)); return
-            }
-            // The provider restarted: the host refuses with its own sentence (plain text, 409).
-            if ProcessInfo.processInfo.arguments.contains("-diagnostics-approval-expired") {
-                finish(status: 409, body: Data("This approval expired when the provider restarted. Refresh the chat.".utf8)); return
-            }
-            let decline = ProcessInfo.processInfo.arguments.contains("-diagnostics-opencode-approval-decline")
-            let decision = fields["decision"]
-            if ProcessInfo.processInfo.arguments.contains("-diagnostics-approval-long") {
-                let expected = ProcessInfo.processInfo.arguments.contains("-diagnostics-approval-cancel") ? "cancel" : decline ? "decline" : "accept"
-                guard decision as? String == expected else {
-                    finish(status: 400, body: Data("{}".utf8)); return
-                }
-            } else {
-                guard let value = decision as? [String: Any], value.count == 1,
-                      let option = value["opencodePermission"] as? [String: String], option.count == 2,
-                      option == (decline ? ["optionId": "fixture-always-decline", "kind": "reject_always"]
-                        : ["optionId": "fixture-always-allow", "kind": "allow_always"]) else {
-                    finish(status: 400, body: Data("{}".utf8)); return
-                }
-            }
-            // A deterministic receipt lets the scenario assert the selected
-            // ID and denial kind after the actual signed product resolution.
-            // This fixture never contacts a provider or saves a permission.
-            do {
-                let receipt = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-                    .appendingPathComponent("opencode-approval-resolution.json")
-                let receiptValue: Any = ProcessInfo.processInfo.arguments.contains("-diagnostics-approval-long")
-                    ? ["decision": decision ?? NSNull()] : decision ?? [:]
-                try json(receiptValue).write(to: receipt, options: .atomic)
-            } catch { finish(status: 500, body: Data("{}".utf8)); return }
-            Self.state.lock.withLock { Self.state.opencodeApprovalResolved = true }
-            finish(status: 200, body: Data("{}".utf8))
-        case "/api/v1/approvals" where DiagnosticSubagentFixture.marketingApprovalFixture:
-            finish(status: 200, body: json([["approvalId": "marketing-file-approval",
-                "conversationId": DiagnosticSubagentFixture.parentID,
-                "method": "item/fileChange/requestApproval", "actionNonce": "synthetic-marketing",
-                "params": ["threadId": DiagnosticSubagentFixture.parentThreadID,
-                    "turnId": "fixture-parent-turn", "grantRoot": "/Users/example/Documents/Weekend",
-                    "reason": "Save your Saturday plan."]]]))
-        case "/api/v1/approvals" where DiagnosticSubagentFixture.sidebarStatusFixture:
-            // The working thread that stopped on a permission request.
-            finish(status: 200, body: json([["approvalId": "sidebar-status-approval",
-                "conversationId": DiagnosticSubagentFixture.sidebarWaitingConversationID,
-                "method": "item/commandExecution/requestApproval", "actionNonce": "synthetic-sidebar",
-                "params": ["threadId": "5f2b8c31-9d4e-4a7b-b6c0-1e2f3a4b5c6d", "turnId": "fixture-waiting-turn",
-                    "command": "swift test", "availableDecisions": ["accept", "decline"]]]]))
-        case "/api/v1/approvals" where DiagnosticSubagentFixture.appStoreApprovalFixture:
-            finish(status: 200, body: json([["approvalId": "store-push-approval", "conversationId": DiagnosticSubagentFixture.parentID,
-                "method": "item/commandExecution/requestApproval", "actionNonce": "synthetic-store",
-                "params": ["threadId": DiagnosticSubagentFixture.parentThreadID, "turnId": "send-running-turn",
-                    "command": "git push -u origin fix/token-refresh", "reason": "Push the branch so I can open the pull request.",
-                    "availableDecisions": ["accept", "acceptForSession", "decline", "cancel"]]]]))
-        case "/api/v1/approvals", "/api/v1/questions": finish(status: 200, body: Data("[]".utf8))
-        case "/api/v1/conversations/\(DiagnosticSubagentFixture.parentID)/queue",
-             "/api/v1/conversations/\(DiagnosticSubagentFixture.parentID)/questions",
-             "/api/v1/conversations/\(DiagnosticSubagentFixture.parentID)/questions": finish(status: 200, body: Data("[]".utf8))
-        case "/api/v1/conversations/\(DiagnosticSubagentFixture.parentID)/workspace/roots" where DiagnosticSubagentFixture.projectFilesSendFixture && method == "GET":
-            if DiagnosticSubagentFixture.projectFilesRevokedAtRoots && Self.state.lock.withLock({ Self.state.workspaceChanged }) {
-                finish(status: 403, body: Data("{}".utf8)); return
-            }
-            if DiagnosticSubagentFixture.projectFilesRefreshFixture &&
-                ProcessInfo.processInfo.arguments.contains("-diagnostics-project-files-refresh-fail-once") {
-                let shouldFail = Self.state.lock.withLock { () -> Bool in
-                    guard Self.state.workspaceChanged, Self.state.workspaceRefreshFailures == 0 else { return false }
-                    Self.state.workspaceRefreshFailures = 1
-                    return true
-                }
-                if shouldFail { finish(status: 503, body: Data("{}".utf8)); return }
-            }
-            let moved = DiagnosticSubagentFixture.projectFilesRootPathFixture && Self.state.lock.withLock { Self.state.workspaceChanged }
-            finish(status: 200, body: json(["available": true, "detail": NSNull(), "roots": [[
-                "id": "fixture-root", "label": moved ? "Replacement workspace" : "Workspace",
-                "path": moved ? "/fixture-replaced" : "/fixture", "isDirectory": true,
-                "kind": "workingDirectory", "readOnly": true
-            ]], "attachments": []]))
-        case "/api/v1/conversations/\(DiagnosticSubagentFixture.parentID)/workspace/directory" where DiagnosticSubagentFixture.projectFilesSendFixture && method == "GET":
-            if DiagnosticSubagentFixture.projectFilesRevokedAtDirectory && Self.state.lock.withLock({ Self.state.workspaceChanged }) {
-                finish(status: 403, body: Data("{}".utf8)); return
-            }
-            let query = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems } ?? []
-            guard query.first(where: { $0.name == "root" })?.value == "fixture-root",
-                  query.first(where: { $0.name == "path" })?.value == "" else {
-                finish(status: 400, body: Data("{}".utf8)); return
-            }
-            let changed = DiagnosticSubagentFixture.projectFilesRefreshFixture && Self.state.lock.withLock { Self.state.workspaceChanged }
-            let moved = changed && DiagnosticSubagentFixture.projectFilesRootPathFixture
-            if moved { Thread.sleep(forTimeInterval: 1.5) }
-            var entries: [[String: Any]] = moved ? [] : [["name": "README.md", "path": "README.md", "isDirectory": false,
-                                                        "byteSize": Data("Live workspace note.\n".utf8).count, "mimeType": "text/plain"]]
-            if changed { entries.append(["name": "Project update.md", "path": "Project update.md", "isDirectory": false,
-                                         "byteSize": 19, "mimeType": "text/plain"]) }
-            if ProcessInfo.processInfo.arguments.contains("-workspace-viewer-preview") {
-                entries += DiagnosticTextViewerFixtures.entries.map { entry in
-                    ["name": entry.name, "path": entry.path, "isDirectory": false,
-                     "byteSize": entry.byteSize ?? 0, "mimeType": entry.mimeType ?? "text/plain"]
-                }
-            }
-            finish(status: 200, body: json(["rootId": "fixture-root", "path": "", "parentPath": NSNull(),
-                "entries": entries,
-                "nextOffset": NSNull()]))
         case "/api/v1/conversations/\(DiagnosticSubagentFixture.parentID)/repos" where DiagnosticGitFixture.httpMergeFixture && method == "GET":
             finish(status: 200, body: DiagnosticGitFixture.httpRepositories())
         case "/api/v1/conversations/\(DiagnosticSubagentFixture.parentID)/repos/pull-request" where DiagnosticGitFixture.httpMergeFixture && method == "GET":
@@ -4339,10 +2479,6 @@ private final class DiagnosticSubagentURLProtocol: URLProtocol, @unchecked Senda
             finish(status: 200, body: DiagnosticGitFixture.httpMergeState(address ?? URL(string: "https://github.com/example/wonder/pull/128")!))
         case "/api/v1/conversations/\(DiagnosticSubagentFixture.parentID)/repos/actions" where DiagnosticGitFixture.httpMergeFixture && method == "POST":
             finish(status: 200, body: DiagnosticGitFixture.httpAction(body ?? Data()))
-        case "/api/v1/conversations/\(DiagnosticSubagentFixture.parentID)/workspace/git/summary" where DiagnosticSubagentFixture.projectPullRequestsSignedOut:
-            // The Mac has not said anything about the thread's code yet: a
-            // transient failure, not a refusal that would grey the Git pill.
-            finish(status: 503, body: Data("Git status is temporarily unavailable.".utf8)); return
         case "/api/v1/conversations/\(DiagnosticSubagentFixture.parentID)/workspace/git/status" where DiagnosticSubagentFixture.projectFilesRefreshFixture && method == "GET":
             if DiagnosticSubagentFixture.projectFilesRevokedAtGit && Self.state.lock.withLock({ Self.state.workspaceChanged }) {
                 finish(status: 403, body: Data("{}".utf8)); return
@@ -4353,62 +2489,6 @@ private final class DiagnosticSubagentURLProtocol: URLProtocol, @unchecked Senda
                 : []
             finish(status: 200, body: json(["available": true, "detail": NSNull(),
                 "repositoryPath": "/fixture", "changes": changes]))
-        case "/api/v1/conversations/\(DiagnosticSubagentFixture.parentID)/workspace/file" where DiagnosticSubagentFixture.projectFilesSendFixture && method == "GET":
-            let query = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems } ?? []
-            if ProcessInfo.processInfo.arguments.contains("-workspace-viewer-preview"),
-               query.first(where: { $0.name == "root" })?.value == "fixture-root",
-               let name = query.first(where: { $0.name == "path" })?.value,
-               let data = DiagnosticTextViewerFixtures.data(name: name) {
-                finish(status: 200, body: data); return
-            }
-            guard query.first(where: { $0.name == "root" })?.value == "fixture-root",
-                  query.first(where: { $0.name == "path" })?.value == "README.md" else {
-                finish(status: 400, body: Data("{}".utf8)); return
-            }
-            finish(status: 200, body: Data("Live workspace note.\n".utf8))
-        case "/api/v1/conversations/\(DiagnosticSubagentFixture.parentID)/messages" where DiagnosticSubagentFixture.projectProviderSwitchFixture && method == "POST":
-            // Captures the request: the snapshot shows the host's switch row only when the
-            // message carried the other provider's model, as `projectModel`.
-            guard let body, let request = try? JSONDecoder().decode(SendRequest.self, from: body) else {
-                finish(status: 400, body: Data("{}".utf8)); return
-            }
-            Self.state.lock.withLock { Self.state.projectSentModel = request.projectModel.map { "\($0.family.rawValue):\($0.model)" } ?? "none" }
-            finish(status: 200, body: json(["clientMessageId": request.clientMessageId,
-                "wonderMessageId": "fixture-switch-message", "conversationId": DiagnosticSubagentFixture.parentID,
-                "bodySha256": ConversationFile.digest(Data(request.body.utf8)), "deliveryState": "accepted"]))
-        case "/api/v1/conversations/\(DiagnosticSubagentFixture.parentID)/messages" where DiagnosticSubagentFixture.projectFilesSendFixture && method == "POST":
-            guard let body, let request = try? JSONDecoder().decode(SendRequest.self, from: body),
-                  request.body == "Review this file while Files stays open.", request.attachmentIds.isEmpty else {
-                finish(status: 400, body: Data("{}".utf8)); return
-            }
-            if DiagnosticSubagentFixture.projectFilesRefreshFixture {
-                Self.state.lock.withLock { Self.state.workspaceChanged = true }
-            }
-            finish(status: 200, body: json(["clientMessageId": request.clientMessageId,
-                "wonderMessageId": "fixture-sent-message", "conversationId": DiagnosticSubagentFixture.parentID,
-                "bodySha256": ConversationFile.digest(Data(request.body.utf8)), "deliveryState": "accepted"]))
-        case "/api/v1/conversations/\(DiagnosticSubagentFixture.parentID)/files" where DiagnosticSubagentFixture.projectActionsFixture && method == "GET":
-            finish(status: 200, body: json([DiagnosticSubagentFixture.desktopImageFile()]))
-        case "/api/v1/conversations/\(DiagnosticSubagentFixture.parentID)/files/\(DiagnosticSubagentFixture.desktopImageID)" where DiagnosticSubagentFixture.projectActionsFixture:
-            finish(status: 200, body: DiagnosticSubagentFixture.desktopImage, contentType: "image/png")
-        case "/api/v1/conversations/\(DiagnosticSubagentFixture.outsideHistoryID)" where DiagnosticSubagentFixture.chatOpenOutsideFixture:
-            var snapshot = DiagnosticSubagentFixture.chatLayoutSnapshot()
-            snapshot["conversationId"] = DiagnosticSubagentFixture.outsideHistoryID
-            finish(status: 200, body: json(snapshot))
-        case "/api/v1/conversations/\(DiagnosticSubagentFixture.parentID)":
-            if DiagnosticSubagentFixture.chatOpenMissingFixture { finish(status: 404, body: Data("{}".utf8)); return }
-            var snapshot = DiagnosticSubagentFixture.chatLayoutFixture ? DiagnosticSubagentFixture.chatLayoutSnapshot() : parentSnapshot()
-            if DiagnosticSubagentFixture.inAppBannerFixture, Self.state.lock.withLock({ Self.state.bannerOpenChatReplied }),
-               var thread = snapshot["thread"] as? [String: Any] {
-                // The open chat's finished reply stays after the app rereads the chat.
-                var turns = thread["turns"] as? [[String: Any]] ?? []
-                turns.append(["id": DiagnosticSubagentFixture.bannerTurnID, "status": "completed", "createdAt": "90000", "updatedAt": "90900", "items": [
-                    ["id": DiagnosticSubagentFixture.bannerReplyItemID, "type": "agentMessage", "state": "completed", "createdAt": "90900",
-                     "text": DiagnosticSubagentFixture.bannerOpenChatReply]]])
-                thread["turns"] = turns
-                snapshot["thread"] = thread
-            }
-            finish(status: 200, body: json(DiagnosticSubagentFixture.rewindFixture ? DiagnosticRewindState.shared.trim(snapshot) : snapshot))
         default: finish(status: 404, body: Data("{}".utf8))
         }
     }
@@ -4509,45 +2589,6 @@ private final class DiagnosticSubagentURLProtocol: URLProtocol, @unchecked Senda
         return ["maxLength": CustomInstructionSettings.defaultMaxLength, "providers": Self.instructionFamilies.map { family in
             ["family": family, "enabled": stored[family]?.enabled ?? false, "text": stored[family]?.text ?? ""] as [String: Any]
         }]
-    }
-
-    private func threadToolSettings() -> [String: Any] {
-        let stored = Self.state.lock.withLock { Self.state.hostThreadTools[fixtureHost] ?? [:] }
-        return ["providers": Self.instructionFamilies.map { ["family": $0, "enabled": stored[$0] ?? true] as [String: Any] }]
-    }
-
-    private func computerUseSettings() -> [String: Any] {
-        let available = !ProcessInfo.processInfo.arguments.contains("-diagnostics-computer-use-host-disabled")
-        let enabled = available && (DiagnosticSubagentFixture.computerUseDefaults.object(forKey: fixtureHost) as? Bool ?? true)
-        let native = available && !ProcessInfo.processInfo.arguments.contains("-diagnostics-computer-use-no-desktop")
-        let driver = !ProcessInfo.processInfo.arguments.contains("-diagnostics-computer-use-no-driver")
-        return ["computerUseAvailable": available, "cuaDriverEnabled": enabled, "cuaDriverInstalled": driver,
-                "cuaDriverStatus": !available ? "Computer use is off on this computer" : !enabled ? "Off" : driver ? "Using Cua Driver" : "Cua Driver isn't installed",
-                "codexUsesChatGPT": native]
-    }
-
-    private func wonderSkillSettings() -> [String: Any] {
-        let enabled = Self.state.lock.withLock { Self.state.wonderSkillsEnabled }
-        return ["skills": [
-            ["id": "wonder-share-to-phone", "title": "Share pages to your phone",
-             "summary": "Instead of a localhost link, the agent points you to Preview, which opens the page on your phone. If you ask for a link, it shares one on your Tailscale network (never the public internet) and removes it when you're done.",
-             "enabled": enabled.contains("wonder-share-to-phone")],
-            ["id": "wonder-phone-replies", "title": "Phone-friendly replies",
-             "summary": "Short replies that read well on a small screen and show results, such as a screenshot, instead of asking you to open files on your computer.",
-             "enabled": enabled.contains("wonder-phone-replies")],
-            ["id": "wonder-phone-questions", "title": "Questions you can tap to answer",
-             "summary": "When the agent needs your decision, it asks with choices you can tap in the chat or on the notification, and makes easily undone choices itself instead of asking.",
-             "enabled": enabled.contains("wonder-phone-questions")]]]
-    }
-
-    /// Codex and Claude with their version 1 records, which offer Wonder's skills.
-    private func wonderSkillFamilies() -> [[String: Any]] {
-        [AgentFamily.codex, .claude].map { family in
-            var record = ProviderCapabilities.fixtureMac(family)
-            record.wonderSkills = true
-            let capabilities = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(record))) ?? [:]
-            return ["family": family.rawValue, "available": true, "capabilities": capabilities]
-        }
     }
 
     private func json(_ value: Any) -> Data {
@@ -4693,6 +2734,11 @@ private final class DiagnosticSubagentURLProtocol: URLProtocol, @unchecked Senda
                 "thread": ["threadId": "fixture-t3-thread", "hydrated": true, "turns": turns]]
     }
     private func projectReadThread() -> [String: Any] {
+        if DiagnosticT3Projected.requested && DiagnosticSubagentFixture.chatLayoutFixture {
+            return DiagnosticT3Projected.threadJSON(title: DiagnosticSubagentFixture.projectThreadTitle,
+                                                    reply: DiagnosticSubagentFixture.layoutReplyText,
+                                                    unread: Self.state.lock.withLock { Self.state.projectUnread })
+        }
         let family = DiagnosticSubagentFixture.projectFamily.rawValue
         var row: [String: Any] = ["reference": "\(family):read-fixture", "conversationId": DiagnosticSubagentFixture.parentID,
          "title": DiagnosticSubagentFixture.launchedThreadTitle.flatMap { $0.isEmpty ? nil : $0 }
@@ -4723,6 +2769,9 @@ private final class DiagnosticSubagentURLProtocol: URLProtocol, @unchecked Senda
 
     /// The fixture's own Project.
     private func readProject() -> [String: Any] {
+        if DiagnosticT3Projected.requested && DiagnosticSubagentFixture.chatLayoutFixture {
+            return DiagnosticT3Projected.projectJSON(name: "Read status")
+        }
         let speedFixture = DiagnosticSubagentFixture.projectSpeedFixture
         var project: [String: Any] = ["id": "read-project", "name": DiagnosticSubagentFixture.performanceFixture ? "Overnight fixtures 2026-10-18" : "Read status", "isIncluded": true, "isPinned": false,
             "rootsRevision": 1, "folders": speedFixture || DiagnosticSubagentFixture.sidebarStatusFixture || DiagnosticSubagentFixture.usageResumeFixture
@@ -4736,117 +2785,12 @@ private final class DiagnosticSubagentURLProtocol: URLProtocol, @unchecked Senda
         return project
     }
 
-    /// Entirely in-process fixture: no real provider threads or model work.
-    private func bulkArchiveResponse(method: String, path: String, body: Data?) -> Bool {
-        let rows: [[String: Any]] = [("bulk-1", "codex", "Scripted checks"), ("bulk-2", "claude", "CLI review"),
-            ("bulk-3", "codex", "Agent follow-up"), ("bulk-4", "claude", "Keep this thread"),
-            // Enough rows that the first page (limit 5) and a refresh after
-            // archiving three both leave Older thread behind Show more.
-            ("bulk-6", "codex", "Release notes"), ("bulk-7", "claude", "Docs pass"),
-            ("bulk-8", "codex", "Fixture cleanup"), ("bulk-9", "claude", "Plan review"),
-            ("bulk-5", "codex", "Older thread")].enumerated().map { index, entry in
-                ["reference": entry.1 + ":" + entry.0, "conversationId": entry.0, "title": entry.2, "family": entry.1,
-                 "updatedAt": 10 - index, "isPinned": index == 0, "hasUnread": false, "isWorking": false]
-            }
-        let archived = Self.state.lock.withLock { Self.state.bulkArchived }
-        func isArchived(_ row: [String: Any]) -> Bool { archived.contains(row["reference"] as? String ?? "") }
-        if path == "/api/v1/projects" {
-            finish(status: 200, body: json(["projects": [["id": "read-project", "name": "Overnight fixtures 2026-10-18",
-                "isIncluded": true, "isPinned": false, "rootsRevision": 1, "folders": [], "createdAt": "fixture"]],
-                "families": [AgentFamily.codex, .claude].map { ["family": $0.rawValue, "available": true, "capabilities": ProviderCapabilities.fixtureMacJSON($0)] },
-                "archiveVersion": 3, "modesVersion": 1,
-                "pinned": rows.prefix(1).filter { !isArchived($0) }.map { ["projectId": "read-project", "thread": $0] }])); return true
-        }
-        if path == "/api/v1/projects/read-project/threads/archive", method == "POST" {
-            let fields = body.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
-            let items = fields?["threads"] as? [[String: Any]] ?? []
-            let results: [[String: Any]] = items.map { item in
-                let reference = item["reference"] as? String ?? ""
-                guard let row = rows.first(where: { $0["reference"] as? String == reference }) else {
-                    return ["reference": reference, "error": "This fixture thread is unavailable."]
-                }
-                let refuse = Self.state.lock.withLock {
-                    if reference == "claude:bulk-2", !Self.state.bulkArchiveRefused,
-                       ProcessInfo.processInfo.arguments.contains("-diagnostics-bulk-archive-failure") {
-                        Self.state.bulkArchiveRefused = true; return true
-                    }
-                    Self.state.bulkArchived.insert(reference); return false
-                }
-                return refuse ? ["reference": reference, "error": "Finish or stop this thread’s work before archiving it."]
-                    : ["reference": reference, "conversationId": row["conversationId"]!]
-            }
-            finish(status: 200, body: json(["results": results])); return true
-        }
-        if path == "/api/v1/projects/read-project/threads/archived" {
-            finish(status: 200, body: json(["threads": rows.filter(isArchived), "partial": []])); return true
-        }
-        if path == "/api/v1/projects/read-project/threads/attach", method == "POST",
-           let fields = body.flatMap({ try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any],
-           let reference = fields["reference"] as? String,
-           let row = rows.first(where: { $0["reference"] as? String == reference }) {
-            finish(status: 200, body: json(row)); return true
-        }
-        if path == "/api/v1/projects/read-project/threads" {
-            let query = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems ?? []
-            let page = DiagnosticSubagentFixture.catalogPage(rows, query: query, hidden: isArchived)
-            // Replay the provider's old buffer on Show more, including rows
-            // archived after that buffer was read. The client must exclude them.
-            let more = query.contains { $0.name == "cursor" }
-            finish(status: 200, body: json(["threads": (more ? Array(rows.prefix(3)) : []) + page.threads,
-                "nextCursor": page.nextCursor.map { $0 as Any } ?? NSNull(), "partial": []])); return true
-        }
-        if let row = rows.first(where: { path == "/api/v1/project-conversations/" + ($0["conversationId"] as? String ?? "") }) {
-            let reference = row["reference"] as! String
-            if method == "PATCH", let fields = body.flatMap({ try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any],
-               let value = fields["isArchived"] as? Bool {
-                Self.state.lock.withLock {
-                    if value { Self.state.bulkArchived.insert(reference) }
-                    else { Self.state.bulkArchived.remove(reference) }
-                }
-            }
-            finish(status: 200, body: json(["conversationId": row["conversationId"]!, "projectId": "read-project",
-                "projectName": "Overnight fixtures 2026-10-18", "title": row["title"]!, "family": row["family"]!,
-                "accessMode": "read_only", "workingFolder": "/fixture", "workingFolderName": "fixture",
-                "isPinned": row["isPinned"]!, "hasUnread": false, "hasNativeSession": true, "folderInProject": true,
-                "isArchived": Self.state.lock.withLock { Self.state.bulkArchived.contains(reference) }])); return true
-        }
-        return false
-    }
     /// Long titles beside a working spinner and an unread dot, for the sidebar's
     /// truncation check on a narrow iPhone. Their second lines show a branch, a
     /// long worktree branch and no Git location.
     /// The mac-waiting thread opens as its own chat, a Claude reply stopped on
     /// a prompt on the Mac. Without this, the generic attach answered with the
     /// read fixture's thread, so tapping the row opened the wrong chat.
-    private func macWaitingResponse(method: String, path: String, body: Data?) -> Any? {
-        let id = DiagnosticSubagentFixture.macWaitingConversationID
-        if method == "POST", path == "/api/v1/projects/read-project/threads/attach",
-           let fields = body.flatMap({ try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any],
-           fields["reference"] as? String == DiagnosticSubagentFixture.macWaitingReference {
-            Self.state.lock.withLock { Self.state.macWaitingAttached = true }
-            return sidebarStatusThreads().first { $0["reference"] as? String == DiagnosticSubagentFixture.macWaitingReference }
-        }
-        guard Self.state.lock.withLock({ Self.state.macWaitingAttached }) else { return nil }
-        switch path {
-        case "/api/v1/project-conversations/\(id)":
-            return ["conversationId": id, "projectId": "read-project", "projectName": "Overnight fixtures 2026-10-18",
-                    "title": "Apply the database migration", "family": "claude", "model": "fixture-model",
-                    "accessMode": "workspace", "workingFolder": "/fixture", "workingFolderName": "fixture",
-                    "isPinned": false, "hasUnread": false, "hasNativeSession": true, "folderInProject": true]
-        case "/api/v1/conversations/\(id)":
-            let turn: [String: Any] = ["id": "mac-waiting-turn", "status": "inProgress", "runningElsewhere": true, "items": [[String: Any]]()]
-            return ["conversationId": id, "hostEpoch": "fixture", "lastSequence": 1, "messages": [[String: Any]](),
-                    "assistantMessages": [[String: Any]](), "thread": ["threadId": id, "hydrated": true, "turns": [turn]]]
-        case "/api/v1/conversations/\(id)/history/activity":
-            return ["latestTurnId": "mac-waiting-turn", "latestTurnStatus": "inProgress", "runningElsewhere": true, "openElsewhere": false]
-        case "/api/v1/conversations/\(id)/history/refresh":
-            return ["state": "completed"]
-        case "/api/v1/conversations/\(id)/queue", "/api/v1/conversations/\(id)/questions", "/api/v1/conversations/\(id)/files":
-            return [[String: Any]]()
-        default:
-            return nil
-        }
-    }
     private func sidebarStatusThreads() -> [[String: Any]] {
         guard DiagnosticSubagentFixture.sidebarStatusFixture else { return [] }
         var rows: [[String: Any]] = [
@@ -4951,18 +2895,6 @@ private final class DiagnosticSubagentURLProtocol: URLProtocol, @unchecked Senda
                        "text": DiagnosticSubagentFixture.bannerReply]]
         ]]]
     ] }
-}
-
-struct DiagnosticConnectedAppsFixtureView: View {
-    @StateObject private var model = DiagnosticSubagentFixture.model()
-    @StateObject private var computerControl = ComputerUseSettingsModel()
-    var body: some View {
-        NavigationStack {
-            if DiagnosticSubagentFixture.t3CodeFixture { ConnectedAppsView(model: model, computerControl: computerControl) }
-            else { AgentAppsView(model: model) }
-        }
-            .preferredColorScheme(ProcessInfo.processInfo.arguments.contains("-diagnostics-connected-apps-dark") ? .dark : .light)
-    }
 }
 
 struct DiagnosticChatLayoutFixtureView: View {
@@ -5595,7 +3527,7 @@ private final class DiagnosticDictationProtocol: URLProtocol, @unchecked Sendabl
                     }
                 case .compaction(let row):
                     ContextCompactionMarker(row: row, isProjectConversation: false)
-                case .file, .gallery, .updatedPage, .outcome, .question:
+                case .file, .gallery, .outcome, .question:
                     EmptyView()
                 }
             }
@@ -5916,16 +3848,14 @@ enum DiagnosticDevServerFixture {
     struct Reply { let status: Int; let headers: [String: String]; let body: Data }
 
     static func respond(to request: URLRequest) -> Reply {
-        guard let url = request.url, let path = DevServerPreview.hostPath(for: url, projectId: "preview-project") else {
+        guard let url = request.url, let path = DevServerPreview.pagePath(for: url) else {
             return Reply(status: 400, headers: ["content-type": "text/plain"], body: Data("This page address is not allowed.".utf8))
         }
-        // The Project id is percent-encoded in the Mac's path (`preview%2Dproject`).
-        let prefix = "/api/v1/projects/preview%2Dproject/preview/"
-        guard path.hasPrefix(prefix + "5173/") else {
+        guard DevServerPreview.port(of: url) == 5173 else {
             return Reply(status: 404, headers: ["content-type": "text/plain"],
                          body: Data("This dev server is no longer running for this chat.".utf8))
         }
-        let resource = String(path.dropFirst((prefix + "5173").count)).split(separator: "?").first.map(String.init) ?? "/"
+        let resource = path.split(separator: "?").first.map(String.init) ?? "/"
         switch resource {
         case "/", "/saved":
             let count = served.withLock { pagesServed += 1; return pagesServed }
@@ -6056,6 +3986,7 @@ import Network
                                     "projectDelete": DiagnosticSubagentFixture.projectDeleteReceipt,
                                     "fixtureRequests": DiagnosticSubagentFixture.requestCounts,
                                     "fixtureSends": DiagnosticSubagentFixture.sendReceipts,
+                                    "fixtureT3Sends": DiagnosticT3Fixture.routeEraSends,
                                     // Served at least once, however often the app rereads it: a
                                     // scenario waits on this before judging a state that loads.
                                     "fixtureServed": DiagnosticSubagentFixture.requestCounts.mapValues { $0 > 0 },
@@ -6357,15 +4288,69 @@ struct DiagnosticDriverSurface: UIViewRepresentable {
     static func dismantleUIView(_ view: UIView, coordinator: Coordinator) { DiagnosticTestDriver.shared.remove(coordinator.id) }
 }
 
-/// Stands in for a live stream the host ended by restarting: silent until the scenario signals
-/// `resync`, then the cursor can no longer be replayed.
-final class DiagnosticResyncEventStream: LiveEventStream {
-    func receiveFrame() async throws -> Data {
-        while !DiagnosticSubagentFixture.signalled("resync") { try await Task.sleep(for: .milliseconds(100)) }
-        throw ReadFailure.resync
+/// `-diagnostics-host-controls`: the synthetic computer's status, permissions
+/// and paired devices for Settings > that computer (W18-PHONE-HOST-CONTROLS).
+/// Claude isn't signed in there, Screen Recording is allowed and Accessibility
+/// isn't, three devices are paired, one phone waits with the code 123456 and
+/// an unnamed browser waits too.
+/// Remove, Approve and Decline change what it lists next.
+enum DiagnosticHostControlsFixture {
+    static var enabled: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-host-controls") }
+    static let waitingID = "diagnostic-waiting-phone"
+    /// A browser waiting with no label: the list names it by its kind.
+    static let waitingBrowserID = "diagnostic-waiting-browser"
+    static let code = "123456"
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var removed: Set<String> = []
+    nonisolated(unsafe) private static var waitingGone = false
+
+    private static func ms(_ secondsAgo: Double) -> String { String(Int64((Date().timeIntervalSince1970 - secondsAgo) * 1000)) }
+
+    static func answer(method: String, path: String, body: Data?) -> (status: Int, body: Any?)? {
+        switch (method, path) {
+        case ("GET", "/api/v1/devices"):
+            let gone = lock.withLock { removed }
+            let devices: [[String: Any]] = [
+                ["id": "diagnostic-device", "label": "iPhone", "kind": "phone", "lastSeenAt": ms(5), "revokedAt": NSNull()],
+                ["id": "diagnostic-chrome", "label": "Chrome on MacBook Pro", "kind": "browser", "lastSeenAt": ms(600), "revokedAt": NSNull()],
+                ["id": "diagnostic-ipad", "label": "iPad", "kind": "tablet", "lastSeenAt": ms(3 * 86_400), "revokedAt": NSNull()],
+                ["id": "diagnostic-old-phone", "label": "Old iPhone", "kind": "phone", "lastSeenAt": ms(40 * 86_400), "revokedAt": ms(30 * 86_400)],
+            ]
+            return (200, devices.filter { !gone.contains($0["id"] as! String) })
+        case ("GET", "/api/v1/devices/pairing/pending"):
+            let gone = lock.withLock { waitingGone }
+            let expires = (Date().timeIntervalSince1970 + 300) * 1000
+            let browser: [String: Any] = ["deviceId": waitingBrowserID, "label": "", "kind": "browser", "offerId": "diagnostic-offer-browser",
+                                          "hostInstallationId": DiagnosticSubagentFixture.hostID, "expiresAtMs": expires]
+            return (200, (gone ? [] : [["deviceId": waitingID, "label": "Alex’s iPhone", "kind": "phone", "offerId": "diagnostic-offer",
+                                        "hostInstallationId": DiagnosticSubagentFixture.hostID, "expiresAtMs": expires]]) + [browser])
+        case ("POST", "/api/v1/devices/pairing/pending/\(waitingID)/confirm"):
+            let values = (try? JSONSerialization.jsonObject(with: body ?? Data())) as? [String: Any]
+            guard values?["signature"] is String else { return (401, nil) }
+            guard values?["code"] as? String == code else { return (403, ["error": "verification_mismatch"]) }
+            lock.withLock { waitingGone = true }
+            return (204, nil)
+        case ("POST", "/api/v1/devices/pairing/pending/\(waitingID)/reject"):
+            lock.withLock { waitingGone = true }
+            return (204, nil)
+        case ("POST", _) where path.hasPrefix("/api/v1/devices/") && path.hasSuffix("/remove"):
+            let id = String(path.dropFirst("/api/v1/devices/".count).dropLast("/remove".count))
+            let values = (try? JSONSerialization.jsonObject(with: body ?? Data())) as? [String: Any]
+            guard values?["signature"] is String else { return (401, nil) }
+            lock.withLock { _ = removed.insert(id) }
+            return (204, nil)
+        case ("GET", "/api/v1/computer/permissions"):
+            return (200, ["applies": true, "checkedFor": "Cupola", "screenRecording": true, "accessibility": false])
+        case ("GET", "/api/v1/host/status"):
+            return (200, ["hostInstallationId": DiagnosticSubagentFixture.hostID, "hostName": "Synthetic fixture", "state": "ready",
+                          "execution": ["ready": true, "detail": "Ready", "reason": "ready", "providers": [
+                              ["id": "codex", "ready": true, "detail": "Ready", "reason": "ready"],
+                              ["id": "claude", "ready": false, "detail": "Claude isn’t signed in on your computer. Run claude, then sign in.",
+                               "reason": "not_authenticated"],
+                          ]]])
+        default:
+            return nil
+        }
     }
-    func acknowledge(hostEpoch: String, sequence: UInt64) async throws {}
-    func confirmAlive() async throws {}
-    func close() {}
 }
 #endif

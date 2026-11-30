@@ -1,0 +1,44 @@
+# devices: iphone ipad duo
+# (Duo: run with --input rig.) The inline page fits its frame, so drags over it scroll the chat.
+# On a computer that serves T3, a page an agent published with T3's html_render shows in the chat as the page
+# itself, in the reader's theme: the phone mints its URL with assets.createUrl and fetches the bytes over the sealed
+# http.request (checked against the host's SHA-256 and the minted type). Expand opens the whole page. Bytes whose
+# hash does not match show "Cupola couldn't load this page." with Try again, and nothing of the page.
+# Scripted T3 server and the fixture computer only, no model.
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,pages --arg=-diagnostics-theme --arg=cupola-light
+assert --path t3wire.live --equals true --timeout 20
+driver off
+wait --id open-sidebar --timeout 30
+open-thread thread:fixture:page
+wait --id html-render-page --timeout 20
+wait --id html-visual-page --timeout 20
+driver on
+assert --path t3wire.pageMints --equals 1 --timeout 15
+assert --path t3wire.pagePaths --equals '["/api/v1/t3/assets/fixture-token/weekend-walk.html"]'
+driver off
+reveal down --id html-render-expand --in conversation-scroll
+wait --id html-render-failure --gone --timeout 5
+shot t3-page-light-inline
+tap --id html-render-expand
+wait --id expanded-message --timeout 15
+shot t3-page-light-expanded
+swipe down --from-sheet
+wait --id expanded-message --gone --timeout 10
+
+# Tampered bytes: the page is not shown; Try again after the host answers correctly shows it.
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,pages --arg=-diagnostics-theme --arg=cupola-dark --arg=-diagnostics-t3-page-tampered
+assert --path t3wire.live --equals true --timeout 20
+driver off
+wait --id open-sidebar --timeout 30
+open-thread thread:fixture:page
+wait --id html-render-failure --timeout 20
+wait --contains "couldn’t load this page" --timeout 5
+assert --id html-visual-page --gone
+shot t3-page-dark-refused
+signal t3-page-repaired
+tap --label "Try again"
+wait --id html-visual-page --timeout 20
+wait --id html-render-failure --gone --timeout 5
+shot t3-page-dark-inline

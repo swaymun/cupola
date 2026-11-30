@@ -227,7 +227,7 @@ final class ControlCoreTests: XCTestCase {
         XCTAssertEqual(ControlInputTranslator.point(x: 0.25, y: 0.5, in: source), ControlPoint(x: 580, y: 590))
         XCTAssertEqual(ControlInputTranslator.keyCode(for: "return"), 36)
         XCTAssertNil(ControlInputTranslator.keyCode(for: "sh -c rm"))
-        // Canonical key names (crates/wonderd/RPC.md, "Computer key names").
+        // Canonical key names (docs/protocol/RPC.md, "Computer key names").
         for (name, code) in [("insert", 114), ("f13", 105), ("f14", 107), ("f15", 113), ("f16", 106),
                              ("f17", 64), ("f18", 79), ("f19", 80), ("ctrl", 59), ("alt", 58),
                              ("rightoption", 61)] {

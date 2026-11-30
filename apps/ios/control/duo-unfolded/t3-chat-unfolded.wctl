@@ -1,0 +1,48 @@
+# devices: duo
+# The everyday chat on the unfolded Duo (inner display, Chats beside the chat) against a computer that serves T3: a tap on a Chats row opens the chat, its title shows whole in the pill (the rail holds the Chats button and the ring, so the bar is the title's), the title menu opens Chat details, a typed message sends as message.dispatch and the reply ends complete, and Stop ends a running reply. Run with --input rig (CONTROL.md, #387). Scripted T3 server only, no model
+hinge 180
+orient portrait
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats,running-turn
+assert --path t3wire.live --equals true --timeout 30
+driver off
+wait --id chats-sidebar --timeout 30
+wait --id project-thread:claude:thread:fixture:chat-1 --timeout 20
+tap --id project-thread:claude:thread:fixture:chat-1
+wait --id message-draft --timeout 15
+wait --contains "Settings now group appearance and notifications." --timeout 15
+check-layout duo-title-room --settle 10
+shot t3-chat-unfolded-open --display primary-1
+tap --id conversation-title-menu
+wait --label "Chat details" --timeout 5
+shot t3-chat-unfolded-title-menu --display primary-1
+tap --label "Chat details"
+wait --id thread-permission-mode --timeout 10
+shot t3-chat-unfolded-details --display primary-1
+driver on
+dismiss
+driver off
+wait --id thread-permission-mode --gone --timeout 10
+tap --id message-draft --type TextArea
+type "Add a dark mode toggle"
+wait --id send-message --timeout 15
+tap --id send-message
+driver on
+assert --path t3wire.dispatched --equals '["Add a dark mode toggle"]' --timeout 10
+assert --path t3wire.open.thread:fixture:chat-1.turnStatus --equals '"completed"' --timeout 40
+assert --path t3wire.open.thread:fixture:chat-1.pending --equals false --timeout 10
+assert --path composer.text --equals '""'
+driver off
+wait --contains "it follows the system setting until you choose Light or Dark." --timeout 10
+shot t3-chat-unfolded-replied --display primary-1
+tap --id project-thread:claude:thread:fixture:running
+wait --id stop-response --timeout 15
+tap --id stop-response
+wait --id send-message --timeout 15
+driver on
+assert --path t3wire.open.thread:fixture:running.working --equals false --timeout 15
+assert --path t3wire.chatRouteRequests --equals '[]'
+driver off
+shot t3-chat-unfolded-stopped --display primary-1
+hinge 0
+orient portrait

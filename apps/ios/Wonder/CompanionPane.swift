@@ -16,9 +16,11 @@ enum CompanionTool: Equatable {
     case details
     /// The files one reply changed, from its "Changed N files" row.
     case replyChanges(turnID: String)
+    /// A T3 chat's code changes: the chat's own, uncommitted work, the branch.
+    case codeChanges
 
     /// The pill this tool belongs to: tapping it again closes the pane.
-    enum Kind: String { case computer, simulators, terminal, pullRequests = "pull-requests", files, agentTask = "agent-task", details, replyChanges = "reply-changes" }
+    enum Kind: String { case computer, simulators, terminal, pullRequests = "pull-requests", files, agentTask = "agent-task", details, replyChanges = "reply-changes", codeChanges = "code-changes" }
 
     var kind: Kind {
         switch self {
@@ -30,6 +32,7 @@ enum CompanionTool: Equatable {
         case .agentTask: .agentTask
         case .details: .details
         case .replyChanges: .replyChanges
+        case .codeChanges: .codeChanges
         }
     }
 
@@ -41,7 +44,7 @@ enum CompanionTool: Equatable {
         case .terminal: .terminal
         case .files: .files
         case .agentTask: .agentTasks
-        case .pullRequests, .details, .replyChanges: nil
+        case .pullRequests, .details, .replyChanges, .codeChanges: nil
         }
     }
 
@@ -67,6 +70,7 @@ enum CompanionTool: Equatable {
         case .agentTask(let child): child.title
         case .details: "Chat details"
         case .replyChanges: "Changed files"
+        case .codeChanges: "Code changes"
         }
     }
 

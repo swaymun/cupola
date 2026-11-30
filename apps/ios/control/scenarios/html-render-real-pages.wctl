@@ -7,7 +7,7 @@
 # (apps/ios/SnapshotTests/Fixtures) published by the preview turn; nothing is sent.
 launch --fixture read-preview --fixture send-preview --fixture html-render-preview --arg=-html-render-page --arg=t3-courtyard-audit --arg=-diagnostics-theme --arg=cupola-light --arg=-diagnostics-font --arg=system --arg=-UIPreferredContentSizeCategoryName --arg=UICTContentSizeCategoryL
 wait --id html-render-page --timeout 30
-reveal down --id html-render-expand --in conversation-scroll
+reveal down --id html-render-expand --in conversation-scroll --max-drags 40
 tap --id html-render-expand
 wait --id expanded-message --timeout 10
 wait --id expanded-message --timeout 15
@@ -26,7 +26,7 @@ swipe down --from-sheet
 wait --id expanded-message --gone --timeout 10
 launch --fixture read-preview --fixture send-preview --fixture html-render-preview --arg=-html-render-page --arg=t3-courtyard-audit --arg=-diagnostics-theme --arg=cupola-dark --arg=-diagnostics-font --arg=system --arg=-UIPreferredContentSizeCategoryName --arg=UICTContentSizeCategoryL
 wait --id html-render-page --timeout 30
-reveal down --id html-render-expand --in conversation-scroll
+reveal down --id html-render-expand --in conversation-scroll --max-drags 40
 tap --id html-render-expand
 wait --id expanded-message --timeout 10
 wait --id expanded-message --timeout 15
@@ -39,7 +39,7 @@ swipe down --from-sheet
 wait --id expanded-message --gone --timeout 10
 launch --fixture read-preview --fixture send-preview --fixture html-render-preview --arg=-html-render-page --arg=t3-film-stills --arg=-diagnostics-theme --arg=cupola-light --arg=-diagnostics-font --arg=system --arg=-UIPreferredContentSizeCategoryName --arg=UICTContentSizeCategoryL
 wait --id html-render-page --timeout 30
-reveal down --id html-render-expand --in conversation-scroll
+reveal down --id html-render-expand --in conversation-scroll --max-drags 40
 tap --id html-render-expand
 wait --id expanded-message --timeout 10
 wait --id expanded-message --timeout 15
@@ -50,7 +50,7 @@ swipe down --from-sheet
 wait --id expanded-message --gone --timeout 10
 launch --fixture read-preview --fixture send-preview --fixture html-render-preview --arg=-html-render-page --arg=t3-film-stills --arg=-diagnostics-theme --arg=cupola-dark --arg=-diagnostics-font --arg=system --arg=-UIPreferredContentSizeCategoryName --arg=UICTContentSizeCategoryL
 wait --id html-render-page --timeout 30
-reveal down --id html-render-expand --in conversation-scroll
+reveal down --id html-render-expand --in conversation-scroll --max-drags 40
 tap --id html-render-expand
 wait --id expanded-message --timeout 10
 wait --id expanded-message --timeout 15
@@ -63,7 +63,7 @@ wait --id expanded-message --gone --timeout 10
 # WebKit view; no model work, network or navigation is allowed.
 launch --fixture read-preview --fixture send-preview --fixture html-render-preview --arg=-html-render-page --arg=t3-thailand-trip --arg=-diagnostics-theme --arg=cupola-light --arg=-diagnostics-font --arg=system --arg=-UIPreferredContentSizeCategoryName --arg=UICTContentSizeCategoryL
 wait --id html-render-page --timeout 30
-reveal down --id html-render-expand --in conversation-scroll
+reveal down --id html-render-expand --in conversation-scroll --max-drags 40
 tap --id html-render-expand
 wait --id expanded-message --timeout 10
 wait --id expanded-message --timeout 15

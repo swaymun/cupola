@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Installs clients/chrome's locked packages when they are missing. The replay pairs and seals with
+# clients/chrome/link, whose one dependency (@noble/ciphers) lives in that bun workspace, so both
+# this package's typecheck and a replay need it; a fresh clone has neither folder.
+set -euo pipefail
+chrome="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../../chrome" && pwd)"
+[ -d "$chrome/link/node_modules/@noble/ciphers" ] && exit 0
+command -v bun >/dev/null 2>&1 || { echo "oracle-replay: bun is required (Boat boxes have it): https://bun.sh" >&2; exit 2; }
+echo "== oracle-replay: bun install --frozen-lockfile in clients/chrome" >&2
+(cd "$chrome" && bun install --frozen-lockfile >&2)
+[ -d "$chrome/link/node_modules/@noble/ciphers" ] || {
+  echo "oracle-replay: bun install left no clients/chrome/link/node_modules/@noble/ciphers" >&2; exit 1; }

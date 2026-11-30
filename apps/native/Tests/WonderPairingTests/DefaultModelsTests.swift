@@ -34,7 +34,6 @@ final class DefaultModelsTests: XCTestCase {
         let preferences = try JSONDecoder().decode(DefaultModelPreferences.self, from: Data(json.utf8))
         XCTAssertEqual(preferences.entry(.claude).model, "claude:sonnet")
         XCTAssertNil(preferences.entry(.codex).model)
-        XCTAssertFalse(preferences.startsInT3Code == true, "older hosts default to off")
     }
 }
 

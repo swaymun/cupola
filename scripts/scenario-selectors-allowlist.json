@@ -21,23 +21,10 @@
     "reason": "The Clear swipe action iOS 26 reveals on a swiped Lock Screen Live Activity, hosted by SpringBoard (swipe-action-button-identifier); not in the app's Swift sources."
   },
   {
-    "scenario": "approval-dock.wctl",
-    "kind": "contains",
-    "value": "Content: # Upscale notes (3 lines)",
-    "reason": "The approval card's argument line: the fixture tool's content argument (its first line) with a line count, formatted at run time from the fixture JSON."
-  },
-  {
     "scenario": "companion-pane.wctl",
     "kind": "contains",
     "value": "wonder-app % pwd",
     "reason": "Terminal output: the fixture's recorded prompt (wrapped in ANSI colour codes) followed by what the scenario typed."
-  },
-  {
-    "scenario": "composer-completion.wctl",
-    "kind": "contains",
-    "value": "/review .*",
-    "pattern": true,
-    "reason": "Draft text the completion inserts: the fixture's command name and file path, joined in the composer."
   },
   {
     "scenario": "connection-rename.wctl",
@@ -46,16 +33,17 @@
     "reason": "The fixture name followed by the typed name: what the field would hold if typing appended instead of replacing."
   },
   {
-    "scenario": "default-models.wctl",
-    "kind": "label",
-    "value": "Low",
-    "reason": "Effort labels are the fixture's effort ids capitalized at run time (DiagnosticProviderFixture: $0.capitalized)."
-  },
-  {
     "scenario": "font-picker.wctl",
     "kind": "contains",
     "value": "SIL OPEN FONT LICENSE",
     "reason": "License text comes from the bundled OFL files in apps/ios/Wonder/Fonts, not Swift."
+  },
+  {
+    "scenario": "t3-terminal.wctl",
+    "kind": "contains",
+    "value": "wonder-app % pwd|pwd\\^C",
+    "pattern": true,
+    "reason": "Terminal output: the fixture's recorded prompt (wrapped in ANSI colour codes) followed by what the scenario typed."
   },
   {
     "scenario": "terminal.wctl",
@@ -63,12 +51,6 @@
     "value": "(wonder-app % )?(pwd|plain)\\S*|pwd\\^C",
     "pattern": true,
     "reason": "Terminal output: the fixture's recorded prompt (wrapped in ANSI colour codes) followed by what the scenario typed."
-  },
-  {
-    "scenario": "visual-tool.wctl",
-    "kind": "contains",
-    "value": "Winter hours",
-    "reason": "Text of the visual fixture apps/ios/SnapshotTests/Fixtures/visual-tool-components.json, which DiagnosticShownVisualFixture reads at run time."
   },
   {
     "scenario": "browser-full-screen.wctl",
@@ -102,12 +84,6 @@
     "reason": "Local terminal fixture output: recorded ANSI-colored prompt followed by the Pipe menu action input. No host shell is contacted."
   },
   {
-    "scenario": "pull-requests.wctl",
-    "kind": "contains",
-    "value": "Pull requests (1)",
-    "reason": "The title menu's entry composes the title and the open count at run time (ConversationView.pullRequestMenuTitle); the fixture has one open pull request."
-  },
-  {
     "scenario": "computer-full-screen-keyboard.wctl",
     "kind": "id",
     "value": "delete",
@@ -127,66 +103,10 @@
     "reason": "The Live Activity probe's rows suffix: the sample chat titles showFixture builds (AgentLiveActivities.swift) joined at run time with each row's status, so the whole label is not one Swift literal."
   },
   {
-    "scenario": "render-sanitize.wctl",
-    "kind": "contains",
-    "value": "Fish & chips",
-    "reason": "Rendered Markdown decodes the &amp; entity from the synthetic render-sanitize fixture; the raw source intentionally retains the entity."
-  },
-  {
-    "scenario": "composer-mentions.wctl",
-    "kind": "contains",
-    "value": " @\"docs/Release notes.md\"",
-    "reason": "Draft insertion assembled from the synthetic host catalog or provider file-mention format; verified after selection."
-  },
-  {
-    "scenario": "composer-mentions.wctl",
-    "kind": "contains",
-    "value": "\"docs/Release notes.md\"",
-    "reason": "Draft insertion assembled from the synthetic host catalog or provider file-mention format; verified after selection."
-  },
-  {
-    "scenario": "composer-mentions.wctl",
-    "kind": "contains",
-    "value": "/review ",
-    "reason": "Draft insertion assembled from the synthetic host catalog or provider file-mention format; verified after selection."
-  },
-  {
-    "scenario": "composer-mentions.wctl",
-    "kind": "contains",
-    "value": "/compact ",
-    "reason": "Draft insertion assembled from the synthetic host catalog or provider file-mention format; verified after selection."
-  },
-  {
-    "scenario": "composer-mentions-keyboard.wctl",
-    "kind": "contains",
-    "value": "/review ",
-    "reason": "Draft insertion assembled from the synthetic host catalog or provider file-mention format; verified after selection."
-  },
-  {
-    "scenario": "composer-mentions-keyboard.wctl",
-    "kind": "contains",
-    "value": "/compact ",
-    "reason": "Draft insertion assembled from the synthetic host catalog or provider file-mention format; verified after selection."
-  },
-  {
     "scenario": "browser-full-screen.wctl",
     "kind": "contains",
     "value": "Saved recipes · ",
     "reason": "The page probe's label joins the fixture page title (\"Saved recipes\", DiagnosticScenarios.swift) with a run-time suffix, so the scenario's prefix is not one Swift literal."
-  },
-  {
-    "scenario": "settings-navigation.wctl",
-    "kind": "id",
-    "value": "BackButton",
-    "origin": "system",
-    "reason": "UIKit's navigation-bar Back button, shown when the stacked Duo pose has no vertical bar and a pushed Settings page keeps the system Back; observed with AXe on the Duo simulator."
-  },
-  {
-    "scenario": "sheet-no-grabber.wctl",
-    "kind": "label",
-    "value": "Sheet Grabber",
-    "origin": "system",
-    "reason": "UIKit's own sheet drag indicator carries this accessibility label; Cupola hides it on every sheet, so the check asserts the system grabber is absent. The label is not in the app's Swift sources."
   },
   {
     "scenario": "cover-pills.wctl",
@@ -194,5 +114,50 @@
     "value": "Sheet Grabber",
     "origin": "system",
     "reason": "UIKit's own sheet drag indicator carries this accessibility label; Cupola hides it on every sheet, so the check asserts the system grabber is absent. The label is not in the app's Swift sources."
+  },
+  {
+    "scenario": "t3-wire-acp.wctl",
+    "kind": "label",
+    "value": "Clear text",
+    "origin": "system",
+    "reason": "UIKit's clear button inside SwiftUI's .searchable field (ACP agents), observed with AXe on iPhone, iPad and Duo simulators; the app sets no label for it."
+  },
+  {
+    "scenario": "t3-wire-acp.wctl",
+    "kind": "id",
+    "value": "BackButton",
+    "origin": "system",
+    "reason": "UIKit's navigation back button on Settings' root on iPhone and iPad, observed with AXe on owned simulators; the Duo shows the app's own settings-back-to-chats instead."
+  },
+  {
+    "scenario": "t3-live-latency.wctl",
+    "kind": "id",
+    "value": "BackButton",
+    "origin": "system",
+    "reason": "UIKit's navigation back button on Settings' root on iPhone, as in t3-wire-acp.wctl; the benchmark leaves Settings with it on the simulator and on the iPhone 11."
+  },
+  {
+    "scenario": "terminal-second-shell.wctl",
+    "kind": "contains",
+    "value": "wonder-app % first",
+    "reason": "The fixture shell's prompt (DiagnosticTerminalFixture.prompt, with ANSI colours) followed by the text the scenario types; composed at run time."
+  },
+  {
+    "scenario": "t3-thread-actions.wctl",
+    "kind": "contains",
+    "value": "Summarize this week's notes today",
+    "origin": "typed",
+    "reason": "The fixture chat's title (\"Summarize this week's notes\", ScriptedPipeRecipes.swift) plus the \" today\" the scenario types into the Rename alert; the row shows it only after the scripted T3 server applied thread.metadata.update, so it is not one Swift literal."
+  },
+  {
+    "kind": "label",
+    "value": "Select All",
+    "reason": "iOS's own text edit menu on a focused text field (connection-rename); the app has no such control"
+  },
+  {
+    "scenario": "layout-reachability.wctl",
+    "kind": "label",
+    "value": "q",
+    "reason": "A key of Apple's software keyboard (system UI); the step checks the keyboard closed after a tap on blank page space."
   }
 ]

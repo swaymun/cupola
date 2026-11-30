@@ -46,6 +46,9 @@ public struct AttentionRequest: Codable, Identifiable, Sendable {
     public let actionNonce: String
     public let conversationId: String?
     public let resolutionIdempotencyKey: String?
+    /// Set for a request T3 holds (a chat on a computer that serves T3): it
+    /// is answered with T3's `runtime-request.respond`, never the approvals route.
+    public let t3: T3RequestReference?
     public var id: String { approvalId }
     /// The host verifies Project ownership, including provider child tasks.
     /// Tool-supplied IDs and unassigned requests cannot select a conversation.
@@ -100,7 +103,8 @@ public struct SecretRequestSummary: Codable, Sendable {
     public let label: String
     public let purpose: String
     public let destination: String
-    public let expiresAtMs: UInt64
+    /// When the request lapses; nil for T3's cards, which close with their run instead.
+    public let expiresAtMs: UInt64?
 }
 
 /// The signed Save or Cancel for a secret request. The value exists only in
@@ -190,6 +194,7 @@ extension AttentionRequest {
 
     public var approvalTitle: String {
         if isSecretRequest { return "Secret requested" }
+        if let title = t3?.title { return title }
         if let toolApproval {
             if toolApproval.name.hasPrefix("mcp__") {
                 return ToolDisplayName.title(tool: toolApproval.name) ?? "Use tool"
@@ -368,6 +373,7 @@ extension AttentionRequest {
     }
 
     public var phoneChoices: [PhoneApprovalChoice] {
+        if let t3, !isQuestion { return t3.choices }
         switch method {
         case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
             let advertised = params.availableDecisions ?? [.text("accept"), .text("acceptForSession"), .text("decline"), .text("cancel")]
@@ -898,6 +904,36 @@ public struct RequestedFileChange: Codable, Sendable {
     public let diff: String?
     public let truncated: Bool?
 }
+/// What the phone needs to answer a request T3 holds: where it is, T3's own
+/// choices (its labels, in its order) and, for questions, the value T3
+/// expects for each offered label.
+public struct T3RequestReference: Codable, Equatable, Sendable {
+    public struct Option: Codable, Equatable, Sendable {
+        public let decision: String
+        public let label: String
+        public let warning: String?
+    }
+    public struct Question: Codable, Equatable, Sendable {
+        public let id: String
+        public let multiSelect: Bool
+        /// Offered labels and the value T3 takes for each (`value`, else the label).
+        public let values: [String: String]
+    }
+    public let threadId: String
+    public let requestId: String
+    public let title: String?
+    public let options: [Option]?
+    public let questions: [Question]?
+
+    /// T3's choices as the card's buttons. `cancel` also stops the reply.
+    var choices: [PhoneApprovalChoice] {
+        var seen = Set<String>()
+        return (options ?? []).filter { seen.insert($0.decision).inserted }.map {
+            PhoneApprovalChoice($0.decision, $0.label, $0.warning, destructive: $0.decision == "cancel")
+        }
+    }
+}
+
 public struct ChatQuestion: Codable, Identifiable, Sendable {
     public var multiSelect: Bool? = nil
     public let id: String

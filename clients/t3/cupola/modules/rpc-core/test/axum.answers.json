@@ -1,0 +1,2756 @@
+[
+ {
+  "status": "404",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "status": "404",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "status": "200",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "{\"status\":\"ok\"}"
+ },
+ {
+  "status": "405",
+  "headers": [
+   [
+    "allow",
+    "GET,HEAD"
+   ],
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "status": "200",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "status": "404",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "status": "503",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "{\"ready\":false,\"detail\":\"Codex was updated to a version Cupola doesn't support yet. Update Cupola on your computer.\",\"reason\":\"runtime_incompatible\",\"providers\":[{\"id\":\"codex\",\"ready\":false,\"detail\":\"Codex was updated to a version Cupola doesn't support yet. Update Cupola on your computer.\",\"reason\":\"runtime_incompatible\"}]}"
+ },
+ {
+  "status": "405",
+  "headers": [
+   [
+    "allow",
+    "GET,HEAD"
+   ],
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "status": "200",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "This is a Cupola pairing link. Open Cupola on your iPhone or iPad, tap Add computer, and scan or paste it there.\n"
+ },
+ {
+  "status": "405",
+  "headers": [
+   [
+    "allow",
+    "GET,HEAD"
+   ],
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "status": "200",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "This is a Cupola pairing link. Open Cupola on your iPhone or iPad, tap Add computer, and scan or paste it there.\n"
+ },
+ {
+  "status": "403",
+  "headers": [
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ]
+  ],
+  "body": "origin rejected"
+ },
+ {
+  "status": "404",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "status": "404",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "status": "404",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "status": "404",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "status": "200",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "{\"hostName\":\"Oracle Host\",\"apiVersion\":\"v1\",\"hostEpoch\":\"<hex>\",\"hostInstallationId\":\"<uuid>\",\"state\":\"degraded\",\"codexTransport\":\"stdio-jsonl\",\"startedAt\":\"<ms>\",\"publicOrigin\":\"https://oracle-host.invalid\",\"platform\":\"linux\",\"execution\":{\"ready\":false,\"detail\":\"Codex was updated to a version Cupola doesn't support yet. Update Cupola on your computer.\",\"reason\":\"runtime_incompatible\",\"providers\":[{\"id\":\"codex\",\"ready\":false,\"detail\":\"Codex was updated to a version Cupola doesn't support yet. Update Cupola on your computer.\",\"reason\":\"runtime_incompatible\"}]},\"features\":[\"projects-v1\",\"computer-host-view-v1\",\"voice.openai.v1\",\"voice.limits.v1\",\"t3code.mcp.v1\"],\"routes\":[{\"kind\":\"tailscale\",\"origin\":\"https://oracle-host.invalid\"}]}"
+ },
+ {
+  "status": "405",
+  "headers": [
+   [
+    "allow",
+    "GET,HEAD"
+   ],
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "status": "200",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "status": "405",
+  "headers": [
+   [
+    "allow",
+    "GET,HEAD"
+   ],
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "status": "403",
+  "headers": [
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ]
+  ],
+  "body": "origin rejected"
+ },
+ {
+  "status": "401",
+  "headers": [
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ]
+  ],
+  "body": "Cupola session required"
+ },
+ {
+  "status": "401",
+  "headers": [
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ]
+  ],
+  "body": "Cupola session required"
+ },
+ {
+  "status": "401",
+  "headers": [
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ]
+  ],
+  "body": "Cupola session required"
+ },
+ {
+  "status": "401",
+  "headers": [
+   [
+    "allow",
+    "GET,HEAD"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ]
+  ],
+  "body": "Cupola CSRF token required"
+ },
+ {
+  "status": "401",
+  "headers": [
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ]
+  ],
+  "body": "Cupola session required"
+ },
+ {
+  "status": "200",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "{\"custom\":false,\"maxLength\":60,\"name\":\"Oracle Host\",\"systemName\":\"Oracle Host\"}"
+ },
+ {
+  "status": "415",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "Expected request with `Content-Type: application/json`"
+ },
+ {
+  "status": "400",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "Failed to parse the request body as JSON: EOF while parsing an object at line 1 column 11"
+ },
+ {
+  "status": "422",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "Failed to deserialize the JSON body into the target type: name: Expected string | null"
+ },
+ {
+  "status": "422",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "Failed to deserialize the JSON body into the target type: nam: Unknown field"
+ },
+ {
+  "status": "415",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "Expected request with `Content-Type: application/json`"
+ },
+ {
+  "status": "200",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "{\"custom\":false,\"maxLength\":60,\"name\":\"Oracle Host\",\"systemName\":\"Oracle Host\"}"
+ },
+ {
+  "status": "400",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "Failed to parse the request body as JSON: EOF while parsing a value at line 1 column 0"
+ },
+ {
+  "status": "422",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "Failed to deserialize the JSON body into the target type: Expected object"
+ },
+ {
+  "status": "400",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "Failed to parse the request body as JSON: trailing characters at line 1 column 7"
+ },
+ {
+  "status": "422",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "Failed to deserialize the JSON body into the target type: name: Field given twice"
+ },
+ {
+  "status": "405",
+  "headers": [
+   [
+    "allow",
+    "GET,HEAD,PUT"
+   ],
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "status": "405",
+  "headers": [
+   [
+    "allow",
+    "GET,HEAD,PUT"
+   ],
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "status": "403",
+  "headers": [
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ]
+  ],
+  "body": "origin rejected"
+ },
+ {
+  "status": "400",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "Failed to deserialize query string: missing field `nonce`"
+ },
+ {
+  "status": "400",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "nonce must be 32 hex digits"
+ },
+ {
+  "status": "400",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "Failed to deserialize query string: duplicate field `nonce`"
+ },
+ {
+  "status": "400",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "Failed to deserialize query string: missing field `nonce`"
+ },
+ {
+  "status": "200",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "{\"hostKey\":\"<token>\",\"signature\":\"<token>\"}"
+ },
+ {
+  "status": "403",
+  "headers": [
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ]
+  ],
+  "body": "origin rejected"
+ },
+ {
+  "status": "400",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "Connection header did not include 'upgrade'"
+ },
+ {
+  "status": "400",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "`Upgrade` header did not include 'websocket'"
+ },
+ {
+  "status": "400",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "`Sec-WebSocket-Key` header missing"
+ },
+ {
+  "status": "400",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "`Sec-WebSocket-Key` header missing"
+ },
+ {
+  "status": "400",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "`Sec-WebSocket-Version` header did not include '13'"
+ },
+ {
+  "status": "405",
+  "headers": [
+   [
+    "allow",
+    "GET,HEAD"
+   ],
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "status": "400",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "`Sec-WebSocket-Key` header missing"
+ },
+ {
+  "status": "400",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "Connection header did not include 'upgrade'"
+ },
+ {
+  "status": "400",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "`Upgrade` header did not include 'websocket'"
+ },
+ {
+  "status": "101",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "upgrade",
+    "websocket"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "status": "403",
+  "headers": [
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ]
+  ],
+  "body": "origin rejected"
+ },
+ {
+  "status": "101",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "upgrade",
+    "websocket"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "status": "403",
+  "headers": [
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ]
+  ],
+  "body": "origin rejected"
+ },
+ {
+  "status": "403",
+  "headers": [
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ]
+  ],
+  "body": "origin rejected"
+ },
+ {
+  "status": "403",
+  "headers": [
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ]
+  ],
+  "body": "origin rejected"
+ },
+ {
+  "status": "403",
+  "headers": [
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ]
+  ],
+  "body": "origin rejected"
+ },
+ {
+  "status": "201",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "{\"offerId\":\"<uuid>\",\"url\":\"https://oracle-host.invalid/pair#secret=<token>&offerId=<uuid>&hostInstallationId=<uuid>&hostKey=<token>\",\"expiresAtMs\":<ms>,\"humanCode\":\"<code>\",\"hostKeyPin\":\"<token>\"}"
+ },
+ {
+  "status": "201",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "{\"offerId\":\"<uuid>\",\"url\":\"https://oracle-host.invalid/pair#secret=<token>&offerId=<uuid>&hostInstallationId=<uuid>&hostKey=<token>\",\"expiresAtMs\":<ms>,\"humanCode\":\"<code>\",\"hostKeyPin\":\"<token>\"}"
+ },
+ {
+  "status": "503",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "Home network connections are not running on this computer. Turn on same Wi-Fi connections in Settings, under Connections, in Cupola."
+ },
+ {
+  "status": "400",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "route: Expected \"home\""
+ },
+ {
+  "status": "400",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "x: Unknown field"
+ },
+ {
+  "status": "400",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "expected ident at line 1 column 2"
+ },
+ {
+  "status": "405",
+  "headers": [
+   [
+    "allow",
+    "POST"
+   ],
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "status": "403",
+  "headers": [
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ]
+  ],
+  "body": "Confirm device connections on your computer."
+ },
+ {
+  "status": "404",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "status": "400",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "Invalid URL: Invalid UTF-8 in `offer_id`"
+ },
+ {
+  "status": "404",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "status": "200",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "[]"
+ },
+ {
+  "status": "404",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "{\"error\":\"pairing_failed\"}"
+ },
+ {
+  "status": "404",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "{\"error\":\"pairing_failed\"}"
+ },
+ {
+  "status": "404",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "{\"error\":\"pairing_failed\"}"
+ },
+ {
+  "status": "405",
+  "headers": [
+   [
+    "allow",
+    "POST"
+   ],
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "status": "415",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "Expected request with `Content-Type: application/json`"
+ },
+ {
+  "status": "400",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "Failed to parse the request body as JSON: EOF while parsing a value at line 1 column 0"
+ },
+ {
+  "status": "422",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "Failed to deserialize the JSON body into the target type: offerId: Expected string"
+ },
+ {
+  "status": "422",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "Failed to deserialize the JSON body into the target type: publicKey.crv: Missing field"
+ },
+ {
+  "status": "400",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "status": "400",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "{\"error\":\"pairing_failed\"}"
+ },
+ {
+  "status": "400",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "{\"error\":\"pairing_failed\"}"
+ },
+ {
+  "status": "413",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "Failed to buffer the request body: length limit exceeded"
+ },
+ {
+  "status": "405",
+  "headers": [
+   [
+    "allow",
+    "POST"
+   ],
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "status": "403",
+  "headers": [
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ]
+  ],
+  "body": "origin rejected"
+ },
+ {
+  "status": "404",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "{\"error\":\"pairing_failed\"}"
+ },
+ {
+  "status": "422",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "Failed to deserialize the JSON body into the target type: signature: Missing field"
+ },
+ {
+  "status": "404",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "{\"error\":\"pairing_failed\"}"
+ },
+ {
+  "status": "422",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "Failed to deserialize the JSON body into the target type: deviceId: Expected string"
+ },
+ {
+  "status": "200",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "[]"
+ },
+ {
+  "status": "405",
+  "headers": [
+   [
+    "allow",
+    "GET,HEAD"
+   ],
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "status": "403",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "Only a paired device signs in with a challenge."
+ },
+ {
+  "status": "200",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "{\"hostEpoch\":\"<hex>\",\"hostInstallationId\":\"<uuid>\",\"lastSequence\":0}"
+ },
+ {
+  "status": "200",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "{\"words\":[]}"
+ },
+ {
+  "status": "403",
+  "headers": [
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ]
+  ],
+  "body": "origin rejected"
+ },
+ {
+  "status": "200",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "{\"hostName\":\"Oracle Host\",\"apiVersion\":\"v1\",\"hostEpoch\":\"<hex>\",\"hostInstallationId\":\"<uuid>\",\"state\":\"degraded\",\"codexTransport\":\"stdio-jsonl\",\"startedAt\":\"<ms>\",\"publicOrigin\":\"https://oracle-host.invalid\",\"platform\":\"linux\",\"execution\":{\"ready\":false,\"detail\":\"Codex was updated to a version Cupola doesn't support yet. Update Cupola on your computer.\",\"reason\":\"runtime_incompatible\",\"providers\":[{\"id\":\"codex\",\"ready\":false,\"detail\":\"Codex was updated to a version Cupola doesn't support yet. Update Cupola on your computer.\",\"reason\":\"runtime_incompatible\"}]},\"features\":[\"projects-v1\",\"computer-host-view-v1\",\"voice.openai.v1\",\"voice.limits.v1\",\"t3code.mcp.v1\"],\"routes\":[{\"kind\":\"tailscale\",\"origin\":\"https://oracle-host.invalid\"}]}"
+ },
+ {
+  "status": "404",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "status": "200",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": "{\"hostName\":\"Oracle Host\",\"apiVersion\":\"v1\",\"hostEpoch\":\"<hex>\",\"hostInstallationId\":\"<uuid>\",\"state\":\"degraded\",\"codexTransport\":\"stdio-jsonl\",\"startedAt\":\"<ms>\",\"publicOrigin\":\"https://oracle-host.invalid\",\"platform\":\"linux\",\"execution\":{\"ready\":false,\"detail\":\"Codex was updated to a version Cupola doesn't support yet. Update Cupola on your computer.\",\"reason\":\"runtime_incompatible\",\"providers\":[{\"id\":\"codex\",\"ready\":false,\"detail\":\"Codex was updated to a version Cupola doesn't support yet. Update Cupola on your computer.\",\"reason\":\"runtime_incompatible\"}]},\"features\":[\"projects-v1\",\"computer-host-view-v1\",\"voice.openai.v1\",\"voice.limits.v1\",\"t3code.mcp.v1\"],\"routes\":[{\"kind\":\"tailscale\",\"origin\":\"https://oracle-host.invalid\"}]}"
+ },
+ {
+  "status": "404",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "status": "404",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "status": "404",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "status": "404",
+  "headers": [
+   [
+    "cache-control",
+    "no-store"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'; img-src 'self' data: blob:"
+   ],
+   [
+    "referrer-policy",
+    "no-referrer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ]
+  ],
+  "body": ""
+ }
+]

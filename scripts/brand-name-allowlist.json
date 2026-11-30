@@ -160,21 +160,6 @@
       "reason": "Persisted data, protocol, URL scheme or service identity; preserve across rebrand."
     },
     {
-      "path": "crates/wonderd/src/main.rs",
-      "text": "let path = PathBuf::from(base).join(\"Wonder\");",
-      "reason": "Persisted data, protocol, URL scheme or service identity; preserve across rebrand."
-    },
-    {
-      "path": "crates/wonderd/src/headless/os_windows.rs",
-      "text": "Ok(PathBuf::from(base).join(\"Wonder\"))",
-      "reason": "Persisted data, protocol, URL scheme or service identity; preserve across rebrand."
-    },
-    {
-      "path": "crates/wonderd/src/headless/os_windows.rs",
-      "text": "pub(super) const SERVICE_TASK: &str = \"Wonder Host\";",
-      "reason": "Persisted data, protocol, URL scheme or service identity; preserve across rebrand."
-    },
-    {
       "path": "uninstall.ps1",
       "text": "$data = if ($env:WONDER_DATA_DIR) { $env:WONDER_DATA_DIR } else { Join-Path $env:LOCALAPPDATA 'Wonder' }",
       "reason": "Persisted data, protocol, URL scheme or service identity; preserve across rebrand."
@@ -191,23 +176,18 @@
     },
     {
       "path": "scripts/windows/install-host.ps1",
-      "text": "Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $binDir 'wonder.exe'), (Join-Path $binDir 'wonder-host.exe')",
-      "reason": "Remove the retired commands in this installation; no public alias is kept."
+      "text": "if (Get-Command schtasks.exe -ErrorAction SilentlyContinue) { & schtasks.exe /Query /TN 'Wonder Host' 2>$null | Out-Null; $existingTask = $LASTEXITCODE -eq 0 }",
+      "reason": "The earlier host's sign-in task name (os_windows.rs SERVICE_TASK), which the TypeScript CLI keeps so an upgrade replaces the task."
+    },
+    {
+      "path": "scripts/windows/install-host.ps1",
+      "text": "$retired = @('bin\\cupola.exe', 'bin\\wonderd.exe', 'bin\\wonder.exe', 'bin\\wonder-host.exe', 'bin\\wonderd.cmd', 'bin\\cupola.cmd',",
+      "reason": "The earlier hosts' files under the explicit installation prefix, moved aside when a package install upgrades over them."
     },
     {
       "path": "uninstall.sh",
       "text": "name = 'cupola' if 'cupola' in receipt['targets'] else 'wonder'",
       "reason": "Read old installation receipts so testers can uninstall the exact owned legacy command."
-    },
-    {
-      "path": "scripts/link-cli-macos.sh",
-      "text": "legacy = directory / 'wonder'",
-      "reason": "Retire only the exact previous installation-owned command during explicit migration."
-    },
-    {
-      "path": "scripts/link-cli-macos.sh",
-      "text": "old_target = previous / 'Contents/MacOS/wonder'",
-      "reason": "Compare the old command target exactly before removing its symlink."
     },
     {
       "path": "distribution/homebrew-tap/Casks/cupola.rb.in",
@@ -240,11 +220,6 @@
       "reason": "Exact legacy commands/installed bundle used only for migration; no alias is shipped."
     },
     {
-      "path": "distribution/README.md",
-      "text": "scripts/link-cli-macos.sh /Applications/Cupola.app \"$HOME/.local/bin\" \"/Applications/Wonder CLI.app\"",
-      "reason": "Exact legacy commands/installed bundle used only for migration; no alias is shipped."
-    },
-    {
       "path": "crates/wonderd/computer-helper/notices/ComputerSharing-Linux.md",
       "text": "* Just wonder if there&#x27;s any copyright information with your Successive",
       "reason": "Verbatim third-party license text (the English verb \"wonder\"), generated from upstream crates; notices must not be edited."
@@ -255,24 +230,54 @@
       "reason": "Verbatim third-party license text (the English verb \"wonder\"), generated from upstream crates; notices must not be edited."
     },
     {
-      "path": "crates/wonderd/src/simulators.rs",
-      "text": "const TEST_DEVICE_PREFIX: &str = \"Wonder Control \";",
-      "reason": "The simulator names scripts/wonderctl creates and leases; matching them is a compatibility identifier, not product copy."
-    },
-    {
       "path": "docs/development/outside-agents.md",
       "text": "lease, and `wonder_simulator_list` says so in `agentInput`. Cupola's own \"Wonder",
       "reason": "The simulator names scripts/wonderctl creates and leases; matching them is a compatibility identifier, not product copy."
     },
     {
-      "path": "crates/wonderd/src/thread_tools/secret.rs",
-      "text": "pub(crate) const METHOD: &str = \"wonder/requestSecret\";",
-      "reason": "Wire identifier of the secret request in the approval list, matched by the phone like other wonder/ protocol methods; never shown as copy."
-    },
-    {
       "path": "apps/native/Sources/WonderPairing/Attention.swift",
       "text": "public var isSecretRequest: Bool { method == \"wonder/requestSecret\" && params.secretRequest != nil }",
       "reason": "The phone matches the host's wire identifier for a secret request; never shown as copy."
+    },
+    {
+      "path": "apps/native/Sources/WonderPairing/T3Requests.swift",
+      "text": "return make(id: item.id, method: \"wonder/requestSecret\", params: params, thread: thread, reference: reference)",
+      "reason": "A T3 secret_request card takes the phone's existing secret-request method so the same card, inbox row and notification show it; matched by Attention.swift's isSecretRequest, never shown as copy."
+    },
+    {
+      "path": "clients/t3/cupola/modules/lan/README.md",
+      "text": "- **The certificate is built here** (rcgen has no Node counterpart): the same subject (`CN=Wonder`),",
+      "reason": "Certificate subject of the home-route TLS certificate, ported byte-for-byte from crates/wonderd/src/lan.rs (rcgen CommonName \"Wonder\"); a compatibility identifier, not user-visible text."
+    },
+    {
+      "path": "clients/t3/cupola/modules/lan/src/lan.ts",
+      "text": "const name = der(0x30, der(0x31, der(0x30, der(0x06, Buffer.from([0x55, 0x04, 0x03])), der(0x0c, ascii(\"Wonder\")))));",
+      "reason": "Certificate subject of the home-route TLS certificate, ported byte-for-byte from crates/wonderd/src/lan.rs (rcgen CommonName \"Wonder\"); a compatibility identifier, not user-visible text."
+    },
+    {
+      "path": "clients/t3/cupola/modules/simulators/README.md",
+      "text": "- Cupola's test simulators (\"Wonder Control \u2026\") are refused under a `scripts/wonderctl` lease",
+      "reason": "Persisted data, protocol, URL scheme or service identity; preserve across rebrand. The name prefix of the test simulators scripts/wonderctl creates; the host refuses them, ported as-is from crates/wonderd/src/simulators.rs."
+    },
+    {
+      "path": "clients/t3/cupola/modules/simulators/src/simulators.ts",
+      "text": "const TEST_DEVICE_PREFIX = \"Wonder Control \";",
+      "reason": "Persisted data, protocol, URL scheme or service identity; preserve across rebrand. The name prefix of the test simulators scripts/wonderctl creates; the host refuses them, ported as-is from crates/wonderd/src/simulators.rs."
+    },
+    {
+      "path": "clients/t3/cupola/cli/src/paths.ts",
+      "text": "data = NodePath.join(base, \"Wonder\");",
+      "reason": "Persisted data, protocol, URL scheme or service identity; preserve across rebrand. Same Windows data folder and scheduled-task name as the Rust host (crates/wonderd/src/headless), so an upgrade reuses the data and replaces the task instead of running a second one."
+    },
+    {
+      "path": "clients/t3/cupola/cli/src/service.ts",
+      "text": "export const SERVICE_TASK = \"Wonder Host\";",
+      "reason": "Persisted data, protocol, URL scheme or service identity; preserve across rebrand. Same Windows data folder and scheduled-task name as the Rust host (crates/wonderd/src/headless), so an upgrade reuses the data and replaces the task instead of running a second one."
+    },
+    {
+      "path": "clients/t3/cupola/migrate/src/ProviderHistory.ts",
+      "text": "clientInfo: { name: \"wonder\", title: \"Cupola\", version: \"migration\" },",
+      "reason": "Persisted data, protocol, URL scheme or service identity; preserve across rebrand. The client name the Rust host sends a provider runtime in `initialize` (crates/wonder-app-server/src/lib.rs initialize params); the migration reads history as that client. The visible title is Cupola."
     },
     {
       "path": "DEVELOPMENT.md",

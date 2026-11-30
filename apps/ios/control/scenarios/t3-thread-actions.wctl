@@ -1,0 +1,46 @@
+# On a computer that serves T3, the Chats list's menu pins, renames, marks unread and settles a chat (Undo brings it back) with T3's own commands (thread.pin, thread.metadata.update, thread.mark-unread, thread.settle, thread.unsettle), and the rows follow T3's chat list; scripted T3 server only
+driver on
+launch --fixture t3-wire --fixture undo-held --fixture t3-scripted --arg projects,chats
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-thread:claude:thread:fixture:chat-3 --timeout 20
+hold --id project-thread:claude:thread:fixture:chat-3
+tap --label "Pin"
+wait --id pinned-thread:claude:thread:fixture:chat-3 --timeout 10
+driver on
+assert --path t3wire.threadActions --equals '["thread.pin thread:fixture:chat-3"]' --timeout 10
+driver off
+hold --id pinned-thread:claude:thread:fixture:chat-3
+tap --label "Rename"
+wait --label "Rename chat" --timeout 5
+type " today"
+tap --label "Rename" --type Button
+wait --contains "Summarize this week's notes today" --timeout 10
+driver on
+assert --path t3wire.threadActions --equals '["thread.pin thread:fixture:chat-3","thread.metadata.update thread:fixture:chat-3"]' --timeout 10
+driver off
+hold --id pinned-thread:claude:thread:fixture:chat-3
+tap --label "Mark as read"
+hold --id pinned-thread:claude:thread:fixture:chat-3
+tap --label "Mark as unread"
+driver on
+assert --path t3wire.threadActions --equals '["thread.pin thread:fixture:chat-3","thread.metadata.update thread:fixture:chat-3","thread.mark-unread thread:fixture:chat-3"]' --timeout 10
+driver off
+hold --id pinned-thread:claude:thread:fixture:chat-3
+wait --label "Mark as read" --timeout 5
+shot t3-thread-actions-menu
+tap --label "Mark as read"
+hold --id pinned-thread:claude:thread:fixture:chat-3
+tap --id settle-project-thread
+wait --id pinned-thread:claude:thread:fixture:chat-3 --gone --timeout 10
+wait --id sidebar-undo-message --contains "Settled" --timeout 5
+# `undo-held` keeps the notice past its 10 s timer: a loaded simulator can take longer than that between steps.
+shot t3-thread-settled
+tap --label "Undo"
+wait --id pinned-thread:claude:thread:fixture:chat-3 --timeout 10
+driver on
+assert --path t3wire.threadActions --equals '["thread.pin thread:fixture:chat-3","thread.metadata.update thread:fixture:chat-3","thread.mark-unread thread:fixture:chat-3","thread.settle thread:fixture:chat-3","thread.unsettle thread:fixture:chat-3"]' --timeout 10
+assert --path t3wire.chatRouteRequests --equals '[]'
+driver off
+shot t3-thread-actions

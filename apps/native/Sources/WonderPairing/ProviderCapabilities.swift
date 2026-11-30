@@ -99,10 +99,6 @@ public struct ProviderCapabilities: Codable, Hashable, Sendable {
     /// Opening a session started on the Mac re-attaches it so the desktop app keeps
     /// it in the Project. False: opening reads saved history only.
     public var desktopProjectSync: Bool
-    /// Wonder's skill pack (what changes when the owner is on the phone) can be
-    /// turned on for this provider. False: Settings does not list it among the
-    /// agents the skills apply to.
-    public var wonderSkills: Bool
     /// Legacy wire compatibility only. Current hosts send false; the phone
     /// never offers added-account management or routing, even for older hosts.
     public var accounts: Bool
@@ -123,7 +119,7 @@ public struct ProviderCapabilities: Codable, Hashable, Sendable {
                 skills: Bool, promptSuggestions: Bool, accessChoices: Bool, structuredQuestions: Bool,
                 denyWithInstruction: Bool, plan: PlanStyle, agentTasks: AgentTasks, namedSubagents: Bool,
                 threadTools: Bool, goals: Bool, imageGeneration: Bool, usageLimits: Bool, connectedApps: Bool,
-                desktopProjectSync: Bool, wonderSkills: Bool = false, accounts: Bool = false, rewindFiles: Bool? = nil,
+                desktopProjectSync: Bool, accounts: Bool = false, rewindFiles: Bool? = nil,
                 browserUse: BrowserUse? = nil, approvalModes: [String]) {
         self.interrupt = interrupt; self.steer = steer; self.agentSteer = agentSteer; self.queue = queue
         self.modelSwitch = modelSwitch; self.terminalStatus = terminalStatus; self.nativeFork = nativeFork
@@ -134,7 +130,7 @@ public struct ProviderCapabilities: Codable, Hashable, Sendable {
         self.plan = plan; self.agentTasks = agentTasks; self.namedSubagents = namedSubagents
         self.threadTools = threadTools; self.goals = goals; self.imageGeneration = imageGeneration
         self.usageLimits = usageLimits; self.connectedApps = connectedApps
-        self.desktopProjectSync = desktopProjectSync; self.wonderSkills = wonderSkills; self.accounts = accounts
+        self.desktopProjectSync = desktopProjectSync; self.accounts = accounts
         self.rewindFiles = rewindFiles
         self.browserUse = browserUse
         self.approvalModes = approvalModes
@@ -150,6 +146,27 @@ public struct ProviderCapabilities: Codable, Hashable, Sendable {
         skills: false, promptSuggestions: false, accessChoices: false, structuredQuestions: false,
         denyWithInstruction: false, plan: .unavailable, agentTasks: .none, namedSubagents: false,
         threadTools: false, goals: false, imageGeneration: false, usageLimits: false, connectedApps: false,
+        desktopProjectSync: false, approvalModes: ["ask"])
+
+    /// A thread T3 runs, whatever its agent: T3 takes messages and stops a
+    /// run for every provider, forks (`thread.fork`) and goes back to before
+    /// a message (`checkpoint.rollback`, `T3ThreadActions`). What Cupola's own
+    /// routes offered (attachments, skills, its queue, goals) stays off until
+    /// each has a T3 path. Usage limits stay on: each provider's own limits
+    /// are on its T3 snapshot (`T3UsageLimits`), also served as
+    /// `GET /api/v1/account/usage` (the host's host-status module).
+    /// Agent tasks are T3's own for every agent: the thread projection lists
+    /// them, each stops with `subagent.stop` and opens to its thread or brief
+    /// and result, without archive or paging (`T3Workspace`), so `.transcript`.
+    /// Stopping a chat's background work all at once depends on the host
+    /// (`T3EnvironmentCapabilities.threadStop`), not on the agent.
+    public static let t3 = Self(
+        interrupt: true, steer: false, agentSteer: false, queue: false, modelSwitch: false,
+        terminalStatus: .weak, nativeFork: true, rewind: true, nativeSessions: false,
+        archive: .wonder, attachments: false, slashCommands: false, fileMentions: false,
+        skills: false, promptSuggestions: false, accessChoices: false, structuredQuestions: false,
+        denyWithInstruction: false, plan: .unavailable, agentTasks: .transcript, namedSubagents: false,
+        threadTools: false, goals: false, imageGeneration: false, usageLimits: true, connectedApps: false,
         desktopProjectSync: false, approvalModes: ["ask"])
 
     /// Whether a rewind can restore files (see `rewindFiles`).

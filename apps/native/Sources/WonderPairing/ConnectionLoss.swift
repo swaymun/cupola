@@ -27,6 +27,90 @@ public enum ConnectionLoss: Equatable, Sendable {
     }
 }
 
+/// How an out-of-reach computer failed to answer, as far as this device can tell.
+public enum ComputerUnreachable: Equatable, Sendable {
+    /// This device has no network of its own.
+    case deviceOffline
+    /// The computer is on and refused the connection: nothing listens where
+    /// Cupola does, so Cupola is not running on it.
+    case notRunning
+    /// Nothing answered: the computer is off, asleep or on another network.
+    case notAnswering
+
+    /// A connection the computer itself turned down (`ECONNREFUSED`), which only
+    /// a computer that is on and reachable can do.
+    public static func refused(_ error: Error) -> Bool {
+        var next: NSError? = error as NSError
+        for _ in 0..<4 {
+            guard let failure = next else { return false }
+            if failure.domain == NSPOSIXErrorDomain, failure.code == Int(ECONNREFUSED) { return true }
+            // CFNetwork's stream error: domain 1 is POSIX.
+            if (failure.userInfo["_kCFStreamErrorDomainKey"] as? Int) == 1,
+               (failure.userInfo["_kCFStreamErrorCodeKey"] as? Int) == Int(ECONNREFUSED) { return true }
+            next = failure.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return false
+    }
+}
+
+/// Why a paired computer can't be used right now: one sentence that says what
+/// happened and what to do, and at most one action. Every screen that shows a
+/// computer out of reach (a chat's composer line, an open chat with nothing
+/// saved, the computer's row in Chats) says these words; they match what
+/// Cupola for Chrome says of a computer it cannot connect to.
+public enum ComputerAway: Equatable, Sendable {
+    case unreachable(ComputerUnreachable)
+    case lost(ConnectionLoss)
+
+    public enum Action: Equatable, Sendable {
+        /// Try the computer now instead of waiting for the next automatic try.
+        case tryAgain
+        case pairAgain
+
+        public var title: String {
+            switch self {
+            case .tryAgain: "Try again"
+            case .pairAgain: "Pair again"
+            }
+        }
+    }
+
+    /// `macConnected` false with nothing more known is a computer that isn't answering.
+    public init?(macConnected: Bool?, accessEnded: Bool, loss: ConnectionLoss?, unreachable: ComputerUnreachable?) {
+        if let loss { self = .lost(loss) }
+        else if accessEnded { self = .lost(.accessEnded) }
+        else if macConnected == false { self = .unreachable(unreachable ?? .notAnswering) }
+        else { return nil }
+    }
+
+    public func sentence(computer: String) -> String {
+        switch self {
+        case .unreachable(.deviceOffline):
+            "This device is offline, so it can’t reach \(computer)."
+        case .unreachable(.notRunning):
+            "Cupola isn’t running on \(computer): open Cupola on that computer."
+        case .unreachable(.notAnswering):
+            "\(computer) isn’t answering: check that it’s on and awake, with Cupola open."
+        case .lost(.keyChanged):
+            "A different Cupola is running on \(computer)."
+        case .lost(.accessEnded):
+            "\(computer) no longer accepts this device."
+        case .lost(.deviceKeyLost):
+            "This device’s pairing key is gone."
+        }
+    }
+
+    /// An out-of-reach computer is tried again by itself every few seconds;
+    /// Try again only skips the wait. A lost pairing needs Pair again.
+    public var action: Action? {
+        switch self {
+        case .unreachable(.deviceOffline): nil
+        case .unreachable: .tryAgain
+        case .lost: .pairAgain
+        }
+    }
+}
+
 /// Why the computers saved on this device couldn't be opened.
 public enum SavedComputersFailure: Equatable, Sendable {
     /// Protected until the device is unlocked; retrying after unlock works.

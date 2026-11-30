@@ -419,11 +419,15 @@ import UIKit
                 // In a chat the pane closes from the same pill that opened it.
                 if pill.exists && pill.isHittable && pill.isSelected { pill.tap() }
             }
-            let takeControl = app.buttons["computer-session-take-control"]
-            guard takeControl.waitForExistence(timeout: 20) else { return "computer view opened without Take control (view only)" }
-            takeControl.tap()
+            // Opening the view takes control at once; there is no Take control button. The marker
+            // appears once the computer grants it. A computer that only shows its screen (no
+            // Accessibility permission, view only) says why in the control message: reported, not failed.
             let active = app.descendants(matching: .any).matching(identifier: "computer-session-control-active").firstMatch
-            guard active.waitForExistence(timeout: 40) else { return "control was not granted within 40s" }
+            guard active.waitForExistence(timeout: 40) else {
+                let message = app.descendants(matching: .any).matching(identifier: "computer-session-control-message").firstMatch
+                let why = message.exists ? message.label : "no control message shown"
+                return "the view opened but control was not granted within 40s (\(why))"
+            }
             let pad = app.descendants(matching: .any).matching(identifier: "computer-session-trackpad").firstMatch
             if !pad.exists {
                 // The view can open keyboard-first (no trackpad toggle while the keys are up).
@@ -444,6 +448,7 @@ import UIKit
                 ])
                 XCTAssertEqual(app.state, .runningForeground, "trackpad: the app is no longer running (crashed?)")
             }
+            // The "In control" chip gives control back; the pill or Close then closes the view (defer).
             let done = app.buttons["computer-session-done"]
             needs(done, "computer-session-done", 10)
             done.tap()
@@ -748,14 +753,15 @@ import UIKit
     private func verifyProjectFilesRevocation(argument: String, modified: Bool) {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: appBundleIdentifier)
-        app.launchArguments = ["-diagnostics-chat-layout", "-diagnostics-chat-layout-unsaved",
+        app.launchArguments = ["-diagnostics-subagent-fixture", "-diagnostics-chat-layout", "-diagnostics-chat-layout-unsaved",
                                "-diagnostics-project-files-send", "-diagnostics-project-files-refresh",
                                argument, "-diagnostics-usage-fixture"]
         app.launch()
         openSidebarIfNeeded(app)
-        let thread = app.buttons["pinned-thread:codex:read-fixture"]
+        let thread = app.buttons["pinned-thread:codex:fixture-parent-conversation"]
         XCTAssertTrue(thread.waitForExistence(timeout: 15))
-        thread.tap()
+        // The scripted T3 row reports no hit point while the sidebar overlays the chat; tap its centre.
+        thread.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let files = app.buttons["conversation-files-pill"]
         XCTAssertTrue(files.waitForExistence(timeout: 10))
         files.tap()
@@ -1023,7 +1029,7 @@ import UIKit
 /// The scenario owns a synthetic catalog and one real, continuous finger per
 /// drag. AXe's separate down/swipe submissions cannot represent that gesture.
 @MainActor final class SidebarReorderUITests: XCTestCase {
-    private let pin = "pinned-thread:codex:read-fixture"
+    private let pin = "pinned-thread:codex:fixture-parent-conversation"
     private let secondPin = "pinned-thread:codex:reorder-pin"
     private let sprint = "codex:0b5e2a10-7c4d-4e1f-9a2b-3c4d5e6f7a80"
     private let copy = "claude:7d1c9e42-5b3a-4f60-8e21-0a9b8c7d6e54"
@@ -1148,14 +1154,16 @@ import UIKit
     }
 }
 
-/// Offline performance baseline driven by `scripts/ios-perf-baseline` (targets: apps/ios/PERFORMANCE.md).
+/// Offline performance baseline driven by `scripts/ios-perf-baseline` (targets: apps/ios/PERFORMANCE.md), on T3 data:
+/// the scripted T3 server (`-diagnostics-t3-scripted`; no pairing, host or model) and its 1,200-item chat.
 /// Each test attaches its own numbers as "perf-<name>" JSON next to the XCTMetrics the script reads from the xcresult.
 @MainActor final class PerformanceBaselineUITests: XCTestCase {
     private let bundleID = "com.swaymun.wonder"
-    /// The 300-message offline chat, open on launch; no pairing, host or model.
-    private let longChat = ["-read-preview", "-scroll-performance-preview",
-                            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"]
-    private let firstMessage = NSPredicate(format: "label CONTAINS %@", "Message ")
+    /// `running-turn` keeps Cupola the newest Project, so its chats are listed when Chats opens.
+    private let fixture = ["-diagnostics-t3-wire", "-diagnostics-t3-scripted", "projects,chats,running-turn,long-history"]
+    /// The long chat (`T3FixtureRecipe.IDs.longHistoryThread`) as its Chats row.
+    private let longChatRow = "project-thread:claude:thread:fixture:long-history"
+    private var runs: Int { Int(ProcessInfo.processInfo.environment["WONDER_PERF_RUNS"] ?? "") ?? 5 }
 
     private func attach(_ name: String, _ value: [String: Any]) {
         let data = (try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])) ?? Data()
@@ -1164,47 +1172,76 @@ import UIKit
         add(attachment)
     }
 
-    /// Cold launch to a responsive first frame (Apple's launch metric), fixture chat list.
+    private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    /// Whether the element is drawn inside the app's window. A phone keeps the closed drawer in the tree off its
+    /// leading edge, and SwiftUI reports a row that can be dragged as not hittable, so neither `exists` nor
+    /// `isHittable` says a Chats row can be tapped.
+    private func onScreen(_ app: XCUIApplication, _ element: XCUIElement) -> Bool {
+        guard element.exists else { return false }
+        let frame = element.frame
+        return frame.width > 0 && frame.height > 0 && app.windows.firstMatch.frame.contains(CGPoint(x: frame.midX, y: frame.midY))
+    }
+
+    /// Chats, then the long chat's row, until one of its replies is on screen: the way a person opens it.
+    private func openLongChat(_ app: XCUIApplication) {
+        let chats = app.buttons["open-sidebar"]
+        XCTAssertTrue(chats.waitForExistence(timeout: 40), "The Chats button never appeared")
+        let row = element(app, longChatRow)
+        // A tap during the launch transition can be dropped: tap again until the row is on screen.
+        let deadline = Date().addingTimeInterval(30)
+        while !onScreen(app, row) && Date() < deadline {
+            if chats.exists && chats.isHittable { chats.tap() }
+            let shown = Date().addingTimeInterval(2)
+            while !onScreen(app, row) && Date() < shown { Thread.sleep(forTimeInterval: 0.1) }
+        }
+        XCTAssertTrue(onScreen(app, row), "The long chat is not listed in Chats")
+        row.tap()
+        XCTAssertTrue(element(app, "copy-reply").waitForExistence(timeout: 40), "The long chat never showed a reply")
+    }
+
+    /// Cold launch to a responsive first frame (Apple's launch metric), the scripted server's chat list.
     func testPerfColdLaunch() throws {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: bundleID)
-        app.launchArguments = ["-read-preview"]
-        let options = XCTMeasureOptions(); options.iterationCount = Int(ProcessInfo.processInfo.environment["WONDER_PERF_RUNS"] ?? "") ?? 5
+        app.launchArguments = fixture
+        let options = XCTMeasureOptions(); options.iterationCount = runs
         measure(metrics: [XCTApplicationLaunchMetric(waitUntilResponsive: true), XCTMemoryMetric(application: app)], options: options) {
             app.launch()
         }
     }
 
-    /// Cold launch until the restored long chat shows a message (wall clock, includes XCTest's query latency, so an upper bound).
+    /// Cold launch, Chats and the long chat's row until a reply shows (wall clock; includes XCTest's launch, taps and
+    /// query latency, so an upper bound).
     func testPerfFirstMessage() throws {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: bundleID)
-        app.launchArguments = longChat
-        let runs = Int(ProcessInfo.processInfo.environment["WONDER_PERF_RUNS"] ?? "") ?? 5
+        app.launchArguments = fixture
         var samples: [Double] = []
         for _ in 0..<runs {
             app.terminate()
             let start = Date()
             app.launch()
-            let message = app.staticTexts.matching(firstMessage).firstMatch
-            XCTAssertTrue(message.waitForExistence(timeout: 30), "The long chat never showed a message")
+            openLongChat(app)
             samples.append(Date().timeIntervalSince(start) * 1000)
         }
         attach("first-message", ["samplesMs": samples])
     }
 
-    /// Scroll round trips through the 300-message chat: hitches, scroll duration, CPU and resident memory.
+    /// Scroll round trips through the 1,200-item chat: hitches, scroll duration, CPU and resident memory.
     func testPerfLongChatScroll() throws {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: bundleID)
-        app.launchArguments = longChat
+        app.launchArguments = fixture
         app.launch()
-        let scroll = app.descendants(matching: .any).matching(identifier: "conversation-scroll").firstMatch
+        openLongChat(app)
+        let scroll = element(app, "conversation-scroll")
         XCTAssertTrue(scroll.waitForExistence(timeout: 30))
-        XCTAssertTrue(app.staticTexts.matching(firstMessage).firstMatch.waitForExistence(timeout: 30))
         scroll.swipeDown(); scroll.swipeUp() // warm both directions
         let options = XCTMeasureOptions()
-        options.iterationCount = Int(ProcessInfo.processInfo.environment["WONDER_PERF_RUNS"] ?? "") ?? 5
+        options.iterationCount = runs
         measure(metrics: [XCTClockMetric(), XCTCPUMetric(application: app), XCTMemoryMetric(application: app),
                           XCTHitchMetric(application: app), XCTOSSignpostMetric.scrollingAndDecelerationMetric], options: options) {
             scroll.swipeDown()

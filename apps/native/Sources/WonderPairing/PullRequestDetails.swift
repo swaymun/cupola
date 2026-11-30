@@ -51,6 +51,13 @@ public struct PullRequestDetails: Decodable, Equatable, Sendable {
     public let mergeStateStatus: String?
     public let mergeable: String?
     public let changedFiles: Int?
+
+    /// Facts from a source other than the Mac's `gh` read (T3's synced snapshot).
+    public init(checks: [Check]? = nil, reviewDecision: String? = nil, reviewRequests: [Reviewer]? = nil,
+                mergeStateStatus: String? = nil, mergeable: String? = nil, changedFiles: Int? = nil) {
+        self.checks = checks; self.reviewDecision = reviewDecision; self.reviewRequests = reviewRequests
+        self.mergeStateStatus = mergeStateStatus; self.mergeable = mergeable; self.changedFiles = changedFiles
+    }
     // gh's JSON export omits pagination metadata. At its first-page ceiling,
     // tell the person to inspect GitHub instead of claiming a complete list.
     public var reviewersMayBeLimited: Bool { (reviewRequests?.count ?? 0) >= 100 }

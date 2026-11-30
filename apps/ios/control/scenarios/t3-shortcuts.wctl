@@ -1,0 +1,35 @@
+# On a computer that serves T3, Cupola's Shortcuts actions run against T3's chat list and commands alone: Check chat says a chat waiting on a question or an approval needs input, Check Project counts the Project's chats, Open chat lands on the approval card where Approve answers it, New chat opens the Project's composer, and Ask an agent creates the chat (thread.create), sends the message (message.dispatch) and opens it; no retired route is read. The simulator's Shortcuts app lists no app's actions, so `signal shortcut-<name>` runs each action's own perform() in the app; scripted T3 server only, no model
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats,running-turn,approval,question,providers
+driver off
+wait --id open-sidebar --timeout 30
+signal shortcut-check-question
+signal shortcut-check-approval
+signal shortcut-check-project
+driver on
+assert --path t3wire.shortcuts.check-question --equals '"Plan the release notes: Needs input"' --timeout 20
+assert --path t3wire.shortcuts.check-approval --equals '"Clean up old drafts: Needs input"' --timeout 20
+assert --path t3wire.shortcuts.check-project --equals '"Cupola: 1 working, 1 needs input, 2 idle.\nPlan the release notes: Needs input\nAdd a dark mode toggle: Working"' --timeout 20
+driver off
+signal shortcut-open
+driver on
+assert --path t3wire.shortcuts.open --equals '"chat(host: \"diagnostic-host\", id: \"thread:fixture:approval\")"' --timeout 20
+driver off
+wait --label "Approve" --timeout 15
+shot t3-shortcut-open-approval
+tap --label "Approve"
+wait --label "Approve" --gone --timeout 15
+shot t3-shortcut-approved
+signal shortcut-new
+driver on
+assert --path t3wire.shortcuts.new --equals '"newProjectChat(host: \"diagnostic-host\", project: \"project:fixture:notes\")"' --timeout 20
+driver off
+wait --label "Notes" --timeout 15
+shot t3-shortcut-new-chat
+signal shortcut-ask
+driver on
+assert --path t3wire.shortcuts.ask --equals '"Sent to Claude in Cupola."' --timeout 30
+assert --path t3wire.dispatched --equals '["Sent from a shortcut"]' --timeout 10
+driver off
+wait --contains "Sent from a shortcut" --timeout 15
+shot t3-shortcut-ask

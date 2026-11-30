@@ -1,0 +1,38 @@
+{
+  // T3's web app as the extension builds it (clients/t3/upstream/apps/web, with clients/t3/patches),
+  // plus Cupola's code that runs inside it: the app page's prelude and Computer surface (src/app), the
+  // seam (src/seam) and Cupola's own pages (src/pages), which use upstream's components. Upstream's
+  // tests, Vite config and Vercel config are not built here.
+  "extends": "../../t3/upstream/apps/web/tsconfig.json",
+  "compilerOptions": {
+    "composite": false,
+    "types": ["chrome"],
+    // The web app's own packages, for Cupola's files outside it (the build resolves them the same way).
+    "paths": {
+      "~/*": ["../../t3/upstream/apps/web/src/*"],
+      // Upstream's own two entries (its tsconfig.json; `paths` here replaces that list): Words without its WebAssembly entry.
+      "@pierre/words/core": ["../../t3/upstream/apps/web/node_modules/@pierre/words/dist/core"],
+      "@pierre/words/wasm": ["../../t3/upstream/apps/web/node_modules/@pierre/words/dist/words.wasm.mjs"],
+      "@t3tools/contracts": ["../../t3/upstream/packages/contracts/src/index.ts"],
+      "@t3tools/contracts/*": ["../../t3/upstream/packages/contracts/src/*.ts"],
+      "@t3tools/shared/*": ["../../t3/upstream/packages/shared/src/*.ts"],
+      // The client runtime's entries Cupola's own files import (its package.json "exports" names them).
+      "@t3tools/client-runtime/connection": ["../../t3/upstream/packages/client-runtime/src/connection/index.ts"],
+      "@t3tools/client-runtime/state/*": ["../../t3/upstream/packages/client-runtime/src/state/*.ts"],
+      "lucide-react": ["../../t3/upstream/apps/web/node_modules/lucide-react"],
+      "gt-react": ["../../t3/upstream/apps/web/node_modules/gt-react"],
+      "@fontsource-variable/inter": ["../../t3/upstream/apps/web/node_modules/@fontsource-variable/inter"],
+      "@tanstack/react-router": ["../../t3/upstream/apps/web/node_modules/@tanstack/react-router"]
+    },
+    // Upstream's Effect lint suggestions are upstream's to act on; this run reports type errors.
+    "plugins": []
+  },
+  "include": ["../../t3/upstream/apps/web/src", "src/seam", "src/pages", "src/app"],
+  "exclude": [
+    "../../t3/upstream/apps/web/src/**/*.test.ts",
+    "../../t3/upstream/apps/web/src/**/*.test.tsx",
+    "src/pages/**/*.test.ts",
+    // Re-exports the real router through a name only the build resolves (build/plugins.ts cupolaModules).
+    "src/app/router.ts"
+  ]
+}

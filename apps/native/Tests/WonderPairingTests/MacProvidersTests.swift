@@ -59,6 +59,25 @@ final class MacProvidersTests: XCTestCase {
         XCTAssertEqual(MacHostCupola(version: "1.0.300", latestVersion: "1.0.300").versions, "Cupola 1.0.300 · Up to date")
         XCTAssertEqual(MacHostCupola(version: "1.0.300").versions, "Cupola 1.0.300")
 
+        // The owner's capture (2026-11-20): a 2.x computer was offered the Rust host's 1.0.259.
+        let newerThanFeed = try JSONDecoder().decode(MacHostCupola.self, from: Data(#"{"version":"2.0.6","latestVersion":"1.0.259","available":true,"command":"cupola update"}"#.utf8))
+        XCTAssertFalse(newerThanFeed.available, "an older release is never offered, whatever the computer says")
+        XCTAssertEqual(newerThanFeed.versions, "Cupola 2.0.6 · Up to date")
+        XCTAssertNil(newerThanFeed.updateNote(macName: "Studio"))
+        XCTAssertFalse(MacHostCupola(version: "2.0.6", latestVersion: "2.0.6", available: true).available)
+        XCTAssertFalse(MacHostCupola(version: "2.0.10", latestVersion: "2.0.9", available: true).available)
+        let behind = MacHostCupola(version: "1.0.259", latestVersion: "2.0.6", available: true, command: "cupola update")
+        XCTAssertEqual(behind.versions, "Cupola 1.0.259 · Latest 2.0.6")
+        XCTAssertEqual(behind.updateNote(macName: "Studio"), "Update Cupola on Studio: cupola update")
+        XCTAssertTrue(MacHostCupola.newer("1.2.10", than: "1.2.9"))
+        XCTAssertTrue(MacHostCupola.newer("1.0.0", than: "1.0.0-rc.1"))
+        XCTAssertFalse(MacHostCupola.newer("1.0.0", than: "1.0.0+build.2"))
+        XCTAssertFalse(MacHostCupola.newer("0.9.0", than: "0.10.0"))
+        // A computer running Cupola from source: no release version, nothing offered.
+        let source = try JSONDecoder().decode(MacHostCupola.self, from: Data(#"{"version":"0.1.0","latestVersion":null,"available":false,"command":"cupola update","development":true}"#.utf8))
+        XCTAssertEqual(source.versions, "Cupola development build")
+        XCTAssertNil(source.updateNote(macName: "Studio"))
+
         // An earlier Mac: no host, no warning, no installed/latest pair.
         let older = #"{"providers":[{"id":"claude","running":true,"incompatible":false,"updatePending":false,"detail":null,"state":"signedIn","version":"2.1.4","account":"Max","working":false}]}"#
         let earlier = try JSONDecoder().decode(MacProvidersResponse.self, from: Data(older.utf8))

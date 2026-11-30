@@ -655,6 +655,12 @@ struct WorkspaceBrowser: View {
     @State private var failure: String?
     /// An audio or video file in a format Cupola can't play, named in an alert.
     @State private var unsupportedMediaName: String?
+    /// A file a T3 computer can't send (T3 reads text only), named in an alert.
+    @State private var unreadableName: String?
+    /// Search by name in the chat's folder (T3's `projects.searchEntries`).
+    @State private var searchText = ""
+    @State private var searchResults: [WorkspaceEntry]?
+    @State private var searchFailure: String?
     /// The computer's reason the thread's folder, a worktree its Project
     /// leaves out, can't be read. It outlasts a failed read of the Project's
     /// own folders: adding the folder replaces Try again, which could not help.
@@ -744,12 +750,21 @@ struct WorkspaceBrowser: View {
             .accessibilityValue(showHidden ? "On" : "Off")
             .accessibilityIdentifier("workspace-hidden-toggle")
         }
-        Button(viewMode == "all" ? "Modified" : "All files", action: toggleViewMode)
-        .font(.subheadline)
-        .lineLimit(1)
-        .frame(minHeight: 44)
-        .accessibilityIdentifier("workspace-view-toggle")
+        if offersModified {
+            Button(viewMode == "all" ? "Modified" : "All files", action: toggleViewMode)
+            .font(.subheadline)
+            .lineLimit(1)
+            .frame(minHeight: 44)
+            .accessibilityIdentifier("workspace-view-toggle")
+        }
     }
+
+    /// Modified reads Git's changes and diffs through routes a T3 computer
+    /// does not serve; the chat's Git pill shows its changes there.
+    private var offersModified: Bool { !model.t3Active }
+    /// Whether the list offers search: a T3 computer answers it.
+    private var offersSearch: Bool { model.workspaceSearchAvailable && selectedRoot?.isDirectory == true && viewMode == "all" }
+    private var searchQuery: String { searchText.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private var workspaceControls: some View {
         let layout = paneHeaderLayout
@@ -851,9 +866,11 @@ struct WorkspaceBrowser: View {
                        systemImage: showHidden ? "eye.slash" : "eye", action: toggleHiddenFiles)
                     .accessibilityIdentifier("workspace-hidden-toggle")
             }
-            Button(viewMode == "all" ? "Modified" : "All files",
-                   systemImage: viewMode == "all" ? "arrow.triangle.branch" : "folder", action: toggleViewMode)
-                .accessibilityIdentifier("workspace-view-toggle")
+            if offersModified {
+                Button(viewMode == "all" ? "Modified" : "All files",
+                       systemImage: viewMode == "all" ? "arrow.triangle.branch" : "folder", action: toggleViewMode)
+                    .accessibilityIdentifier("workspace-view-toggle")
+            }
         } label: {
             Image(systemName: "ellipsis.circle")
                 .frame(minWidth: 44, minHeight: 44)
@@ -920,6 +937,13 @@ struct WorkspaceBrowser: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(PlayableMedia.unsupportedMessage)
+        }
+        .alert(unreadableName.map { "Can’t show \($0)" } ?? "",
+               isPresented: Binding(get: { unreadableName != nil },
+                                    set: { if !$0 { unreadableName = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Cupola shows text files from \(model.macName). Open this one on your computer.")
         }
     }
 
@@ -1223,13 +1247,18 @@ struct WorkspaceBrowser: View {
     @ViewBuilder private var allFilesView: some View {
         if loading && directory == nil && visibleAttachments.isEmpty { ProgressView("Loading files…").frame(maxWidth: .infinity, maxHeight: .infinity) }
         else {
+            VStack(spacing: 0) {
+            if offersSearch {
+                SheetSearchField(search: SheetSearch(text: $searchText, prompt: "Search files", identifier: "workspace-search"))
+                    .padding(.horizontal, 16).padding(.vertical, 6)
+            }
+            if offersSearch, !searchQuery.isEmpty {
+                searchResultsList
+            } else {
             ScrollViewReader { proxy in
             WonderList(overBackdrop: true, plainRows: plainRows) {
+                // Back is the chevron in the location row above (`workspaceControls`).
                 if let root = selectedRoot {
-                    if !directoryPath.isEmpty, paneHeader == nil {
-                        Button { navigate(to: directory?.parentPath ?? "") } label: { Label("Back", systemImage: "chevron.left") }
-                            .accessibilityIdentifier("workspace-back")
-                    }
                     Section {
                         if root.isDirectory {
                             ForEach(directory?.entries ?? []) { entry in
@@ -1275,7 +1304,72 @@ struct WorkspaceBrowser: View {
                 if let path = returnEntryPath { proxy.scrollTo("workspace-row:" + path, anchor: .center) }
             }
             }
+            }
+            }
+            .task(id: offersSearch ? searchQuery : "") { await search() }
         }
+    }
+
+    /// Matches by path, best first, each with the folder it is in.
+    @ViewBuilder private var searchResultsList: some View {
+        if let searchResults, searchResults.isEmpty {
+            ContentUnavailableView.search(text: searchQuery)
+                .accessibilityIdentifier("workspace-search-empty")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if searchResults == nil, searchFailure == nil {
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityIdentifier("workspace-search-loading")
+        } else {
+            WonderList(overBackdrop: true, plainRows: plainRows) {
+                ForEach(searchResults ?? []) { entry in
+                    Button { openSearchResult(entry) } label: {
+                        HStack(spacing: FilesRowLabel.spacing) {
+                            Image(systemName: entry.isDirectory ? "folder" : "doc.text")
+                                .frame(width: FilesRowLabel.iconWidth, alignment: .leading)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(entry.name).fixedSize(horizontal: false, vertical: true)
+                                let folder = (entry.path as NSString).deletingLastPathComponent
+                                if !folder.isEmpty {
+                                    Text(folder).font(.caption).foregroundStyle(.secondary)
+                                        .lineLimit(1).truncationMode(.middle)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                    .listRowInsets(FilesRowLabel.insets)
+                    .accessibilityIdentifier("workspace-search-result:\(entry.path)")
+                }
+                if let searchFailure { Section { FailureDetails(message: searchFailure) } }
+            }
+            .accessibilityIdentifier("workspace-search-results")
+        }
+    }
+
+    private func search() async {
+        let query = searchQuery
+        guard offersSearch, !query.isEmpty, let root = selectedRoot else {
+            searchResults = nil; searchFailure = nil
+            return
+        }
+        // Typing settles before the computer is asked.
+        do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+        searchResults = nil; searchFailure = nil
+        do {
+            let found = try await model.searchWorkspace(root, query: query)
+            guard !Task.isCancelled, query == searchQuery else { return }
+            searchResults = found
+        } catch {
+            guard !Task.isCancelled, !(error is CancellationError), query == searchQuery else { return }
+            searchResults = []
+            searchFailure = WorkspaceUnavailable.message(error)
+        }
+    }
+
+    private func openSearchResult(_ entry: WorkspaceEntry) {
+        searchText = ""
+        open(entry)
     }
 
     @ViewBuilder private var modifiedView: some View {
@@ -1755,6 +1849,11 @@ struct WorkspaceBrowser: View {
         let loadingID = beginLoading()
         failure = nil
         defer { loadingRequests.remove(loadingID) }
+        // A T3 computer sends text only; say so instead of asking for the rest.
+        if model.t3Active, !T3Files.readable(mimeType: entry.mimeType) {
+            unreadableName = entry.name
+            return true
+        }
         // Nothing could show it, so don't download it to say so.
         if PlayableMedia.isUnsupported(fileName: entry.name, mimeType: entry.mimeType) {
             unsupportedMediaName = entry.name
@@ -1803,7 +1902,10 @@ struct WorkspaceBrowser: View {
         } catch {
             guard isCurrent(captured), requestID == fileRequestID, !Task.isCancelled,
                   !(error is CancellationError) else { return false }
-            if case FileFailure.tooLarge = error {
+            if case PairingFailure.hostMessage(415, _) = error {
+                // T3 found it isn't text after all (a NUL byte).
+                unreadableName = entry.name
+            } else if case FileFailure.tooLarge = error {
                 failure = "This file is too large to preview on this \(UIDevice.current.model). Files up to \(PairingAPI.workspacePreviewLimit / (1024 * 1024)) MB open here; open larger files on your computer."
             } else {
                 failure = WorkspaceUnavailable.fileMessage(error)

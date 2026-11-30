@@ -1,0 +1,13 @@
+/* Cupola's own pages use upstream's tokens and components, so they look like the app. */
+@import "../../../../t3/upstream/apps/web/src/index.css";
+@source "./";
+@source "../../../../t3/upstream/apps/web/src/components/ui/button.tsx";
+@source "../../../../t3/upstream/apps/web/src/components/ui/input.tsx";
+@source "../../../../t3/upstream/apps/web/src/components/ui/kbd.tsx";
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}

@@ -61,31 +61,15 @@ struct MacLocationBrowser: View {
     }
     private func load(_ path: String?, more: Bool = false) async {
         guard !busy else { return }; busy = true; failure = nil; requestedPath = path; defer { busy = false }
-        var url = URLComponents(); url.path = "/api/v1/filesystem"
-        url.queryItems = [URLQueryItem(name: "showHidden", value: String(showHidden)), URLQueryItem(name: "offset", value: String(more ? nextOffset ?? 0 : 0))]
-        if let path { url.queryItems?.append(URLQueryItem(name: "path", value: path)) }
+        // T3 lists a folder's subfolders in one answer (`filesystem.browse`).
         do {
-            let result: MacLocationPage = try await model.manage(url.string!)
-            if more {
-                guard result.path == page?.path else { return }
-                let known = Set(entries.map(\.id)); entries += result.entries.filter { !known.contains($0.id) }
-            } else { entries = result.entries }
-            page = result
-            let previous = more ? nextOffset : nil
-            nextOffset = result.nextOffset == previous ? nil : result.nextOffset
+            let result = try await model.t3Folders(path, showHidden: showHidden)
+            entries = result.entries; page = result; nextOffset = nil
         } catch is CancellationError {
-            return
         } catch {
             guard !Task.isCancelled else { return }
-            if case PairingFailure.response(let status) = error {
-                switch status {
-                case 401: failure = "This device’s access has ended. Reconnect in Settings."
-                case 403: failure = "This location is protected or unavailable to Cupola. Choose another folder."
-                case 404: failure = "This folder moved or was removed. Go up or return Home to choose another location."
-                case 400, 422: failure = "This location cannot be opened as a folder. Choose another location."
-                default: failure = "Your computer could not open this folder. Try again or choose another location."
-                }
-            } else { failure = "Your computer could not be reached. Check its connection and try again." }
+            if case PairingFailure.hostMessage(_, let message) = error { failure = message }
+            else { failure = "Your computer could not be reached. Check its connection and try again." }
         }
     }
 }

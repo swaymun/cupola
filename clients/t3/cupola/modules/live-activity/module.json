@@ -1,0 +1,30 @@
+{
+  "group": "live-activity",
+  "ported": true,
+  "owns": "the phone's Live Activity and Dynamic Island rows this computer reports to the push Worker",
+  "rpcMethods": [],
+  "httpRoutes": [
+    "POST /api/v1/push/live-activity"
+  ],
+  "rust": [
+    {
+      "path": "crates/wonderd/src/live_activity.rs",
+      "count": 933
+    },
+    {
+      "path": "crates/wonder-store/src/live_activity.rs",
+      "count": 208
+    },
+    {
+      "path": "crates/wonderd/src/live_activity_tests.rs",
+      "note": "tests",
+      "count": 1420
+    }
+  ],
+  "rustLines": 2561,
+  "oracle": "tests/oracle/live-activity",
+  "existingOracles": [
+    "tests/oracle/crypto/actions.json"
+  ],
+  "docs": []
+}

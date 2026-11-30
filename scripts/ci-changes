@@ -4,7 +4,6 @@
   scripts/ci-changes BASE HEAD         # changed files from git diff
   scripts/ci-changes --files a b c     # explicit file list (for checks)
   scripts/ci-changes --plan BASE HEAD  # exact current groups, without legacy aliases
-  scripts/ci-changes --rust-packages BASE HEAD  # affected Cargo package arguments
 
 Each job lists the paths that can change its result. A file that matches no job
 and is not known to be outside CI runs every job, so a new area is never silently
@@ -13,7 +12,6 @@ untested. Changing this script also runs everything.
 import re
 import fnmatch
 import json
-import shlex
 import runpy
 import subprocess
 import sys
@@ -23,23 +21,20 @@ PLAN_VERSION = 2
 ROOT = Path(__file__).resolve().parents[1]
 
 JOBS = {
-    # Copy can reach users through prepared Swift values and Rust HTTP/CLI errors.
+    # Copy can reach users through prepared Swift values and installer/CLI errors.
     "docs": [r"^apps/ios/", r"^apps/native/Sources/", r"^crates/", r"^services/", r"^native/",
              r"^distribution/", r"^(?:un)?install\.(sh|ps1)$", r"^site/", r"^llms\.txt$",
              r"^scripts/(check-platform-wording|platform-wording-allowlist\.json|land)$",
-             r"^scripts/", r"^tests/", r"^fastlane/", r"\.md$"],
-    "rust": [r"^crates/(?!wonderd/computer-helper/)", r"^tests/fixtures/protocol/", r"^Cargo\.(toml|lock)$", r"^rust-toolchain", r"^\.cargo/", r"^packages/protocol/",
-             r"^compatibility-manifest\.json$", r"^scripts/(check-provider-routing|provider-routing-baseline\.json)$"],
-    # This MSVC/libwebrtc crate is deliberately outside the gnullvm workspace.
+             r"^scripts/", r"^tests/", r"^fastlane/", r"^compatibility-manifest\.json$", r"\.md$"],
+    # The Linux/Windows computer helper: its own Cargo workspace, the only Rust in the repository.
     "computer_helper": [r"^crates/wonderd/computer-helper/",
-                        r"^scripts/(package-cli-release\.py|test-cli-distribution\.py|release-cli-linux\.sh|release-cli-windows\.ps1)$"],
-    # Windows tiers 1-2 on a Boat box (scripts/vms/boat-windows): cross-build, clippy and Wine tests for the
-    # Windows cfg paths, the MSVC computer helper via cargo-xwin, and install.ps1 under PowerShell 7. Rust sources join by content (windows_source).
+                        r"^scripts/(stage-computer-helper\.py|test-cli-distribution\.py)$"],
+    # Windows tier on a Boat box (scripts/vms/boat-windows): the MSVC computer helper via cargo-xwin and
+    # install.ps1 under PowerShell 7.
     "windows": [r"^scripts/windows/", r"^scripts/vms/(?:boat-windows|test-boat-windows\.py)$", r"^(?:un)?install\.ps1$",
-                r"^scripts/release-cli-windows\.ps1$", r"^Cargo\.(toml|lock)$", r"^rust-toolchain", r"^\.cargo/",
-                r"^crates/(?!wonderd/computer-helper/)[^/]+/Cargo\.toml$",
+                r"^scripts/release-t3-windows\.ps1$",
                 r"^crates/wonderd/computer-helper/(?:src/|tests/|\.cargo/|vendor/|Cargo\.(?:toml|lock)$|build\.rs$)"],
-    "native": [r"^apps/native/", r"^packages/protocol/", r"^tests/fixtures/protocol/"],
+    "native": [r"^apps/native/", r"^packages/protocol/", r"^tests/fixtures/protocol/", r"^tests/fixtures/t3-socket/"],
     "computer_use": [r"^native/computer-use/", r"^scripts/verify-computer-use\.mjs$", r"^packages/protocol/"],
     # Tooling tests run only when their subject changes (test-orch alone took ~77 s per land).
     "orch": [r"^scripts/(orch|visual-gate|check-test-timeouts|overnight|cloud-setup\.sh|test-orch\.py|verify-main|sim-jobs|test-verify-main\.py|check-stack-depth|stack_depth_lldb\.py)$",
@@ -47,44 +42,40 @@ JOBS = {
     "land_cleanup": [r"^scripts/(land|prune-merged-worktrees|(?:test-)?clean-build-artifacts\.py)$"],
     "land_tools": [r"^scripts/(land|ci-changes|preflight|test-land\.py)$", r"^crates/wonderd/computer-helper/check\.py$"],
     # Privacy/protocol fixture guards stay owning checks, rather than running for every copy edit.
-    "session_fixtures": [r"^scripts/(?:generate-session-fixtures|replay-session-fixture|test-session-fixtures|test-replay-session-fixture|test-session-replay-http|run-live-fixtures|test-live-fixtures)\.py$",
-                         r"^scripts/(preflight-live-fixtures|project-claude-fixtures)\.mjs$",
-                         r"^scripts/(live-fixtures-requirements\.txt|fixtures/session-shapes\.json)$",
+    "session_fixtures": [r"^scripts/(?:generate-session-fixtures|replay-session-fixture|test-session-fixtures|test-replay-session-fixture)\.py$",
+                         r"^scripts/project-claude-fixtures\.mjs$",
+                         r"^scripts/fixtures/session-shapes\.json$",
                          r"^research/codex-app-server/", r"^tests/fixtures/(session|code-mode-host\.py)", r"^packages/protocol/",
-                         r"^services/claude-runtime/"],
-    "nightly_tools": [r"^scripts/(nightly-sim|run-live-fixtures\.py|setup-nightly-sim|run-scenarios|check-cli-codex|"
+                         r"^services/claude-runtime/projection\.mjs$"],
+    "nightly_tools": [r"^scripts/(nightly-sim|setup-nightly-sim|run-scenarios|"
                       r"live-fixtures-requirements\.txt|test-nightly-live-fixtures\.py|wonderctl|test-wonderctl\.py)$"],
     "push": [r"^services/push/"],
-    "claude_runtime": [r"^services/(claude|acp)-runtime/"],
+    "claude_runtime": [r"^services/claude-runtime/"],
     # Landing stays static; the lead explicitly runs the bounded simulator smoke.
     "ios_checks": [r"^apps/ios/", r"^apps/native/", r"^scripts/(check-theme|check-project-language|check-provider-branches|check-privacy-manifests)$",
                    r"^scripts/(check-scenario-selectors|scenario-selectors-allowlist\.json|test-check-scenario-selectors\.py)$"],
     "ios_release": [r"^apps/ios/", r"^apps/native/"],
+    # Cupola for Chrome: one entry point, clients/chrome/check.sh, on a Boat box. Its Markdown also selects docs.
+    "chrome": [r"^clients/chrome/", r"^plans/desktop-client/(parity\.json|PARITY\.md)$"],
+    # Cupola's fork of T3 Code's server: one entry point, clients/t3/check.sh, on a Boat box. scripts/t3-pull
+    # re-imports upstream and regenerates the workspace files that check verifies; the oracle recordings and
+    # scripts/check-port-hygiene are what its oracle and hygiene steps judge the port with. Its tests read the
+    # recorded socket and Rust-host fixtures and the protocol documents; the upgrade runs the Claude history
+    # reader in services/claude-runtime.
+    "t3": [r"^clients/t3/", r"^scripts/t3-pull$", r"^tests/oracle/", r"^scripts/check-port-hygiene$",
+           r"^tests/fixtures/t3-socket/", r"^tests/fixtures/rust-host/", r"^docs/protocol/",
+           r"^services/claude-runtime/"],
 }
 EVERYTHING = [r"^scripts/ci-changes$"]
 # Areas no CI job builds or tests; changing them alone runs nothing.
 OUTSIDE_CI = [r"\.md$", r"^\.github/", r"^\.claude/", r"^\.gitignore$", r"^fastlane/", r"^Gemfile",
               r"^docs/", r"^research/", r"^assets/", r"^evidence/", r"^artifacts/", r"^output/",
-              r"^dist/", r"^licenses/", r"^LICENSE$", r"^provenance\.json$", r"^justfile$",
-              r"^apps/pwa/",
+              r"^dist/", r"^licenses/", r"^LICENSE$", r"^provenance\.json$",
+              r"^apps/pwa/", r"^plans/",
               r"^scripts/"]
 
 
-WINDOWS_CFG = re.compile(r'\bcfg(?:_attr)?!?\s*\(.*\b(?:windows|unix)\b|target_os\s*=\s*"windows"|windows[-_]sys|\bwindows::|os::windows')
-
-
-def windows_source(path, root=None):
-    """A workspace Rust file whose text selects or gates code by Windows/unix, or that is gone (a deletion can
-    remove a Windows item). Plain portable files do not need the Windows tier; the Rust job covers them."""
-    if not path.endswith('.rs') or not path.startswith('crates/') or path.startswith('crates/wonderd/computer-helper/'):
-        return False
-    try:
-        return bool(WINDOWS_CFG.search(((root or ROOT) / path).read_text(errors='replace')))
-    except OSError:
-        return True
-
-
-def decide(files, root=None):
+def decide(files):
     needed = {job: False for job in JOBS}
     for path in files:
         if any(re.search(p, path) for p in EVERYTHING):
@@ -98,87 +89,7 @@ def decide(files, root=None):
             break
     if needed['orch']:  # the full suite already owns the land/cleanup subset
         needed['land_cleanup'] = False
-    # Rust sources outside the declared patterns still select Cargo; unknown paths and
-    # changes to this selector already failed closed to every job above.
-    needed['rust'] |= any(rust_path(path) for path in files)
-    needed['windows'] |= any(windows_source(path, root) for path in files)
     return needed
-
-
-def rust_path(path):
-    return (any(re.search(pattern, path) for pattern in JOBS['rust']) or
-            path.endswith('.rs') and not path.startswith('crates/wonderd/computer-helper/'))
-
-
-def rust_graph(root):
-    result = subprocess.run(['cargo', 'metadata', '--no-deps', '--offline', '--locked', '--format-version', '1'],
-                            cwd=root, capture_output=True, text=True, check=True)
-    metadata = json.loads(result.stdout)
-    members = {p['name']: p for p in metadata['packages'] if p['id'] in metadata['workspace_members']}
-    directories = {name: Path(p['manifest_path']).resolve().parent for name, p in members.items()}
-    by_directory = {directory: name for name, directory in directories.items()}
-    dependencies = {name: {by_directory[Path(dep['path']).resolve()] for dep in package['dependencies']
-                          if dep.get('path') and Path(dep['path']).resolve() in by_directory}
-                    for name, package in members.items()}
-    return members, directories, dependencies
-
-
-def rust_dependents(owners, dependencies):
-    selected = set(owners)
-    while True:
-        consumers = {name for name, deps in dependencies.items() if deps & selected}
-        if consumers <= selected:
-            return selected
-        selected.update(consumers)
-
-
-def rust_package_args(root, files):
-    """Use Cargo's local dependency graph; never guess test names from filenames.
-
-    A crate and its transitive dependents run all their tests/targets. Workspace manifests/lockfiles,
-    protocol inputs and unrecognized/deleted members retain the workspace gate.
-    --no-deps includes workspace path dependencies (normal, build, dev, optional
-    and target-specific) without fetching the registry or pruning by host cfg.
-    """
-    paths = [p for p in files if rust_path(p)]
-    if not paths or any(not p.startswith('crates/') for p in paths):
-        return ['--workspace']
-    try:
-        _, directories, dependencies = rust_graph(root)
-        owners = set()
-        for path in paths:
-            matches = [name for name, directory in directories.items() if (root / path).resolve().is_relative_to(directory)]
-            if len(matches) != 1:
-                return ['--workspace']
-            owners.update(matches)
-        return [arg for name in sorted(rust_dependents(owners, dependencies)) for arg in ('-p', name)] or ['--workspace']
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
-        print(f'Cargo metadata unavailable; keeping workspace checks: {error}', file=sys.stderr)
-        return ['--workspace']
-
-
-def rust_macos_package_args(root, scope):
-    """Keep platform-dependent Rust checks on the Mac as well as Linux.
-
-    Whole owning packages are intentional: comparing test names misses cfg! in
-    test bodies and tests of platform-specific production code with equal names.
-    Include consumers of platform-dependent local dependencies, even unchanged
-    dependencies outside the selected set. Unknown graph/build inputs fail closed.
-    """
-    try:
-        members, directories, dependencies = rust_graph(root)
-        selected = set(members) if scope == ['--workspace'] else set(scope[1::2])
-        sensitive = set()
-        for name, directory in directories.items():
-            sources = [Path(members[name]['manifest_path']), *directory.rglob('*.rs')]
-            if any(target['kind'] == ['custom-build'] for target in members[name]['targets']) or any(
-                    re.search(r'\btarget_|\b(?:macos|darwin|apple)\b', path.read_text()) for path in sources):
-                sensitive.add(name)
-        local = selected & rust_dependents(sensitive, dependencies)
-        return [arg for name in sorted(local) for arg in ('-p', name)]
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
-        print(f'macOS Rust split unavailable; keeping selected checks locally too: {error}', file=sys.stderr)
-        return scope
 
 
 # Screen owners. Shared trust, protocol, storage and refresh scheduling fall back to full.
@@ -187,10 +98,9 @@ IOS_OWNERS = {'smoke': {'xctests': ['WonderDiagnosticsTests/DiagnosticTestDriver
                        'WonderUITests/DeepLinkUITests/testExactConversationLinkOpensProjectThread',
                        'WonderUITests/DeepLinkUITests/testUnpairedAndMalformedLinksGiveRecovery']},
  'owners': [{'name': 'automations',
-             'paths': ['apps/ios/Wonder/AutomationsView.swift'],
-             'xctests': ['WonderDiagnosticsTests/Automation*/*', 'WonderUITests/AutomationUITests/*'],
-             'scenarios': ['apps/ios/control/scenarios/automations*.wctl',
-                           'apps/ios/control/scenarios/sidebar-automations.wctl']},
+             'paths': ['apps/ios/Wonder/AutomationsView.swift', 'apps/native/Sources/*/T3ScheduledTasks.swift'],
+             'native': ['apps/native/Tests/*/T3WireTests.swift'],
+             'scenarios': ['apps/ios/control/scenarios/automations*.wctl']},
             {'name': 'terminal',
              'paths': ['apps/ios/Wonder/TerminalSheet.swift', 'apps/ios/Wonder/DiagnosticTerminalFixture.swift',
                        'apps/native/Sources/*/Terminal.swift'],
@@ -227,8 +137,7 @@ IOS_OWNERS = {'smoke': {'xctests': ['WonderDiagnosticsTests/DiagnosticTestDriver
                        'apps/native/Sources/*/WonderTheme.swift', 'apps/native/Sources/*/WonderThemeCatalog.swift'],
              'native': ['apps/native/Tests/*/WonderThemeTests.swift'],
              'snapshots': ['apps/ios/SnapshotTests/PresentationSnapshotTests.swift'],
-             'scenarios': ['apps/ios/control/scenarios/theme*.wctl', 'apps/ios/control/scenarios/font*.wctl',
-                           'apps/ios/control/scenarios/accessibility-text.wctl']},
+             'scenarios': ['apps/ios/control/scenarios/theme*.wctl', 'apps/ios/control/scenarios/font*.wctl']},
             {'name': 'browser-preview',
              'paths': ['apps/ios/Wonder/BrowserPreview.swift', 'apps/ios/Wonder/WorkspacePreviews.swift',
                        'apps/native/Sources/*/DevServerPreview.swift'],
@@ -269,15 +178,13 @@ IOS_OWNERS = {'smoke': {'xctests': ['WonderDiagnosticsTests/DiagnosticTestDriver
                          'WonderUITests/*/*Attachment*'],
              'native': ['apps/native/Tests/*/ConversationPicturePreviewTests.swift',
                         'apps/native/Tests/*/ConversationFileContentTests.swift'],
-             'scenarios': ['apps/ios/control/scenarios/workspace-media-previews.wctl',
-                           'apps/ios/control/scenarios/composer-draft.wctl']},
+             'scenarios': ['apps/ios/control/scenarios/workspace-media-previews.wctl']},
             {'name': 'native-reply-ui',
              'paths': ['apps/ios/Wonder/NativeReplyUI/*.swift', 'apps/ios/Wonder/NativeReplyUI/*'],
              'xctests': ['WonderDiagnosticsTests/HTMLArtifactWebViewTests/*'],
-             'snapshots': ['apps/ios/SnapshotTests/PresentationSnapshotTests.swift',
-                           'apps/ios/SnapshotTests/HTMLVisualPageTests.swift'],
-             'scenarios': ['apps/ios/control/scenarios/genui*.wctl', 'apps/ios/control/scenarios/visual-tool.wctl',
-                           'apps/ios/control/scenarios/html-render*.wctl']},
+             'snapshots': ['apps/ios/SnapshotTests/PresentationSnapshotTests.swift'],
+             'scenarios': ['apps/ios/control/scenarios/genui*.wctl', 'apps/ios/control/scenarios/html-render*.wctl',
+                           'apps/ios/control/scenarios/t3-wire-page.wctl']},
             {'name': 'computer',
              'paths': ['apps/ios/Wonder/ComputerSessionView.swift', 'apps/ios/Wonder/ComputerInput.swift',
                        'apps/ios/Wonder/SimulatorSessionView.swift', 'apps/native/Sources/*/ComputerSession.swift',
@@ -292,7 +199,6 @@ IOS_OWNERS = {'smoke': {'xctests': ['WonderDiagnosticsTests/DiagnosticTestDriver
             {'name': 'computer-settings',
              'paths': ['apps/ios/Wonder/ManagementViews.swift', 'apps/native/Sources/*/Management.swift',
                        'apps/native/Sources/*/AgentInstructionSettings.swift', 'apps/ios/Wonder/SettingsSearch.swift'],
-             'xctests': ['WonderDiagnosticsTests/ComputerUseSettingsTests/*'],
              'native': ['apps/native/Tests/*/ManagementTests.swift',
                         'apps/native/Tests/*/AgentInstructionSettingsTests.swift'],
              'scenarios': ['apps/ios/control/scenarios/settings-about.wctl',
@@ -332,8 +238,7 @@ IOS_OWNERS = {'smoke': {'xctests': ['WonderDiagnosticsTests/DiagnosticTestDriver
                        'apps/native/Sources/*/PromptSuggestion.swift', 'apps/native/Sources/*/CodexSkills.swift'],
              'xctests': ['WonderUITests/*/*Composer*'],
              'native': ['apps/native/Tests/*/Composer*Tests.swift'],
-             'scenarios': ['apps/ios/control/scenarios/composer*.wctl', 'apps/ios/control/scenarios/prompt*.wctl',
-                           'apps/ios/control/scenarios/wonder-skills.wctl']},
+             'scenarios': ['apps/ios/control/scenarios/composer*.wctl', 'apps/ios/control/scenarios/prompt*.wctl']},
             {'name': 'attention-queue',
              'paths': ['apps/ios/Wonder/AttentionViews.swift', 'apps/ios/Wonder/QueueViews.swift',
                        'apps/native/Sources/*/Attention.swift', 'apps/native/Sources/*/Queue.swift',
@@ -355,7 +260,7 @@ IOS_OWNERS = {'smoke': {'xctests': ['WonderDiagnosticsTests/DiagnosticTestDriver
                         'apps/native/Tests/*/ComputerAgentActivityTests.swift'],
              'snapshots': ['apps/ios/SnapshotTests/PresentationSnapshotTests.swift'],
              'scenarios': ['apps/ios/control/scenarios/tool*.wctl', 'apps/ios/control/scenarios/task*.wctl',
-                           'apps/ios/control/scenarios/minimap*.wctl', 'apps/ios/control/scenarios/turn-collapse.wctl',
+                           'apps/ios/control/scenarios/minimap*.wctl',
                            'apps/ios/control/scenarios/thinking*.wctl']},
             {'name': 'markdown-code',
              'paths': ['apps/ios/Wonder/MessageViews.swift', 'apps/ios/Wonder/CodeBlockView.swift',
@@ -368,7 +273,6 @@ IOS_OWNERS = {'smoke': {'xctests': ['WonderDiagnosticsTests/DiagnosticTestDriver
                         'apps/native/Tests/*/JSONFormattingTests.swift'],
              'snapshots': ['apps/ios/SnapshotTests/PresentationSnapshotTests.swift'],
              'scenarios': ['apps/ios/control/scenarios/markdown*.wctl',
-                           'apps/ios/control/scenarios/claude-command-blocks.wctl',
                            'apps/ios/control/scenarios/copy-markdown.wctl']},
             {'name': 'SendIntent',
              'paths': ['apps/native/Sources/*/SendIntent.swift'],
@@ -377,7 +281,7 @@ IOS_OWNERS = {'smoke': {'xctests': ['WonderDiagnosticsTests/DiagnosticTestDriver
             {'name': 'Outbox',
              'paths': ['apps/native/Sources/*/Outbox.swift'],
              'native': ['apps/native/Tests/*/SendIntentTests.swift', 'apps/native/Tests/*/SendTransportTests.swift'],
-             'scenarios': ['apps/ios/control/scenarios/offline-outbox.wctl', 'apps/ios/control/scenarios/send*.wctl']},
+             'scenarios': ['apps/ios/control/scenarios/send*.wctl']},
             {'name': 'ConversationFork',
              'paths': ['apps/native/Sources/*/ConversationFork.swift'],
              'native': ['apps/native/Tests/*/ConversationForkTests.swift']},
@@ -386,21 +290,16 @@ IOS_OWNERS = {'smoke': {'xctests': ['WonderDiagnosticsTests/DiagnosticTestDriver
              'native': ['apps/native/Tests/*/ConversationRewindTests.swift']},
             {'name': 'Search',
              'paths': ['apps/native/Sources/*/Search.swift'],
-             'native': ['apps/native/Tests/*/SearchTests.swift'],
-             'scenarios': ['apps/ios/control/scenarios/sidebar-search.wctl']},
+             'native': ['apps/native/Tests/*/SearchTests.swift']},
             {'name': 'ProjectProviderSwitch',
              'paths': ['apps/native/Sources/*/ProjectProviderSwitch.swift'],
              'native': ['apps/native/Tests/*/ProjectProviderSwitchTests.swift'],
              'scenarios': ['apps/ios/control/scenarios/provider-switch*.wctl']},
             {'name': 'DefaultModels',
              'paths': ['apps/native/Sources/*/DefaultModels.swift'],
-             'native': ['apps/native/Tests/*/DefaultModelsTests.swift'],
-             'scenarios': ['apps/ios/control/scenarios/composer-controls.wctl']},
+             'native': ['apps/native/Tests/*/DefaultModelsTests.swift']},
             {'name': 'ProviderMark',
-             'paths': ['apps/native/Sources/*/ProviderMark.swift'],
-             'scenarios': ['apps/ios/control/scenarios/composer-controls.wctl',
-                           'apps/ios/control/scenarios/opencode-controls.wctl',
-                           'apps/ios/control/scenarios/cursor-controls.wctl']},
+             'paths': ['apps/native/Sources/*/ProviderMark.swift']},
             {'name': 'ShareDestinations',
              'paths': ['apps/native/Sources/*/ShareDestinations.swift'],
              'native': ['apps/native/Tests/*/ShareDestinationsTests.swift'],
@@ -409,10 +308,6 @@ IOS_OWNERS = {'smoke': {'xctests': ['WonderDiagnosticsTests/DiagnosticTestDriver
              'paths': ['apps/native/Sources/*/ShareRecovery.swift'],
              'native': ['apps/native/Tests/*/ShareRecoveryTests.swift'],
              'scenarios': ['apps/ios/control/scenarios/share-sheet*.wctl']},
-            {'name': 'T3CodeLaunch',
-             'paths': ['apps/native/Sources/*/T3CodeLaunch.swift'],
-             'native': ['apps/native/Tests/*/T3CodeLaunchTests.swift'],
-             'scenarios': ['apps/ios/control/scenarios/t3-code*.wctl']},
             {'name': 'ReadAcknowledgement',
              'paths': ['apps/native/Sources/*/ReadAcknowledgement.swift'],
              'native': ['apps/native/Tests/*/ReadAcknowledgementTests.swift',
@@ -441,12 +336,7 @@ IOS_OWNERS = {'smoke': {'xctests': ['WonderDiagnosticsTests/DiagnosticTestDriver
                         'apps/native/Tests/*/TurnCollapseTests.swift'],
              'scenarios': ['apps/ios/control/scenarios/composer*.wctl', 'apps/ios/control/scenarios/minimap*.wctl',
                            'apps/ios/control/scenarios/layout*.wctl', 'apps/ios/control/scenarios/chat*.wctl',
-                           'apps/ios/control/scenarios/approval*.wctl', 'apps/ios/control/scenarios/tool*.wctl',
-                           'apps/ios/control/scenarios/stream-reply.wctl',
-                           'apps/ios/control/scenarios/turn-collapse.wctl',
-                           'apps/ios/control/scenarios/context-usage.wctl',
-                           'apps/ios/control/scenarios/context-usage-persist.wctl',
-                           'apps/ios/control/scenarios/context-usage-persist-duo.wctl']},
+                           'apps/ios/control/scenarios/approval*.wctl', 'apps/ios/control/scenarios/tool*.wctl']},
             {'name': 'new-chat',
              'paths': ['apps/ios/Wonder/NewChatView.swift'],
              'xctests': ['WonderDiagnosticsTests/WonderDiagnosticsTests/testNewChat*',
@@ -454,8 +344,7 @@ IOS_OWNERS = {'smoke': {'xctests': ['WonderDiagnosticsTests/DiagnosticTestDriver
                          'WonderDiagnosticsTests/WonderDiagnosticsTests/testProjectPreparation*',
                          'WonderUITests/DeepLinkUITests/testExactProjectLink*'],
              'native': ['apps/native/Tests/*/ProjectsTests.swift', 'apps/native/Tests/*/DefaultModelsTests.swift'],
-             'scenarios': ['apps/ios/control/scenarios/first-launch.wctl', 'apps/ios/control/scenarios/new-chat*.wctl',
-                           'apps/ios/control/scenarios/composer-controls.wctl']},
+             'scenarios': ['apps/ios/control/scenarios/first-launch.wctl', 'apps/ios/control/scenarios/new-chat*.wctl']},
             {'name': 'projects',
              'paths': ['apps/ios/Wonder/ProjectViews.swift', 'apps/ios/Wonder/ProjectsModel.swift'],
              'xctests': ['WonderDiagnosticsTests/WonderDiagnosticsTests/testProject*',
@@ -645,9 +534,6 @@ def main(argv):
     exact_plan = argv[:1] == ['--plan']
     if exact_plan:
         argv = argv[1:]
-    rust_only = argv[:1] == ['--rust-packages']
-    if rust_only:
-        argv = argv[1:]
 
     if argv[:1] == ["--files"]:
         files = argv[1:]
@@ -661,10 +547,6 @@ def main(argv):
             files = [p for p in diff.stdout.split('\0') if p]
     else:
         sys.exit(__doc__)
-    if rust_only:
-        root = Path(subprocess.check_output(['git', 'rev-parse', '--show-toplevel'], text=True).strip())
-        print(shlex.join(rust_package_args(root, files)))
-        return
     needed = decide(files)
     if not exact_plan:
         # An already-running pre-v2 land can rebase onto this selector. Its

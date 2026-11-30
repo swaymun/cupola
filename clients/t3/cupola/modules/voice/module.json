@@ -1,0 +1,45 @@
+{
+  "group": "voice",
+  "ported": true,
+  "owns": "voice: T3's voice input for a paired browser (T3's `/api/voice/\u2026` through `http.request`), and voice mode: the owner's OpenAI key stays here; a paired phone gets a short-lived Realtime client secret per session",
+  "rpcMethods": [
+    "voice.status",
+    "voice.setKey",
+    "voice.removeKey",
+    "voice.dictionary",
+    "voice.updateDictionary"
+  ],
+  "httpRoutes": [
+    "GET /api/v1/voice",
+    "GET /api/v1/voice/credits",
+    "PUT /api/v1/voice/openai-key",
+    "DELETE /api/v1/voice/openai-key",
+    "POST /api/v1/voice/sessions",
+    "GET /api/v1/voice/settings",
+    "PUT /api/v1/voice/settings",
+    "GET /api/v1/voice/dictionary",
+    "PUT /api/v1/voice/dictionary",
+    "DELETE /api/v1/voice/panels/{panel}",
+    "POST /api/v1/voice/panels/{panel}/usage",
+    "POST /api/v1/voice/panels/{panel}/transcript",
+    "GET /api/v1/voice/transcripts",
+    "DELETE /api/v1/voice/transcripts",
+    "GET /api/v1/voice/transcripts/{panel}"
+  ],
+  "rust": [
+    {
+      "path": "crates/wonderd/src/voice.rs",
+      "count": 2206
+    },
+    {
+      "path": "crates/wonder-store/src/voice.rs",
+      "count": 591
+    }
+  ],
+  "rustLines": 2797,
+  "oracle": "tests/oracle/voice",
+  "existingOracles": [
+    "packages/protocol/fixtures/voice-v1.json"
+  ],
+  "docs": []
+}

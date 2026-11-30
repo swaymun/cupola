@@ -1,0 +1,8 @@
+/* The start gate (startGate.tsx) shows before T3's app loads its styles, which come with the app's own
+   code: upstream's tokens and the classes of what the gate renders. Linked only while the gate shows. */
+@import "../../../../t3/upstream/apps/web/node_modules/@fontsource-variable/inter/index.css";
+@import "../../../../t3/upstream/apps/web/src/index.css";
+@source "./startGate.tsx";
+@source "./reconnect.tsx";
+@source "../../../../t3/upstream/apps/web/src/components/ui/button.tsx";
+@source "../../../../t3/upstream/apps/web/src/components/chat/ComposerBanner.tsx";

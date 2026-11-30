@@ -1,0 +1,30 @@
+# devices: duo
+# t3-wire-workspace on the unfolded Duo (inner display). Run with wonderctl run --input rig.
+# The behavior is asserted by t3-wire-workspace.wctl on every device; this captures the
+# open chat's pills, the agent task list and Pull requests on the
+# inner display. Scripted T3 server and the fixture computer only, no model.
+hinge 180
+orient portrait
+driver on
+launch --fixture t3-wire --fixture notify-fixture --fixture t3-scripted --arg projects,workspace
+assert --path t3wire.live --equals true --timeout 20
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-thread:claude:thread:fixture:workspace --timeout 20
+tap --id project-thread:claude:thread:fixture:workspace
+driver on
+assert --path t3wire.open.thread:fixture:workspace.pullRequests --equals '["#42 open failing","#38 merged passing"]' --timeout 15
+driver off
+wait --id project-subagent-status-pill --timeout 15
+shot t3-workspace-unfolded-chat --display primary-1
+tap --id project-subagent-status-pill
+wait --id "project-subagent-stop:thread:fixture:workspace:task" --timeout 10
+shot t3-workspace-unfolded-tasks --display primary-1
+tap --id project-subagent-status-pill
+wait --id "project-subagent-stop:thread:fixture:workspace:task" --gone --timeout 10
+tap --id conversation-title-menu
+wait --contains "Pull requests" --timeout 5
+tap --contains "Pull requests"
+wait --id pull-request-row:42 --timeout 10
+shot t3-workspace-unfolded-pull-requests --display primary-1

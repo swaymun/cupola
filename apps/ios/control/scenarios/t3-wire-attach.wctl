@@ -1,0 +1,91 @@
+# devices: iphone duo
+# (Duo: run with --input rig.) On a computer that serves T3 the composer's photos and files go to T3's upload link
+# (attachments.createUploadUrl) through the computer's sealed http.request with `upload`: a picture keeps its preview on
+# its chip, a file shows its name, type and size, and both show in the sent message as T3 returns them. A file the
+# computer or T3 refuses says why on its chip, with Retry: over T3's 50 MB limit, and "busy" (sent on the retry).
+# Scripted T3 server and scripted computer only, no model.
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg composer,running-turn
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-thread:claude:thread:fixture:chat-1 --timeout 20
+tap --id project-thread:claude:thread:fixture:chat-1
+wait --id message-draft --timeout 15
+wait --contains "Settings now group appearance and notifications." --timeout 15
+# A picture and a PDF, staged as the pasteboard and the Files picker stage them.
+signal t3-composer-photo
+wait --id composer-attachments --timeout 20
+driver on
+assert --path composer.attachmentCount --equals 1 --timeout 20
+driver off
+signal t3-attach-pdf
+wait --contains "Trip plan.pdf" --timeout 20
+driver on
+assert --path composer.attachmentCount --equals 2 --timeout 20
+assert --path t3wire.uploaded --equals '[]'
+driver off
+shot t3-wire-attach-staged
+wait --id send-message --timeout 15
+tap --id send-message
+driver on
+# Both reach T3 whole (the PNG is not re-encoded) and the message names both.
+assert --path t3wire.uploaded --equals '["image/png","application/pdf"]' --timeout 30
+assert --path t3wire.dispatchedAttachments --equals '[["image/png","application/pdf"]]' --timeout 20
+assert --path t3wire.open.thread:fixture:chat-1.pending --equals false --timeout 15
+assert --path composer.attachmentCount --equals 0
+assert --path t3wire.uploadRefusals --equals '[]'
+assert --path t3wire.chatRouteRequests --equals '[]'
+driver off
+# The sent message shows the picture (from assets.createUrl) and the file by name.
+wait --id message-attachment-open:fixture-upload-1 --timeout 15
+wait --id message-attachment-file:fixture-upload-2 --timeout 15
+wait --label "Trip plan.pdf" --timeout 10
+shot t3-wire-attach-sent
+# Over T3's 50 MB file limit: the chip says so and offers Retry; nothing is sent.
+signal t3-attach-large
+wait --contains "Holiday.mp4" --timeout 30
+driver on
+assert --path composer.attachmentCount --equals 1 --timeout 20
+driver off
+wait --id send-message --timeout 15
+tap --id send-message
+wait --contains "This file is too large to attach. Files can be up to 50 MB." --timeout 20
+wait --label "Retry sending Holiday.mp4" --timeout 10
+shot t3-wire-attach-too-large
+tap --label "Retry sending Holiday.mp4"
+driver on
+assert --path t3wire.uploadFailure --equals '"This file is too large to attach. Files can be up to 50 MB."' --timeout 15
+assert --path t3wire.uploaded --equals '["image/png","application/pdf"]'
+assert --path composer.attachmentCount --equals 1
+driver off
+wait --label "Retry sending Holiday.mp4" --timeout 10
+tap --label "Remove video Holiday.mp4"
+driver on
+assert --path composer.attachmentCount --equals 0 --timeout 15
+assert --path t3wire.uploadFailure --equals '""' --timeout 10
+driver off
+# Busy: the computer holds as many of this phone's uploads as it takes. Retry sends the file.
+signal t3-attach-busy
+wait --contains "Busy-once notes.txt" --timeout 20
+wait --id send-message --timeout 15
+tap --id send-message
+wait --contains "Too many files are being sent at once. Try again in a moment." --timeout 20
+driver on
+assert --path t3wire.uploadRefusals --equals '["upload_busy"]' --timeout 10
+driver off
+shot t3-wire-attach-busy
+tap --label "Retry sending Busy-once notes.txt"
+driver on
+assert --path t3wire.uploaded --equals '["image/png","application/pdf","text/plain"]' --timeout 20
+assert --path t3wire.uploadFailure --equals '""' --timeout 10
+assert --path composer.attachmentCount --equals 1
+driver off
+wait --id send-message --timeout 15
+tap --id send-message
+driver on
+assert --path t3wire.dispatchedAttachments --equals '[["image/png","application/pdf"],["text/plain"]]' --timeout 20
+assert --path composer.attachmentCount --equals 0 --timeout 15
+driver off
+wait --id message-attachment-file:fixture-upload-4 --timeout 15
+shot t3-wire-attach-retried

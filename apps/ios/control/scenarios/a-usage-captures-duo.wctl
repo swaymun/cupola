@@ -3,6 +3,7 @@
 # pace (ahead of / under) and the reset countdown. Fixtures put resets two hours
 # (5 hours window) and three days (weekly) out so the countdown and pace are live.
 # Folded (hinge 0, portrait cover) then unfolded (hinge 180); inner shots use primary-1.
+# Usage opened by launch flag reads before T3 lists its providers; the page reads again when the list arrives, so no refresh workaround flag is needed.
 # Folded: the sidebar and the page are opened by launch flags (Duo taps are gated, #387); the tap path is checked on iPhone and iPad.
 hinge 0
 orient portrait
@@ -16,9 +17,9 @@ wait --id usage-page --timeout 30
 wait --id codex-usage-window:five-hours --contains "under pace" --timeout 15
 shot a-usage-duo-folded-light-one
 
-launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture several-computers --fixture theme --arg cupola-light --fixture usage-open
+launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture several-computers --fixture usage-fixture --fixture theme --arg cupola-light --fixture usage-open
 wait --id usage-page --timeout 30
-wait --id codex-usage-window:primary --contains "73% left" --timeout 15
+wait --id codex-usage-window:five-hours --contains "73% left" --timeout 15
 shot a-usage-duo-folded-light-several
 
 launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture usage-fixture --fixture usage-exhausted --fixture usage-live-reset --fixture theme --arg cupola-light --fixture usage-open
@@ -44,9 +45,9 @@ wait --id usage-page --timeout 30
 wait --id codex-usage-window:five-hours --contains "under pace" --timeout 15
 shot a-usage-duo-folded-dark-one
 
-launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture several-computers --fixture theme --arg cupola-dark --fixture usage-open
+launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture several-computers --fixture usage-fixture --fixture theme --arg cupola-dark --fixture usage-open
 wait --id usage-page --timeout 30
-wait --id codex-usage-window:primary --contains "73% left" --timeout 15
+wait --id codex-usage-window:five-hours --contains "73% left" --timeout 15
 shot a-usage-duo-folded-dark-several
 
 launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture usage-fixture --fixture usage-exhausted --fixture usage-live-reset --fixture theme --arg cupola-dark --fixture usage-open
@@ -72,9 +73,9 @@ wait --id usage-page --timeout 30
 wait --id codex-usage-window:five-hours --contains "under pace" --timeout 15
 shot a-usage-duo-folded-nord-one
 
-launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture several-computers --fixture theme --arg nord --fixture usage-open
+launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture several-computers --fixture usage-fixture --fixture theme --arg nord --fixture usage-open
 wait --id usage-page --timeout 30
-wait --id codex-usage-window:primary --contains "73% left" --timeout 15
+wait --id codex-usage-window:five-hours --contains "73% left" --timeout 15
 shot a-usage-duo-folded-nord-several
 
 launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture usage-fixture --fixture usage-exhausted --fixture usage-live-reset --fixture theme --arg nord --fixture usage-open
@@ -95,7 +96,7 @@ shot a-usage-duo-folded-nord-ahead
 hinge 180
 orient portrait
 
-launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture usage-fixture --fixture usage-live-reset --fixture theme --arg cupola-light --fixture sidebar-open
+launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture usage-fixture --fixture usage-live-reset --fixture theme --arg cupola-light --fixture sidebar-open --arg=-wonder.sidebar.hidden --arg=NO
 wait --id sidebar-usage --timeout 30
 shot a-usage-duo-unfolded-light-sidebar --display primary-1
 
@@ -104,9 +105,9 @@ wait --id usage-page --timeout 30
 wait --id codex-usage-window:five-hours --contains "under pace" --timeout 15
 shot a-usage-duo-unfolded-light-one --display primary-1
 
-launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture several-computers --fixture theme --arg cupola-light --fixture usage-open
+launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture several-computers --fixture usage-fixture --fixture theme --arg cupola-light --fixture usage-open
 wait --id usage-page --timeout 30
-wait --id codex-usage-window:primary --contains "73% left" --timeout 15
+wait --id codex-usage-window:five-hours --contains "73% left" --timeout 15
 shot a-usage-duo-unfolded-light-several --display primary-1
 
 launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture usage-fixture --fixture usage-exhausted --fixture usage-live-reset --fixture theme --arg cupola-light --fixture usage-open
@@ -123,7 +124,7 @@ wait --id usage-page --timeout 30
 wait --id codex-usage-window:five-hours --contains "ahead of pace" --timeout 15
 shot a-usage-duo-unfolded-light-ahead --display primary-1
 
-launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture usage-fixture --fixture usage-live-reset --fixture theme --arg cupola-dark --fixture sidebar-open
+launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture usage-fixture --fixture usage-live-reset --fixture theme --arg cupola-dark --fixture sidebar-open --arg=-wonder.sidebar.hidden --arg=NO
 wait --id sidebar-usage --timeout 30
 shot a-usage-duo-unfolded-dark-sidebar --display primary-1
 
@@ -132,9 +133,9 @@ wait --id usage-page --timeout 30
 wait --id codex-usage-window:five-hours --contains "under pace" --timeout 15
 shot a-usage-duo-unfolded-dark-one --display primary-1
 
-launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture several-computers --fixture theme --arg cupola-dark --fixture usage-open
+launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture several-computers --fixture usage-fixture --fixture theme --arg cupola-dark --fixture usage-open
 wait --id usage-page --timeout 30
-wait --id codex-usage-window:primary --contains "73% left" --timeout 15
+wait --id codex-usage-window:five-hours --contains "73% left" --timeout 15
 shot a-usage-duo-unfolded-dark-several --display primary-1
 
 launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture usage-fixture --fixture usage-exhausted --fixture usage-live-reset --fixture theme --arg cupola-dark --fixture usage-open
@@ -151,7 +152,7 @@ wait --id usage-page --timeout 30
 wait --id codex-usage-window:five-hours --contains "ahead of pace" --timeout 15
 shot a-usage-duo-unfolded-dark-ahead --display primary-1
 
-launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture usage-fixture --fixture usage-live-reset --fixture theme --arg nord --fixture sidebar-open
+launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture usage-fixture --fixture usage-live-reset --fixture theme --arg nord --fixture sidebar-open --arg=-wonder.sidebar.hidden --arg=NO
 wait --id sidebar-usage --timeout 30
 shot a-usage-duo-unfolded-nord-sidebar --display primary-1
 
@@ -160,9 +161,9 @@ wait --id usage-page --timeout 30
 wait --id codex-usage-window:five-hours --contains "under pace" --timeout 15
 shot a-usage-duo-unfolded-nord-one --display primary-1
 
-launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture several-computers --fixture theme --arg nord --fixture usage-open
+launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture several-computers --fixture usage-fixture --fixture theme --arg nord --fixture usage-open
 wait --id usage-page --timeout 30
-wait --id codex-usage-window:primary --contains "73% left" --timeout 15
+wait --id codex-usage-window:five-hours --contains "73% left" --timeout 15
 shot a-usage-duo-unfolded-nord-several --display primary-1
 
 launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture usage-fixture --fixture usage-exhausted --fixture usage-live-reset --fixture theme --arg nord --fixture usage-open

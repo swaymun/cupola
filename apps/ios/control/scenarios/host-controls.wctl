@@ -1,0 +1,63 @@
+# Settings > a computer: what Cupola for Chrome's Settings → Connections
+# shows about that computer, as far as the host lets a phone see or do it
+# (docs/cupola-settings-map.md, "Phone too"). An agent that can't start is
+# named under the connection state; Screen Recording and Accessibility show
+# their state with where to change them on the Mac (no button: the host
+# refuses opening System Settings for a phone); Paired devices lists this
+# device first, leaves removed ones out, approves a waiting phone with the six
+# digits it shows (a wrong code says so), and removes another device after
+# a confirmation.
+# Synthetic host (-diagnostics-host-controls): the signed requests are checked
+# for a signature only; the live host's checks are in the unit's live run.
+launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture host-controls
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id sidebar-settings --timeout 10
+tap --id sidebar-settings
+tap --id settings-computer:diagnostic-host
+wait --id host-health-problems --contains "Claude isn’t signed in" --timeout 15
+wait --id mac-permission:screenRecording --contains "Allowed" --timeout 10
+wait --id mac-permission:accessibility --contains "Not allowed" --timeout 10
+wait --id mac-permissions-note --contains "open System Settings on" --timeout 10
+shot host-controls-computer
+
+reveal up --id connection-paired-devices --in connection-settings
+wait --id connection-paired-devices --contains "2 waiting" --timeout 10
+tap --id connection-paired-devices
+wait --id paired-devices --timeout 10
+wait --id paired-device:diagnostic-device --contains "This device" --timeout 10
+wait --id paired-device:diagnostic-chrome --contains "Chrome on MacBook Pro" --timeout 10
+wait --id paired-device:diagnostic-old-phone --gone --timeout 5
+wait --id waiting-device:diagnostic-waiting-phone --timeout 10
+# A waiting browser with no name is named by its kind, not called a phone.
+wait --id waiting-device:diagnostic-waiting-browser --timeout 10
+wait --contains "A browser" --timeout 10
+shot host-controls-devices
+
+# A wrong code is refused in plain words and the phone keeps waiting.
+tap --id waiting-device-approve:diagnostic-waiting-phone
+wait --contains "Type the six digits the phone shows." --timeout 10
+type 111111
+tap --label Approve --type Button --nth 2
+wait --id paired-devices-failure --contains "doesn’t match" --timeout 10
+shot host-controls-wrong-code
+wait --id waiting-device:diagnostic-waiting-phone --timeout 5
+
+# The right code lets it in: it no longer waits.
+tap --id waiting-device-approve:diagnostic-waiting-phone
+wait --contains "Type the six digits the phone shows." --timeout 10
+type 123456
+tap --label Approve --type Button --nth 2
+wait --id waiting-device:diagnostic-waiting-phone --gone --timeout 10
+wait --id paired-devices-failure --gone --timeout 5
+shot host-controls-approved
+
+# Remove another device, confirmed; this device has no Remove.
+hold --id paired-device:diagnostic-chrome
+tap --label Remove --type Button
+wait --contains "needs to pair again to reach it" --timeout 10
+shot host-controls-remove-confirm
+tap --label Remove --type Button
+wait --id paired-device:diagnostic-chrome --gone --timeout 10
+wait --id paired-device:diagnostic-device --timeout 5
+shot host-controls-removed

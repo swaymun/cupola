@@ -1,0 +1,37 @@
+{
+  "group": "host-update",
+  "ported": true,
+  "owns": "restarting the host for an update: what would be interrupted, durable pause, cancel, and continuations after restart",
+  "rpcMethods": [
+    "update.work",
+    "update.prepare",
+    "update.cancel"
+  ],
+  "httpRoutes": [
+    "GET /api/v1/host/update/work",
+    "POST /api/v1/host/update/prepare",
+    "POST /api/v1/host/update/cancel",
+    "GET /api/v1/host/update",
+    "POST /api/v1/host/update/install"
+  ],
+  "rust": [
+    {
+      "path": "crates/wonderd/src/update_admission.rs",
+      "count": 509
+    },
+    {
+      "path": "crates/wonderd/src/update_handoff.rs",
+      "count": 1807
+    },
+    {
+      "path": "crates/wonder-store/src/update_handoff.rs",
+      "count": 152
+    }
+  ],
+  "rustLines": 2468,
+  "oracle": "tests/oracle/host-update",
+  "existingOracles": [],
+  "docs": [
+    "docs/protocol/RPC.md#methods"
+  ]
+}

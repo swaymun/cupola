@@ -1,0 +1,30 @@
+# devices: iphone ipad
+# Settings › computer › Import chats from T3 Code on a computer that serves T3: the offer counts T3 Code's new chats, Import starts one, the row follows it to the end with a result line, and the imported chat joins the Chats list; scripted T3 server and fixture import answers only
+driver on
+launch --fixture t3-wire --fixture t3-import --fixture t3-scripted --arg projects,chats
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-thread:claude:thread:fixture:chat-3 --timeout 20
+tap --id sidebar-settings
+reveal down --id settings-computer:diagnostic-host
+tap --id settings-computer:diagnostic-host
+reveal up --id t3-import --in connection-settings
+wait --id t3-import --contains "3 chats to import. 1 chat still running in T3 Code comes next time." --timeout 15
+shot t3-import-ready
+tap --id t3-import
+wait --id t3-import --contains "Importing… 1 of 3" --timeout 10
+shot t3-import-running
+signal t3-import-continue
+wait --id t3-import --contains "Imported 3 chats. 1 chat still running in T3 Code comes next time." --timeout 20
+driver on
+assert --path t3wire.importRead --equals true
+assert --path t3wire.importStarts --equals 1
+driver off
+shot t3-import-done
+back
+back
+wait --id open-sidebar --timeout 15
+sidebar open
+wait --id project-thread:claude:thread:fixture:imported --timeout 15
+shot t3-import-listed

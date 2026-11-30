@@ -7,8 +7,7 @@ let package = Package(
     platforms: [.macOS(.v14)],
     targets: [
         .target(name: "WonderPresentation", path: "Presentation"),
-        .target(name: "WonderNativeReplyUI", path: "Wonder/NativeReplyUI"),
-        .testTarget(name: "WonderPresentationSnapshots", dependencies: ["WonderPresentation", "WonderNativeReplyUI"],
-                    path: "SnapshotTests", resources: [.copy("References"), .copy("Fixtures")]),
+        .testTarget(name: "WonderPresentationSnapshots", dependencies: ["WonderPresentation"],
+                    path: "SnapshotTests", exclude: ["Fixtures"], resources: [.copy("References")]),
     ]
 )

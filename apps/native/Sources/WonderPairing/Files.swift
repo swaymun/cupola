@@ -56,6 +56,10 @@ public enum AttachmentUploadFailure {
             return "Your computer can't accept one of these file types. Remove it, then send again."
         case FileFailure.integrity:
             return "Your computer received a different copy of a file. Your files are saved."
+        case let failure as T3Upload.Failure:
+            return failure.sentence
+        case T3Composer.Failure.unreadable, T3Composer.Failure.notImage:
+            return "This photo couldn't be prepared for your computer. Remove it, then send again."
         case let error as URLError where error.code == .timedOut:
             return "The upload took too long. Your files are saved; send again on a stronger connection."
         case is URLError:
@@ -313,10 +317,9 @@ public struct ConversationFile: Codable, Identifiable, Sendable {
               sha256 == Self.digest(data), mimeType?.lowercased() == mime?.lowercased() else { throw FileFailure.integrity }
         try Self.validateContent(data, mime: mimeType ?? "")
     }
-    /// What a published page's file may be: an HTML page, or the wonder-ui
-    /// v1 document a visual was given (`wonder_show_visual` components).
-    public static let publishedPageTypes: Set<String> = ["text/html", wonderUIType]
-    public static let wonderUIType = "application/vnd.wonder.ui+json"
+    /// What a published page's file is: an HTML page.
+    public static let pageType = "text/html"
+    public var isPublishedPage: Bool { mimeType?.lowercased() == Self.pageType }
     public static func digest(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
     /// A phone-sized JPEG of `original`: the Mac makes it only from bytes that
     /// matched the original's hash and names its own; it must be that JPEG.

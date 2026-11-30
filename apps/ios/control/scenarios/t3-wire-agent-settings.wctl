@@ -1,0 +1,82 @@
+# On a computer that serves T3, Settings › Agents › New chats and Keep working read T3's own server settings (subscribeServerConfig) and write them with server.updateSettings: permissions and workspace for new chats, resume and restarts, settling finished chats; Start in plan mode is this phone's own default; This iPhone › Chats offers Return key sends and Appearance one Agent work in chats choice; scripted T3 server only, no model, no account
+# devices: iphone ipad duo
+# (Duo: run with --input rig.)
+# Source: AgentsNewChatsPage, T3KeepWorkingSections, T3AgentSettingsForm, SettingsChatsPage, SettingsAppearancePage (SettingsPages.swift), T3AgentSettings; driver state t3wire.settingsWrites / agentSettings / phonePrefs.
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats,providers
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id sidebar-settings --timeout 15
+tap --id sidebar-settings
+# The root says each page's value: T3's permission for new chats and whether work resumes.
+wait --id settings-new-chats --contains "Full access" --timeout 15
+wait --id settings-keep-working --contains "Resume on" --timeout 10
+order --axis y --ids settings-agents-providers,settings-new-chats,settings-keep-working
+shot t3-settings-root
+# New chats: T3's defaultRuntimeMode, then the workspace and start-from-remote.
+tap --id settings-new-chats
+wait --id new-chats-permission:full-access --timeout 15
+wait --id new-chats-workspace:local --timeout 10
+shot t3-new-chats
+tap --id new-chats-permission:approval-required
+driver on
+assert --path t3wire.agentSettings.runtimeMode --equals '"approval-required"' --timeout 10
+driver off
+reveal up --id new-chats-workspace:worktree
+tap --id new-chats-workspace:worktree
+reveal up --id new-chats-workspace-footer
+hold --id new-chats-from-remote --x-fraction 0.87 --seconds 0.15
+reveal down --id new-chats-plan
+hold --id new-chats-plan --x-fraction 0.87 --seconds 0.15
+driver on
+assert --path t3wire.settingsWrites --equals '["defaultRuntimeMode=approval-required","defaultThreadEnvMode=worktree","newWorktreesStartFromOrigin=0"]' --timeout 10
+assert --path t3wire.agentSettings.workspace --equals '"worktree"' --timeout 10
+assert --path t3wire.agentSettings.startFromRemote --equals false --timeout 10
+# Plan mode is this phone's, never written to the computer.
+assert --path t3wire.phonePrefs.startInPlan --equals true --timeout 10
+driver off
+shot t3-new-chats-changed
+back
+wait --id settings-new-chats --contains "Ask first" --timeout 10
+# Keep working: usage limits, restarts and settling finished chats.
+tap --id settings-keep-working
+wait --id continue-after-limit --timeout 15
+shot t3-keep-working
+hold --id keep-working-snooze --x-fraction 0.87 --seconds 0.15
+hold --id continue-after-restart --x-fraction 0.87 --seconds 0.15
+reveal up --id keep-working-settle-days
+tap --id keep-working-settle-days
+tap --label "Off" --type Button
+reveal up --id keep-working-finished-footer
+hold --id keep-working-keep-prs --x-fraction 0.87 --seconds 0.15
+driver on
+assert --path t3wire.settingsWrites --equals '["defaultRuntimeMode=approval-required","defaultThreadEnvMode=worktree","newWorktreesStartFromOrigin=0","snoozeLimitedThreads=1","continueThreadsAfterServerUpdate=0","sidebarAutoSettleAfterDays=null","sidebarAutoSettleKeepPullRequests=1"]' --timeout 10
+assert --path t3wire.agentSettings.settleAfterDays --equals null --timeout 10
+assert --path t3wire.agentSettings.continueAfterRestart --equals false --timeout 10
+assert --path t3wire.agentSettings.keepPullRequests --equals true --timeout 10
+# Cupola's own copies (the Project settings route) are not read or written on a T3 computer.
+assert --path t3wire.projectSettingsRequests --equals '[]'
+assert --path t3wire.chatRouteRequests --equals '[]'
+driver off
+shot t3-keep-working-changed
+back
+# This iPhone › Chats: Return key sends (offered on iPad; on iPhone once a keyboard connects).
+reveal up --id settings-chats
+tap --id settings-chats
+wait --id settings-follow-up --timeout 10
+shot t3-phone-chats
+back
+# This iPhone › Appearance: one Agent work in chats choice.
+reveal up --id settings-appearance
+tap --id settings-appearance
+reveal up --id settings-agent-work:conversation
+tap --id settings-agent-work:conversation
+driver on
+assert --path t3wire.phonePrefs.agentWork --equals '"conversation"' --timeout 10
+driver off
+shot t3-phone-appearance
+tap --id settings-agent-work:everything
+driver on
+assert --path t3wire.phonePrefs.agentWork --equals '"everything"' --timeout 10
+driver off

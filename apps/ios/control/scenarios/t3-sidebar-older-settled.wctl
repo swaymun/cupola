@@ -1,0 +1,21 @@
+# On a computer that serves T3 with more than 100 settled chats, the phone subscribes with omitOlderSettled: T3 sends the 25 newest settled chats and counts the rest, the Settled shelf's count includes them, and scrolling down the open shelf reads the older ones 25 at a time with orchestration.getOlderSettledThreads until the oldest is listed. Scripted T3 server only, no model
+driver on
+launch --fixture t3-wire --fixture sidebar-all-chats --fixture sidebar-settled-open --fixture t3-scripted --arg projects,chats,shelves,many-settled
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id chat-thread:claude:thread:fixture:chat-1 --timeout 20
+reveal up --id settled-shelf:chats
+# 12 newest plus 120 older: all counted, 25 sent.
+wait --id settled-shelf:chats --contains "Settled, 132 chats" --timeout 10
+shot t3-older-settled-top
+reveal up --id settled-thread:claude:thread:fixture:older-settled-013
+reveal up --id settled-thread:claude:thread:fixture:older-settled-040
+reveal up --id settled-thread:claude:thread:fixture:older-settled-080
+shot t3-older-settled-paging
+reveal up --id settled-thread:claude:thread:fixture:older-settled-120
+wait --id settled-more:chats --gone --timeout 10
+driver on
+assert --path t3wire.olderSettledPages --equals '5' --timeout 10
+driver off
+shot t3-older-settled-end

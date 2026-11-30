@@ -8,18 +8,16 @@
 launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture theme --arg nord
 wait --id open-sidebar --timeout 30
 sidebar open
-wait --id pinned-thread:codex:read-fixture --timeout 20
+wait --id pinned-thread:codex:fixture-parent-conversation --timeout 20
 shot theme-nord-sidebar
-tap --id pinned-thread:codex:read-fixture
+tap --id pinned-thread:codex:fixture-parent-conversation
 wait --contains "Continue the project at:" --timeout 20
 shot theme-nord-chat
 sidebar open
 wait --id sidebar-settings --timeout 10
 tap --id sidebar-settings
-wait --id settings-follow-up --timeout 10
-# Appearance sits below Chats and Confirmations; on a phone it starts off screen.
-swipe up
-swipe up
+reveal up --id settings-appearance
+tap --id settings-appearance
 wait --id settings-theme --timeout 10
 shot theme-nord-settings
 tap --id settings-theme

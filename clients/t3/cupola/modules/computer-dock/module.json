@@ -1,0 +1,36 @@
+{
+  "group": "computer-dock",
+  "ported": true,
+  "owns": "the phone's app launcher: installed apps, the Dock, app icons, opening an app in a session",
+  "rpcMethods": [],
+  "httpRoutes": [
+    "GET /api/v1/computer/apps",
+    "GET /api/v1/computer/dock",
+    "GET /api/v1/computer/apps/icon",
+    "POST /api/v1/computer/sessions/{id}/apps/open"
+  ],
+  "rust": [
+    {
+      "path": "crates/wonderd/src/computer_apps.rs",
+      "count": 1151
+    },
+    {
+      "path": "crates/wonderd/src/computer_sessions.rs",
+      "lines": "2109-2191",
+      "note": "installed_apps, dock, installed_app_icon",
+      "count": 83
+    },
+    {
+      "path": "crates/wonderd/src/computer_sessions.rs",
+      "lines": "4157-4256",
+      "note": "open_app",
+      "count": 100
+    }
+  ],
+  "rustLines": 1334,
+  "oracle": "tests/oracle/computer-dock",
+  "existingOracles": [],
+  "docs": [
+    "docs/protocol/RPC.md#computer-dock"
+  ]
+}

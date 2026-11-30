@@ -17,7 +17,14 @@ final class FakeSealedHost: SealedSocket, @unchecked Sendable {
         ["status": 200, "contentType": "application/json", "body": Data("{}".utf8).base64EncodedString()]
     }
     var historyCompression = false
+    var openAgentFamilies = false
     var eventBatches = false
+    /// The `t3Socket` capability `initialize` advertises; nil as on older hosts.
+    var t3Socket: [String: Any]?
+    /// Answers other methods with messages pushed in order: the one with a
+    /// `result` or `error` is the answer and gets the call's `id`, the rest
+    /// are notifications. Nil answers `{}`.
+    var respond: (@Sendable (_ method: String, _ params: [String: Any]) -> [[String: Any]]?)?
     var tamperReplies = false
     var subscribeResult: @Sendable (FakeSealedHost) -> Void = { _ in }
     /// Calls to this method get no answer until the test sends one.
@@ -79,13 +86,25 @@ final class FakeSealedHost: SealedSocket, @unchecked Sendable {
             let now = UInt64(Date().timeIntervalSince1970 * 1000)
             reply(id, ["challengeId": "challenge", "deviceId": "phone", "nonce": "n", "origin": origin,
                        "hostInstallationId": "host", "offerId": "", "issuedAtMs": now, "expiresAtMs": now + 60_000])
-        case "initialize": reply(id, ["capabilities": ["eventBatches": eventBatches, "historyCompression": historyCompression ? ["deflate-raw"] : []]])
+        case "initialize":
+            var capabilities: [String: Any] = ["eventBatches": eventBatches, "historyCompression": historyCompression ? ["deflate-raw"] : [],
+                                               "openAgentFamilies": openAgentFamilies]
+            capabilities["t3Socket"] = t3Socket
+            reply(id, ["capabilities": capabilities])
         case "http.request": reply(id, answer(message["params"] as? [String: Any] ?? [:]))
         case "events.subscribe":
             // The host queues the result before the subscription's events.
             reply(id, ["subscriptionId": "s"])
             subscribeResult(self)
-        default: reply(id, [:])
+        default:
+            if let messages = respond?(method, message["params"] as? [String: Any] ?? [:]) {
+                for var message in messages {
+                    if message["result"] != nil || message["error"] != nil { message["id"] = id }
+                    push(message)
+                }
+            } else {
+                reply(id, [:])
+            }
         }
     }
 
@@ -260,6 +279,22 @@ final class SealedRPCTests: XCTestCase {
         XCTAssertEqual(host.received.count, sent + 1)
         let open = await client.isOpen
         XCTAssertTrue(open)
+    }
+
+    /// Hosts refuse an `http.request` field they don't know, so the app says it
+    /// reads unknown agent families only to a host that advertised it.
+    func testOpenAgentFamiliesAreSentOnlyToHostsThatAdvertiseThem() async throws {
+        for advertised in [false, true] {
+            let host = FakeSealedHost(origin: Self.relay)
+            host.openAgentFamilies = advertised
+            let client = try await connected(host)
+            var request = URLRequest(url: URL(string: Self.relay + "/api/v1/projects/p/threads")!)
+            request.setValue(PairingAPI.openAgentFamilies, forHTTPHeaderField: PairingAPI.agentFamiliesHeader)
+            _ = try await client.http(request)
+            let params = host.received.last?["params"] as? [String: Any]
+            XCTAssertEqual(params?["openFamilies"] as? Bool, advertised ? true : nil)
+            await client.close()
+        }
     }
 
     func testNegotiatedHistoryCompressionUsesTheBuiltInBoundedDecoder() async throws {
@@ -505,10 +540,7 @@ final class SealedRPCTests: XCTestCase {
         } catch { XCTAssertEqual((error as? URLError)?.code, .networkConnectionLost) }
         let saved = try SavedConnection(origin: Self.relay, credential: credential)
         XCTAssertThrowsError(try api.eventSocket(connection: saved))
-        // Terminal and workspace previews explain the relay, not a dropped network.
-        XCTAssertThrowsError(try api.terminalSocket(connection: saved, terminalID: "term_1")) {
-            XCTAssertEqual($0 as? RelayUnsupported, .terminal)
-        }
+        // Workspace previews explain the relay, not a dropped network.
         do {
             _ = try await api.downloadWorkspaceBytes("/x", connection: saved, byteSize: 1, sha256: nil, mimeType: nil)
             XCTFail("streamed a preview without a sealed connection")

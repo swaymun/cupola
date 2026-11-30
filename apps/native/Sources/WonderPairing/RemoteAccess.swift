@@ -74,11 +74,11 @@ public struct RemoteAccessPresentation: Equatable, Sendable {
                 lines.append(Self.pairedWithCode(computer))
                 pairAgain = true
             }
-            lines.append("Only \(computer) can turn it off. On \(computer), run `cupola relay off`.")
+            lines.append("Only \(computer) can turn it off. On \(computer), use Settings → Connections → Reach from anywhere in Cupola.")
             note = lines.joined(separator: " ")
         } else if !status.allowed {
             control = .unavailable
-            note = "To use Cupola away from home without Tailscale, allow it on the computer. On \(computer), run `cupola relay on` first."
+            note = "To use Cupola away from home without Tailscale, allow it on the computer. On \(computer), turn it on in Settings → Connections → Reach from anywhere in Cupola first."
         } else if !keyPinned {
             control = .unavailable
             note = Self.pairedWithCode(computer)

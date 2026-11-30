@@ -1,0 +1,20 @@
+#!/bin/sh
+# Starts Cupola's TypeScript host (clients/t3/cupola/server) where the oracle driver starts the
+# Rust host: same environment, one process, stopped with SIGTERM. The driver gives a throwaway
+# host its address and folders in the Rust host's variables (tests/oracle/tools/host.ts):
+#   WONDER_LISTEN_ADDR          127.0.0.1:<port>
+#   WONDER_DATA_DIR             its data folder
+#   WONDER_LOOPBACK_CAPABILITY  the owner's loopback capability
+#   WONDER_HOST_NAME, WONDER_PUBLIC_ORIGIN, WONDER_CODEX_BIN, …  what a scenario sets
+# and the replay adds CUPOLA_ORACLE_NODE, the pinned Node to run with (PATH is reduced to system tools).
+#
+# Cupola's own routes (the ported groups) listen on WONDER_LISTEN_ADDR and read every WONDER_*
+# variable from the environment, as wonderd did (cupola/server/src/server.ts layerCupolaHost).
+# T3's own server takes a free loopback port of its own and keeps its data under the same folder.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+: "${WONDER_LISTEN_ADDR:?the driver sets WONDER_LISTEN_ADDR}" "${WONDER_LOOPBACK_CAPABILITY:?the driver sets WONDER_LOOPBACK_CAPABILITY}"
+# The recordings are the Rust host's, which has no T3 socket: CUPOLA_T3_SOCKET=0 keeps `initialize` equal.
+export CUPOLA_T3_SOCKET=0
+exec "${CUPOLA_ORACLE_NODE:?the replay sets CUPOLA_ORACLE_NODE}" "$here/../../server/src/main.ts" \
+  --base-dir "$WONDER_DATA_DIR/t3"

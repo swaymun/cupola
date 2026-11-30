@@ -136,14 +136,11 @@ final class ComputerSessionModel: ObservableObject {
     private var lastSession: ComputerSession?
     var displaySession: ComputerSession? { session ?? lastSession }
     @Published private(set) var isLoading = false
-    @Published private(set) var dialogGone = false
     /// Another device is viewing this computer; Take over can end its view.
     @Published private(set) var viewerBusy: ComputerViewerConflict?
     /// The other device's view the next opening ends, set only by Take over.
     private var takingOver: ComputerViewerReplacement?
     @Published private(set) var captureRecovery: String?
-    private var openingMacDialog = false
-    @Published private(set) var isOpeningDialog = false
     @Published private(set) var receiverState: ComputerReceiverState = .preparing
     @Published private(set) var controlState: ComputerControlState = .viewOnly {
         // The first touch after control starts only moves the pointer; it never clicks.
@@ -227,6 +224,8 @@ final class ComputerSessionModel: ObservableObject {
     @Published var appLauncherPresented = false
     /// Apps opened in a Diagnostics fixture, which has no computer to open them on.
     private(set) var openedAppIDs: [String] = []
+    /// The computer's dock: its pinned and recent apps, as a row above the key row.
+    @Published private(set) var miniDock = ComputerMiniDockContent.unavailable
     private let appIcons: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>()
         cache.countLimit = 160
@@ -562,19 +561,7 @@ final class ComputerSessionModel: ObservableObject {
         }
         if !ended, let captureRecovery { return ComputerViewNotice(message: captureRecovery, canRetry: true) }
         return ComputerViewNotice.current(failure: failure, session: session, receiverState: receiverState,
-                                   closed: ended, dialogGone: dialogGone, hostHere: hostHere)
-    }
-
-    /// The viewer's explicit shortcut asks the host for a current exact dialog.
-    /// Release any control before replacing the display; viewing answers nothing.
-    func showMacDialog() async {
-        guard !ended, !isLoading, !isOpeningDialog else { return }
-        isOpeningDialog = true
-        defer { isOpeningDialog = false }
-        openingMacDialog = true
-        dialogGone = false
-        viewTarget = nil
-        await retry()
+                                   closed: ended, dialogGone: false, hostHere: hostHere)
     }
 
     var isFixture: Bool {
@@ -591,23 +578,13 @@ final class ComputerSessionModel: ObservableObject {
         // A Take over applies to this opening only, never to a later one.
         let replacing = takingOver
         takingOver = nil
-        guard session == nil, !ended, !isLoading, !dialogGone else { return }
+        guard session == nil, !ended, !isLoading else { return }
         captureRecovery = nil
         let revision = lifetimeRevision
         let requestID = clientRequestID
         // Fixture sessions exist only in Diagnostics and Debug builds.
         #if DEBUG || WONDER_DIAGNOSTICS
         if isFixture || connectionModel.previewMode {
-            if openingMacDialog {
-                #if WONDER_DIAGNOSTICS
-                if DiagnosticSubagentFixture.signalled("mac-dialog-gone") {
-                    dialogGone = true
-                    receiverState = .closed
-                    return
-                }
-                #endif
-                viewTarget = .window(ComputerAgentWindowTarget(app: "UserNotificationCenter", windowID: 31_507, windowTitle: "Mac dialog")!)
-            }
             let available = ProcessInfo.processInfo.arguments.contains("-diagnostics-computer-session-available-fixture")
             #if WONDER_DIAGNOSTICS
             if isSimulator, !(await openSimulatorFixture(revision: revision)) { return }
@@ -705,7 +682,7 @@ final class ComputerSessionModel: ObservableObject {
                 clientRequestId: requestID,
                 conversationId: chat.id,
                 hostInstallationId: connection.credential.hostInstallationId,
-                source: openingMacDialog ? ComputerSource(id: "mac-dialog", name: "Mac dialog", kind: "window") : requestedSource,
+                source: requestedSource,
                 videoQuality: videoQuality,
                 videoMaxFramesPerSecond: frameRateForNewView(),
                 takingOver: replacing
@@ -737,18 +714,6 @@ final class ComputerSessionModel: ObservableObject {
                 }
                 return
             }
-            if openingMacDialog && !Self.isExactDialogSource(created.source) {
-                let _: ComputerEmptyReply? = try? await connectionModel.api.request(
-                    "/api/v1/computer/sessions/\(Self.escape(created.id))?generation=\(created.generation)",
-                    origin: connection.origin, credential: connection.credential, method: "DELETE"
-                )
-                failure = "This dialog's window couldn't be opened. Open it on your computer."
-                receiverState = .failed(failure!)
-                return
-            }
-            if openingMacDialog, let target = Self.dialogWindowTarget(created.source) {
-                viewTarget = .window(target)
-            }
             // The computer ended the view this one replaced.
             if let stale, unconfirmedEnd?.id == stale.id { unconfirmedEnd = nil }
             ComputerOpenTimeline.shared.mark("session-created")
@@ -762,21 +727,11 @@ final class ComputerSessionModel: ObservableObject {
             guard !ended, lifetimeRevision == revision, !Task.isCancelled,
                   connectionModel.connection?.credential.hostInstallationId == connection.credential.hostInstallationId,
                   connectionModel.connection?.credential.deviceId == connection.credential.deviceId else { return }
-            if openingMacDialog, case PairingFailure.response(410) = error {
-                dialogGone = true
-                failure = nil
-                receiverState = .closed
-                return
-            }
             if let conflict = error as? ComputerViewerConflict, conflict.code == .viewerBusy {
                 showViewerBusy(conflict)
                 return
             }
-            if openingMacDialog, case PairingFailure.response(503) = error {
-                failure = "The dialog couldn’t be brought forward. Run cupola permissions grant on your Mac to allow Accessibility, then try again."
-            } else {
-                failure = Self.readable(error, host: hostReference, here: hostHere, opening: true)
-            }
+            failure = Self.readable(error, host: hostReference, here: hostHere, opening: true)
             receiverState = .failed(failure ?? "Could not open computer view.")
         }
     }
@@ -792,20 +747,6 @@ final class ComputerSessionModel: ObservableObject {
     func takeOver() async {
         guard let busy = viewerBusy, !ended, !isLoading else { return }
         await retry(takingOver: busy.replacement)
-    }
-
-    static func isExactDialogSource(_ source: ComputerSource) -> Bool {
-        guard source.kind == "window", let id = source.id else { return false }
-        if dialogWindowTarget(source) != nil { return true }
-        guard id.hasPrefix("window:"), let number = UInt32(id.dropFirst("window:".count)) else { return false }
-        return number > 0
-    }
-
-    static func dialogWindowTarget(_ source: ComputerSource) -> ComputerAgentWindowTarget? {
-        guard source.kind == "window", let id = source.id, id.hasPrefix("app:") else { return nil }
-        let parts = id.dropFirst(4).split(separator: "#", omittingEmptySubsequences: false)
-        guard parts.count == 2, let number = UInt32(parts[1]) else { return nil }
-        return ComputerAgentWindowTarget(app: String(parts[0]), windowID: number, windowTitle: source.name)
     }
 
     func refresh() async {
@@ -908,11 +849,13 @@ final class ComputerSessionModel: ObservableObject {
     }
 
     private func scheduleRecovery() {
-        guard !ended, !isPaused, !connectionModel.accessEnded, receiver.picture.hasFrame,
-              viewerBusy == nil, !dialogGone, recoveryTask == nil, recovery.receive(.failed) else { return }
+        // A view that never showed a picture gets one more opening on its own, then says why it failed.
+        let hasFrame = receiver.picture.hasFrame
+        guard !ended, !isPaused, !connectionModel.accessEnded,
+              viewerBusy == nil, recoveryTask == nil, recovery.receive(.failed, beforeFirstFrame: !hasFrame) else { return }
         let revision = lifetimeRevision
         failure = nil
-        receiverState = .retrying("Reconnecting to your computer…")
+        receiverState = .retrying(hasFrame ? "Reconnecting to your computer…" : "Connecting to your computer…")
         recoveryTask = Task { @MainActor [weak self] in
             do { try await Task.sleep(for: .milliseconds(750)) } catch { return }
             guard let self, !self.ended, !self.isPaused, !self.connectionModel.accessEnded,
@@ -1147,7 +1090,13 @@ final class ComputerSessionModel: ObservableObject {
         isLoading = false
         // An opening or a retry in flight drops its result.
         lifetimeRevision &+= 1
+        // iOS suspends the app moments after it leaves the foreground: without a
+        // grant, ending the view on the computer was cut off and it kept sharing.
+        let grant = CacheBackgroundTask(begin: {
+            UIApplication.shared.beginBackgroundTask(withName: "End computer view", expirationHandler: $0)
+        })
         let teardown = Task { @MainActor [weak self] in
+            defer { grant.finish() }
             guard let self else { return }
             await self.tearDownForBackground()
         }
@@ -1188,6 +1137,10 @@ final class ComputerSessionModel: ObservableObject {
         guard isPaused, !ended, !connectionModel.accessEnded else { return }
         resumeWanted = true
         await pauseTeardown?.value
+        // The background dropped the connection's route and may have outlived its
+        // session. Reopening on the stale one failed the first try; the check
+        // (joined if the app's own is already running) settles both first.
+        if !isFixture { await connectionModel.check(verifyRoute: true) }
         // Left again, closed, or another resume already reopened it.
         guard resumeWanted, isPaused, !ended else { return }
         resumeWanted = false
@@ -1207,7 +1160,7 @@ final class ComputerSessionModel: ObservableObject {
     /// close below waits out a grace period, and a quick return would start empty.
     func stashPicture() {
         guard !ended, snapshotScope == connectionModel.imagePreviewScope, !connectionModel.accessEnded,
-              !openingMacDialog, receiver.picture.hasFrame, let current = displaySession else { return }
+              receiver.picture.hasFrame, let current = displaySession else { return }
         connectionModel.computerPictures.save(snapshotKey, picture: receiver.picture, session: current)
     }
     /// A replacing view attached within the grace: this model keeps its picture.
@@ -1224,7 +1177,7 @@ final class ComputerSessionModel: ObservableObject {
         fixtureRecoveryTask?.cancel(); fixtureRecoveryTask = nil
         #endif
         let keepPicture = keepingLastFrame && snapshotScope == connectionModel.imagePreviewScope && !connectionModel.accessEnded
-        if keepPicture, !openingMacDialog, let current = displaySession {
+        if keepPicture, let current = displaySession {
             connectionModel.computerPictures.save(snapshotKey, picture: receiver.picture, session: current)
         } else if snapshotScope == connectionModel.imagePreviewScope {
             connectionModel.computerPictures.remove(snapshotKey)
@@ -1250,7 +1203,9 @@ final class ComputerSessionModel: ObservableObject {
         guard session.capability.available, let connection else { return }
         receiver.start(
             session: session,
-            transport: AuthenticatedComputerSignalingTransport(api: connectionModel.api, connection: connection,
+            transport: AuthenticatedComputerSignalingTransport(
+                model: connectionModel,
+                hostInstallationID: connection.credential.hostInstallationId, deviceID: connection.credential.deviceId,
                 clipboardSubscription: { [weak self] in
                     guard let self, !self.ended, self.session?.id == session.id,
                           self.session?.generation == session.generation,
@@ -1887,6 +1842,59 @@ final class ComputerSessionModel: ObservableObject {
         return list.apps
     }
 
+    /// The view refreshes the dock every five seconds while it is open; the
+    /// view task owns cancellation, so a pairing change cannot publish an old host.
+    private var miniDockIdentity: String? {
+        connectionModel.connection.map { $0.credential.hostInstallationId + ":" + $0.credential.deviceId }
+    }
+
+    func refreshMiniDock() async {
+        let connection = miniDockIdentity
+        let sessionID = session?.id
+        guard !ended, !isPaused, !isSimulator else { miniDock = .unavailable; return }
+        #if WONDER_DIAGNOSTICS
+        if isFixture {
+            miniDock = ProcessInfo.processInfo.arguments.contains("-diagnostics-computer-dock")
+                && !ProcessInfo.processInfo.arguments.contains("-diagnostics-computer-dock-unavailable")
+                ? .fixture(platform: platformKey) : .unavailable
+            return
+        }
+        #endif
+        do {
+            let content: ComputerMiniDockContent = try await connectionModel.manage("/api/v1/computer/dock")
+            guard !Task.isCancelled, miniDockIdentity == connection,
+                  session?.id == sessionID, !ended, !isPaused else { return }
+            if content.available { miniDock = content } else { miniDock = .unavailable }
+        } catch {
+            guard !Task.isCancelled, miniDockIdentity == connection, session?.id == sessionID else { return }
+            // Older computers and unavailable desktops show no empty row.
+            miniDock = .unavailable
+        }
+    }
+
+    /// Brings a dock app to the front on the computer (opening it if it is not running).
+    func openDockApp(_ app: ComputerMiniDockContent.App) async {
+        guard isControlActive, let session, let lease = controlLease else {
+            controlMessage = "Controlling starts when the picture is live. Then open apps on \(hostShortName)."
+            return
+        }
+        let snapshot = ComputerControlSnapshot(sessionID: session.id, generation: session.generation,
+                                               geometryRevision: session.geometryRevision, sourceID: session.source.id)
+        // App focus changes end the old app's drag, latches, switcher and IME
+        // shadow before the authenticated open can reach the computer.
+        releaseHeldInput(.focusLost)
+        cancelAppSwitcher()
+        keyboardRevision &+= 1
+        await awaitInputIdle()
+        guard !Task.isCancelled, isControlActive, controlAvailable,
+              controlLease?.id == lease.id, let current = self.session,
+              Self.snapshotMatches(snapshot, session: current), Self.bindingMatches(lease, session: current) else { return }
+        let message = await openApp(.init(id: app.id, name: app.name))
+        guard !Task.isCancelled, controlLease?.id == lease.id, let current = self.session,
+              Self.snapshotMatches(snapshot, session: current) else { return }
+        controlMessage = message
+    }
+
     func installedAppIcon(_ id: String) async -> UIImage? {
         if let cached = appIcons.object(forKey: id as NSString) { return cached }
         guard !isFixture else { return nil }
@@ -2493,7 +2501,7 @@ final class ComputerSessionModel: ObservableObject {
                 let dockSignals = ProcessInfo.processInfo.arguments.contains("-diagnostics-computer-dock")
                     ? ["dock-take-control", "dock-open-recent", "dock-refuse-open", "dock-keyboard", "dock-trackpad", "dock-hold-switcher", "dock-latch-modifier", "dock-open-again", "dock-persistent-trackpad",
                        "dock-switcher-open-1", "dock-switcher-open-2", "dock-switcher-open-3", "dock-switcher-latch", "dock-switcher-latch-2",
-                       "dock-switcher-close", "dock-type-a", "dock-dictate", "dock-dictate-finish", "dock-zoom", "dock-key-escape", "dock-keyboard-hide"] : []
+                       "dock-switcher-close", "dock-type-a", "dock-dictate", "dock-dictate-finish", "dock-zoom", "dock-key-escape", "dock-keyboard-hide", "dock-open-recent"] : []
                 for name in ["background", "foreground", "network-change", "brief-disconnect", "host-restart", "recovery-ready"] + dockSignals {
                     guard !handled.contains(name), DiagnosticSubagentFixture.signalled("computer-" + name) else { continue }
                     handled.insert(name)
@@ -2520,6 +2528,8 @@ final class ComputerSessionModel: ObservableObject {
                     case "dock-zoom":
                         if !Self.zoomSignalUsed { Self.zoomSignalUsed = true; self.magnify(2) }
                     case "dock-latch-modifier": self.toggleModifier("shift")
+                    case "dock-open-recent":
+                        if let app = self.miniDock.recent.first { await self.openDockApp(app) }
                     case "dock-keyboard": self.selectBottomInput(.keyboard)
                     case "dock-trackpad": self.selectBottomInput(.trackpad)
                     case "dock-persistent-trackpad": self.selectBottomInput(.trackpad, persistentTrackpad: true)
@@ -2555,9 +2565,15 @@ final class ComputerSessionModel: ObservableObject {
         } ?? ComputerSource(
             id: "display:1", name: "Main display", kind: "display", width: 1920, height: 1080, scale: 1
         ) : .unknown
-        let control = available ? ComputerControlCapability(
-            available: true, action: "none", reason: "Computer control is disabled on your computer. Run cupola doctor there to check its setup."
-        ) : .unavailable
+        // `-diagnostics-computer-control-unavailable`: a live view whose computer
+        // refuses input, in the host's own sentence for a Mac without Accessibility.
+        let controlBlocked = ProcessInfo.processInfo.arguments.contains("-diagnostics-computer-control-unavailable")
+        let control = !available ? ComputerControlCapability.unavailable : controlBlocked ? ComputerControlCapability(
+            available: false, action: "update-host",
+            reason: "On your Mac, allow Cupola in System Settings → Privacy & Security → Accessibility, then reopen this view."
+        ) : ComputerControlCapability(
+            available: true, action: "none", reason: "Computer control is disabled on your computer. Open Settings → Connections → This computer in Cupola there to check its setup."
+        )
         return ComputerSession(
             id: "fixture-computer-session",
             clientRequestId: "fixture-computer-request",
@@ -2630,45 +2646,45 @@ final class ComputerSessionModel: ObservableObject {
     #endif
 }
 
+/// Signaling for one computer view. It holds no connection of its own: every
+/// request goes out on the model's current one (`computerSignaling`), so the
+/// hourly session renewal and a change of route reach a view that is open.
 private struct AuthenticatedComputerSignalingTransport: ComputerSignalingTransport {
-    let api: PairingAPI
-    let connection: SavedConnection
+    let model: ConnectionModel
+    let hostInstallationID: String
+    let deviceID: String
     let clipboardSubscription: @MainActor @Sendable () -> ComputerClipboardSubscription
     let receiveClipboard: @MainActor @Sendable (ComputerClipboardPollResponse, ComputerClipboardSubscription) -> Void
 
+    private func send<T: Decodable & Sendable>(_ path: String, body: Data? = nil) async throws -> T {
+        try await model.computerSignaling(path, body: body, hostInstallationID: hostInstallationID, deviceID: deviceID)
+    }
+
     func poll(sessionID: String, request: ComputerSignalingPollRequest) async throws -> ComputerSignalingResponse {
         let subscription = await clipboardSubscription()
-        let response: ComputerClipboardPollResponse = try await api.request(
-            "/api/v1/computer/sessions/\(escape(sessionID))/signaling", origin: connection.origin,
-            body: JSONEncoder().encode(ComputerClipboardPollRequest(signaling: request, clipboard: subscription)),
-            credential: connection.credential)
+        let response: ComputerClipboardPollResponse = try await send(
+            "/api/v1/computer/sessions/\(escape(sessionID))/signaling",
+            body: JSONEncoder().encode(ComputerClipboardPollRequest(signaling: request, clipboard: subscription)))
         try Task.checkCancellation()
         await receiveClipboard(response, subscription)
         return response.signaling
     }
 
     func submitAnswer(sessionID: String, request: ComputerSignalingAnswerRequest) async throws -> ComputerSignalingMutationResponse {
-        try await api.request("/api/v1/computer/sessions/\(escape(sessionID))/signaling/answer",
-                              origin: connection.origin,
-                              body: JSONEncoder().encode(request), credential: connection.credential)
+        try await send("/api/v1/computer/sessions/\(escape(sessionID))/signaling/answer", body: JSONEncoder().encode(request))
     }
 
     func sendCandidate(sessionID: String, request: ComputerSignalingCandidateRequest) async throws -> ComputerSignalingMutationResponse {
-        try await api.request("/api/v1/computer/sessions/\(escape(sessionID))/signaling/candidate",
-                              origin: connection.origin,
-                              body: JSONEncoder().encode(request), credential: connection.credential)
+        try await send("/api/v1/computer/sessions/\(escape(sessionID))/signaling/candidate", body: JSONEncoder().encode(request))
     }
 
     func close(sessionID: String, request: ComputerSignalingCloseRequest) async throws -> ComputerSignalingMutationResponse {
-        try await api.request("/api/v1/computer/sessions/\(escape(sessionID))/signaling/close",
-                              origin: connection.origin,
-                              body: JSONEncoder().encode(request), credential: connection.credential)
+        try await send("/api/v1/computer/sessions/\(escape(sessionID))/signaling/close", body: JSONEncoder().encode(request))
     }
 
     func endedReason(sessionID: String, generation: UInt64) async -> String? {
-        guard let session: ComputerSession = try? await api.request(
-            "/api/v1/computer/sessions/\(escape(sessionID))?generation=\(generation)",
-            origin: connection.origin, credential: connection.credential),
+        guard let session: ComputerSession = try? await send(
+            "/api/v1/computer/sessions/\(escape(sessionID))?generation=\(generation)"),
               session.id == sessionID, session.generation == generation,
               [.ended, .failed, .unavailable].contains(session.state) else { return nil }
         return session.failureReason
@@ -2700,6 +2716,35 @@ struct ComputerInstalledApp: Decodable, Identifiable, Equatable, Sendable {
         guard !query.isEmpty else { return apps }
         return apps.filter { $0.name.localizedCaseInsensitiveContains(query) }
     }
+}
+
+/// The `GET /api/v1/computer/dock` answer: the computer's pinned and recently used apps.
+struct ComputerMiniDockContent: Decodable, Equatable, Sendable {
+    struct App: Decodable, Identifiable, Equatable, Sendable {
+        let id: String
+        let name: String
+        let running: Bool
+        var iconURL: String? = nil
+    }
+    let available: Bool
+    let pinned: [App]
+    let recent: [App]
+    static let unavailable = Self(available: false, pinned: [], recent: [])
+
+    #if WONDER_DIAGNOSTICS
+    /// Nine apps on a Mac, so the row scrolls on a phone-width screen.
+    static func fixture(platform: String?) -> Self {
+        let names: [(String, String)] = switch platform {
+        case "windows": [("explorer", "File Explorer"), ("msedge", "Microsoft Edge"), ("notepad", "Notepad"), ("terminal", "Terminal")]
+        case "linux": [("org.gnome.Nautilus.desktop", "Files"), ("firefox.desktop", "Firefox"), ("org.gnome.TextEditor.desktop", "Text Editor"), ("org.gnome.Terminal.desktop", "Terminal")]
+        default: [("com.apple.finder", "Finder"), ("com.apple.Safari", "Safari"), ("com.apple.mail", "Mail"),
+                  ("com.apple.MobileSMS", "Messages"), ("com.apple.Notes", "Notes"), ("com.apple.iCal", "Calendar"),
+                  ("com.apple.Terminal", "Terminal"), ("com.apple.dt.Xcode", "Xcode"), ("com.apple.Preview", "Preview")]
+        }
+        let apps = names.enumerated().map { App(id: $0.element.0, name: $0.element.1, running: $0.offset % 3 != 2) }
+        return Self(available: true, pinned: Array(apps.dropLast(2)), recent: Array(apps.suffix(2)))
+    }
+    #endif
 }
 
 struct ComputerAppLauncherFailure: Error, LocalizedError {
@@ -2741,7 +2786,6 @@ struct ComputerSessionView: View {
     @EnvironmentObject private var library: ConnectionLibrary
     let model: ConnectionModel
     let chat: ChatSummary
-    var onDialogGone: () -> Void = {}
     var agent: ComputerAgentPresence? = nil
     /// Whether you control the computer now; false again when control ends,
     /// fails or the view goes away.
@@ -2760,7 +2804,6 @@ struct ComputerSessionView: View {
         return ComputerConnectionSessionView(model: currentModel, chat: selectedChat, library: library,
                                       sessions: currentModel === model ? toolSessions : nil,
                                       agent: currentModel === model ? agent : nil,
-                                      onDialogGone: onDialogGone,
                                       controlChanged: onControlChanged,
                                       pauseAgent: currentModel === model ? pauseAgent : nil) { saved in
             guard let current = library.saved.connections.first(where: {
@@ -2827,7 +2870,6 @@ private struct ComputerConnectionSessionView: View {
     @ObservedObject var library: ConnectionLibrary
     let agent: ComputerAgentPresence?
     let selectConnection: (SavedConnection) -> Void
-    let onDialogGone: () -> Void
     let controlChanged: (Bool) -> Void
     var pauseAgent: (() -> Void)?
     private let dismiss = ToolDismiss()
@@ -2844,6 +2886,11 @@ private struct ComputerConnectionSessionView: View {
     @Environment(\.companionPane) private var pane
     /// The Duo's system side bar, which takes the place of the navigation bar.
     @State private var verticalBar = false
+    /// The same bar beside the full-screen cover, which is its own presentation.
+    @State private var coverBar = false
+    /// The cover is in the laptop pose, read from a size the keyboard does not change: the keyboard then
+    /// covers the trackpad area instead of shrinking the cover until the fold no longer fits (stacked).
+    @State private var coverLaptop = false
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @AppStorage(ComputerLandscapePreference.padLayoutKey) private var experimentalPadLayout = false
@@ -2861,19 +2908,20 @@ private struct ComputerConnectionSessionView: View {
     @Environment(\.computerRail) private var rail
     @State private var railOwner = UUID()
     private var lendsControlsToRail: Bool {
-        plan.actions == .systemRail && pane != nil && !fullScreen && !sessionModel.isClosed && !sessionModel.dialogGone
+        plan.actions == .systemRail && pane != nil && !fullScreen && !sessionModel.isClosed
     }
 
     private func resolvePlan(size: CGSize, fold: ComputerFoldLayout.Fold?, inCover: Bool) -> ComputerLayoutPlan {
         ComputerLayoutPlan.resolve(.init(
             size: size, hinge: hinge, fold: fold,
-            open: inCover || (!sessionModel.isClosed && !sessionModel.dialogGone),
-            inCover: inCover, systemBar: !inCover && verticalBar, hasPane: !inCover && pane != nil,
+            open: inCover || !sessionModel.isClosed,
+            inCover: inCover, systemBar: inCover ? coverBar : verticalBar, hasPane: !inCover && pane != nil,
             paneOnFold: pane?.onDisplayWithFold == true,
             controlActive: sessionModel.isControlActive, wantsTrackpad: sessionModel.showsTrackpad,
             allowsLandscape: !inCover && !fullScreen,
             compactHeight: verticalSizeClass == .compact, regularWidth: horizontalSizeClass == .regular,
-            padLayoutEnabled: padLayoutEnabled))
+            padLayoutEnabled: padLayoutEnabled, keyboardUp: sessionModel.presentsSystemKeyboard,
+            aspect: ComputerSessionModel.sourceAspectRatio(sessionModel.displaySession)))
     }
     #if WONDER_DIAGNOSTICS
     /// How often the picture's view was built: a pose change must not rebuild it.
@@ -2886,7 +2934,7 @@ private struct ComputerConnectionSessionView: View {
 
     init(model: ConnectionModel, chat: ChatSummary, library: ConnectionLibrary,
          sessions: ToolSessionStore? = nil,
-         agent: ComputerAgentPresence?, onDialogGone: @escaping () -> Void,
+         agent: ComputerAgentPresence?,
          controlChanged: @escaping (Bool) -> Void,
          pauseAgent: (() -> Void)? = nil,
          selectConnection: @escaping (SavedConnection) -> Void) {
@@ -2896,7 +2944,6 @@ private struct ComputerConnectionSessionView: View {
         self.chat = chat
         self.library = library
         self.agent = agent
-        self.onDialogGone = onDialogGone
         self.selectConnection = selectConnection
         // Inside the autoclosure, so a parent update does not build (and discard) a model.
         _sessionModel = StateObject(wrappedValue: sessions?.computer { Self.newSession(model: model, chat: chat) }
@@ -2912,6 +2959,13 @@ private struct ComputerConnectionSessionView: View {
 
     var body: some View {
         viewerLayout
+            .task(id: scenePhase == .active && !model.accessEnded ? presenceHost : nil) {
+                guard scenePhase == .active, !model.accessEnded else { return }
+                while !Task.isCancelled {
+                    await sessionModel.refreshMiniDock()
+                    do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                }
+            }
             .background(theme.computerBackground.ignoresSafeArea())
             .modifier(ComputerBarToolbar(shows: plan.actions == .systemRail && !fullScreen && (pane == nil || rail == nil),
                                          model: sessionModel, agentActive: agent?.isActive == true, close: closeViewer))
@@ -2948,7 +3002,6 @@ private struct ComputerConnectionSessionView: View {
                 ComputerViewerPresence.shared.appeared(host: host)
                 presentHost = host
             }
-            .onChange(of: sessionModel.dialogGone) { _, gone in if gone { onDialogGone() } }
             .onChange(of: hinge) { _, _ in sessionModel.postureChanged() }
             // Opening takes control at once, once per opening; a new picture session rearms it.
             .onChange(of: sessionModel.canTakeControl, initial: true) { _, can in if can { sessionModel.takeControlOnOpen() } }
@@ -2980,12 +3033,14 @@ private struct ComputerConnectionSessionView: View {
                 DiagnosticDriverSurface(surface: .init(priority: 20, state: {
                     ["computer": ["sourceID": sessionModel.session?.source.id ?? "",
                                   "sourceKind": sessionModel.session?.source.kind ?? "",
-                                  "dialogGone": sessionModel.dialogGone,
                                   "hasPicture": sessionModel.receiver.picture.hasFrame,
                                   "sessionBuilds": DiagnosticSessionBuilds.computer,
                                   "controlling": sessionModel.isControlActive,
 
 
+                                  "dockAvailable": sessionModel.miniDock.available,
+                                  "dockPinned": sessionModel.miniDock.pinned.map(\.id),
+                                  "dockRecent": sessionModel.miniDock.recent.map(\.id),
                                   "openedApps": sessionModel.openedAppIDs,
                                   "typedText": sessionModel.fixtureTypedText,
                                   "dictation": sessionModel.dictationController.recording ? "recording" : "idle",
@@ -3005,15 +3060,7 @@ private struct ComputerConnectionSessionView: View {
                                   "clipboardOperations": sessionModel.fixtureClipboardOperations,
                                   "heldModifiers": sessionModel.modifierLatch.keys.sorted()]]
                 }, controls: {
-                    let count = PushNotifications.shared.macDialogs[model.connection?.credential.hostInstallationId ?? ""]?.count ?? 0
                     var controls: [DiagnosticTestDriver.Control] = []
-                    if count > 0 {
-                        controls.append(.init(id: "computer-session-dialogs", label: "Mac dialog waiting",
-                            value: MacDialogNotice.countLabel(count),
-                            enabled: !sessionModel.isClosed && !sessionModel.isLoading
-                                && !sessionModel.isOpeningDialog,
-                            tap: { Task { await sessionModel.showMacDialog() } }))
-                    }
                     // The Duo input canary cannot prove coordinate taps (#387).
                     // Semantic checks invoke the same actions as the visible controls.
                     if let notice = sessionModel.notice, notice.canRetry {
@@ -3030,6 +3077,13 @@ private struct ComputerConnectionSessionView: View {
                     if sessionModel.isControlActive {
                         controls.append(.init(id: "computer-session-done", label: "Give control back",
                             tap: { Task { await sessionModel.done() } }))
+                    }
+                    // The dock's apps, for a semantic tap where native touch is unavailable (the Duo, #387).
+                    if sessionModel.isControlActive, !fullScreen {
+                        for app in sessionModel.miniDock.pinned + sessionModel.miniDock.recent {
+                            controls.append(.init(id: "computer-session-dock-app:" + app.id, label: "Open \(app.name)",
+                                tap: { Task { await sessionModel.openDockApp(app) } }))
+                        }
                     }
                     // In a companion pane the visible Computer pill is its exit.
                     // Elsewhere the viewer owns Close. Both use the native exit.
@@ -3051,7 +3105,8 @@ private struct ComputerConnectionSessionView: View {
             ComputerActionsView(model: sessionModel, vertical: true, agentActive: agentActive)
                 .layoutValue(key: ComputerViewerLayout.SlotKey.self, value: .actions)
         } else {
-            ComputerKeysSlot(model: sessionModel, splitAround: plan.splitKeys, floating: plan.arrangement == .phoneLandscape)
+            ComputerKeysSlot(model: sessionModel, splitAround: plan.splitKeys, showsDock: plan.showsDock,
+                             floating: plan.arrangement == .phoneLandscape)
                 .layoutValue(key: ComputerViewerLayout.SlotKey.self, value: .keys)
             if plan.actions != .systemRail {
                 ComputerActionsView(model: sessionModel, vertical: plan.actions == .column, agentActive: agentActive,
@@ -3073,7 +3128,7 @@ private struct ComputerConnectionSessionView: View {
     @ViewBuilder
     private func viewerPose(in geometry: GeometryProxy) -> some View {
         let live = resolvePlan(size: geometry.size, fold: fold(in: geometry), inCover: false)
-        let open = !sessionModel.isClosed && !sessionModel.dialogGone
+        let open = !sessionModel.isClosed
         // One tree for every pose: a hinge change moves the header and the
         // picture, never rebuilds them (the video view, the hidden keyboard
         // and its IME text, an in-flight drag).
@@ -3131,7 +3186,7 @@ private struct ComputerConnectionSessionView: View {
             spannedFlatDuo = false
             return
         }
-        guard !spannedFlatDuo, !fullScreen, !sessionModel.isClosed, !sessionModel.dialogGone else { return }
+        guard !spannedFlatDuo, !fullScreen, !sessionModel.isClosed else { return }
         spannedFlatDuo = true
         sessionModel.fullScreen = true
     }
@@ -3218,12 +3273,6 @@ private struct ComputerConnectionSessionView: View {
                 selectConnection(saved)
             }
         }
-        let dialogs = MacDialogViewerChip(host: model.connection?.credential.hostInstallationId ?? "",
-                                          enabled: !sessionModel.isClosed && !sessionModel.isLoading
-                                              && !sessionModel.isOpeningDialog) {
-            Task { await sessionModel.showMacDialog() }
-        }
-        .id(model.connection?.credential.hostInstallationId ?? "")
         let windowButtons = HStack(spacing: 0) {
             moreMenu
             if !plan.inCover { CompanionExpandButton(inHeader: true) }
@@ -3241,7 +3290,6 @@ private struct ComputerConnectionSessionView: View {
                         .background(.regularMaterial, in: Capsule())
                 }
             }
-            dialogs
             title.layoutValue(key: ComputerHeaderBarLayout.Title.self, value: true)
             windowButtons
         }
@@ -3394,6 +3442,13 @@ private struct ComputerConnectionSessionView: View {
     }
 
     private var fullScreenViewer: some View {
+        // Its own NavigationStack, so the Duo's system bar beside the cover holds the actions.
+        NavigationStack { // theme-exempt: the cover draws theme.computerBackground
+            coverContent
+        }
+    }
+
+    private var coverContent: some View {
         GeometryReader { geometry in
             let cover = resolvePlan(size: geometry.size, fold: fold(in: geometry), inCover: true)
             let agentActive = agent?.isActive == true
@@ -3418,10 +3473,13 @@ private struct ComputerConnectionSessionView: View {
                     ComputerActionsView(model: sessionModel, vertical: true, agentActive: agentActive)
                         .layoutValue(key: ComputerViewerLayout.SlotKey.self, value: .actions)
                 } else {
-                    ComputerKeysSlot(model: sessionModel, splitAround: cover.splitKeys)
+                    ComputerKeysSlot(model: sessionModel, splitAround: cover.splitKeys, showsDock: cover.showsDock,
+                                     besideBar: cover.actions == .systemRail)
                         .layoutValue(key: ComputerViewerLayout.SlotKey.self, value: .keys)
-                    ComputerActionsView(model: sessionModel, vertical: cover.actions == .column, agentActive: agentActive)
-                        .layoutValue(key: ComputerViewerLayout.SlotKey.self, value: .actions)
+                    if cover.actions != .systemRail {
+                        ComputerActionsView(model: sessionModel, vertical: cover.actions == .column, agentActive: agentActive)
+                            .layoutValue(key: ComputerViewerLayout.SlotKey.self, value: .actions)
+                    }
                     if cover.showsPad {
                         ComputerTrackpadPanel(model: sessionModel)
                             .layoutValue(key: ComputerViewerLayout.SlotKey.self, value: .pad)
@@ -3432,6 +3490,11 @@ private struct ComputerConnectionSessionView: View {
             #if WONDER_DIAGNOSTICS
             .overlay(alignment: .topLeading) { viewportProbe(laptop: cover.arrangement.isLaptop) }
             #endif
+            // The cover's actions as the Duo bar's items; the dock button would close the viewer, so it stays out.
+            .modifier(ComputerBarToolbar(shows: cover.actions == .systemRail, dock: false,
+                                         model: sessionModel, agentActive: agentActive, close: closeViewer))
+            .toolbar(cover.actions == .systemRail ? .visible : .hidden, for: .navigationBar)
+            .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
             .onAppear {
                 sessionModel.releaseHeldInput(.poseChanged)
                 trackpadRoomBeforeFullScreen = sessionModel.trackpadRoom
@@ -3447,6 +3510,18 @@ private struct ComputerConnectionSessionView: View {
                 trackpadRoomBeforeFullScreen = nil
             }
         }
+        .background {
+            GeometryReader { full in
+                Color.clear.onChange(of: resolvePlan(size: full.size, fold: fold(in: full), inCover: true).arrangement.isLaptop,
+                                     initial: true) { _, laptop in coverLaptop = laptop }
+            }
+            .ignoresSafeArea(.keyboard, edges: .bottom)
+        }
+        .ignoresSafeArea(coverLaptop ? .keyboard : [], edges: .bottom)
+        // The visible bar adds a top inset the Duo has nothing under (its status area is in the bar).
+        .ignoresSafeArea(.container, edges: coverBar ? .top : [])
+        .background(theme.computerBackground.ignoresSafeArea())
+        .readsVerticalBar($coverBar)
     }
 
     private func handleLifetimeEnd() async {
@@ -3612,6 +3687,11 @@ struct ComputerLayoutPlan: Equatable {
     var splitKeys: ClosedRange<CGFloat>?
     var offersFullScreen = false
     var inCover = false
+    /// The computer's dock row above the key row. It is always there with the
+    /// keyboard down; while typing it stays only if the picture keeps at least
+    /// `dockKeepsPicture` of the height it would have without the row.
+    var showsDock = true
+    static let dockKeepsPicture: CGFloat = 0.4
 
     struct Input {
         var size: CGSize
@@ -3629,6 +3709,10 @@ struct ComputerLayoutPlan: Equatable {
         var compactHeight = false
         var regularWidth = false
         var padLayoutEnabled = false
+        /// The system keyboard is up (it shortens the window the plan lays out).
+        var keyboardUp = false
+        /// The shared screen's width over its height.
+        var aspect: CGFloat = 16 / 9
     }
 
     static func resolve(_ i: Input) -> Self {
@@ -3656,6 +3740,9 @@ struct ComputerLayoutPlan: Equatable {
         // The half-open Duo keeps its actions in a column at the trailing edge, as the system rail does elsewhere.
         if laptop != nil { plan.actions = .column }
         else if plan.landscape == .pad { plan.actions = .column }
+        // Flat open (the cover spans the hinge) beside the Duo's system bar, the cover's actions are that bar's
+        // items, as the folded conversation's are; a folded cover keeps its row.
+        else if i.inCover && i.systemBar && vertical != nil { plan.actions = .systemRail }
         else if i.inCover { plan.actions = vertical == nil ? .row : .column }
         else if i.systemBar { plan.actions = .systemRail }
         else { plan.actions = .row }
@@ -3667,7 +3754,28 @@ struct ComputerLayoutPlan: Equatable {
         plan.showsPad = i.wantsTrackpad && plan.padRoom && i.controlActive && laptop == nil && i.open && plan.landscape == nil
         plan.anchorsTop = laptop != nil || i.hasPane || plan.showsPad
         plan.offersFullScreen = i.paneOnFold || i.inCover
+        plan.showsDock = !i.keyboardUp || Self.dockFitsWhileTyping(plan, input: i)
         return plan
+    }
+
+    /// While typing: the half-open Duo's lower screen decides for itself (the
+    /// dock goes when it and the key row do not both fit above the keyboard); a
+    /// phone turned sideways floats its rows over the picture, so the row goes;
+    /// elsewhere it stays while the picture keeps enough height.
+    private static func dockFitsWhileTyping(_ plan: Self, input i: Input) -> Bool {
+        switch plan.arrangement {
+        case .laptop: return true
+        case .phoneLandscape: return false
+        case .stacked, .padLandscape: break
+        }
+        let header: CGFloat = 52, keys: CGFloat = 48, actionsRow: CGFloat = 52
+        let chrome = header + keys + (plan.actions == .row ? actionsRow : 0) + (plan.showsPad ? ComputerViewerLayout.minimumPad : 0)
+        let side = (plan.actions == .column ? ComputerViewerLayout.railWidth : 0)
+            + (plan.arrangement == .padLandscape ? ComputerViewerLayout.landscapePadColumnWidth(in: i.size.width) : 0)
+        let fitted = max(0, i.size.width - side) / max(i.aspect, 0.1)
+        let without = min(max(0, i.size.height - chrome), fitted)
+        let with = min(max(0, i.size.height - chrome - ComputerMiniDock.height), fitted)
+        return without > 0 && with >= without * dockKeepsPicture
     }
 }
 
@@ -3858,12 +3966,17 @@ struct ComputerKeyRow: View {
 private struct ComputerKeysSlot: View {
     @ObservedObject var model: ComputerSessionModel
     var splitAround: ClosedRange<CGFloat>?
+    /// The computer's dock as a row right above the key row (the plan hides it while typing when it does not fit).
+    var showsDock = true
     var floating = false
+    /// Beside the Duo's system bar: the row's fill stops at the bar instead of running under it.
+    var besideBar = false
     @Environment(\.wonderTheme) private var theme
 
     var body: some View {
         VStack(spacing: 0) {
             notices
+            if showsDock { ComputerMiniDock(model: model, splitAround: splitAround) }
             ComputerKeyRow(model: model, splitAround: splitAround)
             if model.isControlActive {
                 Color.clear.frame(height: 1)
@@ -3873,12 +3986,24 @@ private struct ComputerKeysSlot: View {
             }
         }
         .font(.body)
-        .background(floating ? AnyShapeStyle(.regularMaterial) : AnyShapeStyle(theme.computerBackground))
+        .background(floating ? AnyShapeStyle(.regularMaterial) : AnyShapeStyle(theme.computerBackground),
+                    ignoresSafeAreaEdges: besideBar ? .vertical : .all)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("computer-session-controls-row")
     }
 
     @ViewBuilder private var notices: some View {
+        // Why this view cannot be controlled, in the computer's words, without a tap.
+        if model.isViewOnly {
+            Text("View only. " + model.viewOnlyReason).font(.caption).foregroundStyle(theme.secondaryText)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 12).padding(.top, 8)
+                // Across a flat Duo the sentence stays left of the hinge, like the key row's first group.
+                .frame(maxWidth: splitAround?.lowerBound)
+                .frame(maxWidth: .infinity, alignment: splitAround == nil ? .center : .leading)
+                .accessibilityIdentifier("computer-session-view-only")
+        }
         if let message = model.controlMessage, model.notice?.canRetry != true {
             Text(message).font(.caption).foregroundStyle(.secondary)
                 .padding(.horizontal, 12).padding(.top, 8)
@@ -3893,6 +4018,117 @@ private struct ComputerKeysSlot: View {
             Text(limitation).font(.caption).foregroundStyle(theme.secondaryText)
                 .padding(.horizontal, 12).padding(.top, 4)
                 .accessibilityIdentifier("computer-session-input-limitation")
+        }
+    }
+}
+
+/// The computer's pinned and recent apps, one horizontally scrolling row right
+/// above the key row in every layout. Tapping an app brings it to the front on
+/// the computer. Across a flat Duo it stays on the screen left of the hinge.
+private struct ComputerMiniDock: View {
+    @ObservedObject var model: ComputerSessionModel
+    var splitAround: ClosedRange<CGFloat>?
+
+    static let height: CGFloat = 44
+
+    var body: some View {
+        if model.miniDock.available {
+            Group {
+                if let splitAround {
+                    HStack(spacing: 0) {
+                        strip.frame(width: max(0, splitAround.lowerBound))
+                        Spacer(minLength: 0)
+                    }
+                } else {
+                    strip
+                }
+            }
+            .frame(height: Self.height)
+            // A scroll view reaches into the safe area; the row must stop at the picture's edge, not run under the Duo's bar.
+            .clipped()
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Pinned and recent apps")
+            .accessibilityIdentifier("computer-session-mini-dock")
+        }
+    }
+
+    /// Centred when every app fits, otherwise scrolling from the leading edge.
+    private var strip: some View {
+        ViewThatFits(in: .horizontal) {
+            apps.frame(maxWidth: .infinity)
+            ScrollView(.horizontal) { apps.padding(.horizontal, 8) }
+                .scrollIndicators(.hidden)
+        }
+    }
+
+    private var apps: some View {
+        HStack(spacing: 2) {
+            ForEach(model.miniDock.pinned) { app in
+                ComputerMiniDockApp(model: model, app: app)
+            }
+            if !model.miniDock.pinned.isEmpty && !model.miniDock.recent.isEmpty {
+                Divider().frame(height: 24).padding(.horizontal, 4)
+                    .accessibilityHidden(true)
+            }
+            ForEach(model.miniDock.recent) { app in
+                ComputerMiniDockApp(model: model, app: app)
+            }
+        }
+    }
+}
+
+private struct ComputerMiniDockApp: View {
+    @ObservedObject var model: ComputerSessionModel
+    let app: ComputerMiniDockContent.App
+    @State private var icon: UIImage?
+    @State private var opening = false
+    @Environment(\.wonderTheme) private var theme
+
+    /// Without the computer's icon, a symbol that suggests the app.
+    private var fallback: String {
+        let name = app.name.lowercased()
+        let symbols: [(String, String)] = [
+            ("terminal", "terminal"), ("safari", "safari"), ("firefox", "globe"), ("edge", "globe"), ("chrome", "globe"),
+            ("finder", "folder"), ("files", "folder"), ("explorer", "folder"), ("mail", "envelope"),
+            ("messages", "message"), ("notes", "note.text"), ("notepad", "note.text"), ("text editor", "doc.text"),
+            ("calendar", "calendar"), ("xcode", "hammer"), ("preview", "photo"), ("music", "music.note")]
+        return symbols.first { name.contains($0.0) }?.1 ?? "app"
+    }
+
+    var body: some View {
+        Button {
+            opening = true
+            Task {
+                await model.openDockApp(app)
+                opening = false
+            }
+        } label: {
+            VStack(spacing: 3) {
+                Group {
+                    if opening { ProgressView().controlSize(.small) }
+                    else if let icon { Image(uiImage: icon).resizable().scaledToFit() }
+                    else { Image(systemName: fallback).font(.system(size: 21)) }
+                }
+                .frame(width: 28, height: 28)
+                Capsule()
+                    .fill(app.running ? theme.computerForeground : .clear)
+                    .frame(width: model.platformKey == "windows" ? 14 : 4, height: 3)
+            }
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(theme.accent)
+        .disabled(!model.isControlActive || opening)
+        .accessibilityLabel("Open \(app.name)")
+        .accessibilityValue(app.running ? "Running" : "Not running")
+        .accessibilityHint("Brings \(app.name) to the front on \(model.hostShortName)")
+        .accessibilityIdentifier("computer-session-dock-app:" + app.id)
+        .task(id: app.iconURL) {
+            // The host advertises icon availability, but all loads use our
+            // authenticated, fixed icon route; no arbitrary URL is followed.
+            if app.iconURL != nil { icon = await model.installedAppIcon(app.id) }
         }
     }
 }
@@ -3947,18 +4183,25 @@ private struct ComputerLaptopDeck: View {
     /// taller than the rest, it covers the pad's lower part instead of dropping the pad.
     private var keyboardOverlap: CGFloat {
         guard let keyboardTop else { return 0 }
-        let controls: CGFloat = 49
+        let controls: CGFloat = 49 + (showsDock && model.miniDock.available ? ComputerMiniDock.height : 0)
         return max(0, min(areaBottom - keyboardTop, areaHeight - controls - ComputerViewerLayout.minimumPad))
+    }
+
+    /// While typing, the dock row stays only if it and the key row both fit
+    /// above the keyboard; otherwise Esc and the switcher keep the room.
+    private var showsDock: Bool {
+        guard let keyboardTop else { return true }
+        return keyboardTop - (areaBottom - areaHeight) >= 49 + ComputerMiniDock.height
     }
 
     var body: some View {
         ViewThatFits(in: .vertical) {
             VStack(spacing: 0) {
-                ComputerKeysSlot(model: model)
+                ComputerKeysSlot(model: model, showsDock: showsDock)
                 ComputerTrackpadSurface(model: model).frame(minHeight: ComputerViewerLayout.minimumPad)
             }
             VStack(spacing: 0) {
-                ComputerKeysSlot(model: model)
+                ComputerKeysSlot(model: model, showsDock: showsDock)
             }
         }
         .padding(.bottom, keyboardOverlap)
@@ -4601,8 +4844,6 @@ struct ComputerControlChip: View {
     var takeControlID = "computer-session-take-control"
     @Environment(\.wonderTheme) private var theme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @State private var showingViewOnlyReason = false
-
     enum Holder { case you, agent, nobody }
 
     private var agentWorking: Bool { agent?.isActive == true || agentActive }
@@ -4610,13 +4851,13 @@ struct ComputerControlChip: View {
     /// The viewport's border: only while the agent is acting; your own control
     /// is shown by the chip, not a frame around the picture.
     static func tint(model: ComputerSessionModel, agent: ComputerAgentPresence?) -> Color? {
-        guard !model.isClosed, !model.dialogGone else { return nil }
+        guard !model.isClosed else { return nil }
         if model.isControlActive || model.isStarting { return nil }
         return agent?.isActing == true && model.controlAvailable ? .purple : nil
     }
 
     var body: some View {
-        if model.isClosed || model.dialogGone {
+        if model.isClosed {
             EmptyView()
         } else if model.isControlActive {
             chip(symbol: "hand.point.up.left.fill", title: "In control", tint: .blue, filled: false) {
@@ -4637,16 +4878,6 @@ struct ComputerControlChip: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Starting control…")
             .accessibilityIdentifier("computer-session-waiting")
-        } else if model.isViewOnly {
-            chip(symbol: "eye", title: "View only", tint: nil, filled: false) { showingViewOnlyReason = true }
-                .popover(isPresented: $showingViewOnlyReason) {
-                    Text(model.viewOnlyReason).font(.callout).padding().frame(width: 280)
-                        .presentationCompactAdaptation(.popover)
-                }
-                .accessibilityLabel("View only")
-                .accessibilityValue(model.viewOnlyReason)
-                .accessibilityHint("Shows why this computer can't be controlled")
-                .accessibilityIdentifier("computer-session-window-view-only")
         } else if model.controlAvailable {
             chip(symbol: agentWorking ? nil : "hand.point.up.left",
                  title: agentWorking ? "\(agent?.name ?? "Agent") is working" : "Take control",
@@ -5138,6 +5369,8 @@ enum ComputerBarItem: Hashable, Identifiable {
 /// the bar (and SDKs before iOS 27.1) get nothing; the actions stay in the view.
 private struct ComputerBarToolbar: ViewModifier {
     let shows: Bool
+    /// The Computer pill that closes the viewer; the full-screen cover leaves it out.
+    var dock = true
     @ObservedObject var model: ComputerSessionModel
     let agentActive: Bool
     let close: () -> Void
@@ -5150,10 +5383,12 @@ private struct ComputerBarToolbar: ViewModifier {
                     ToolbarItem(id: "computer-rail", placement: .topBarTrailing) {
                         DuoRailControls(selection: ComposerPill.computer.id) {
                             VStack(spacing: DuoRailLayout.spacing) {
-                                ComputerDock(isPresented: true, open: close)
-                                    .environment(\.composerPillsInBar, true)
-                                    .id(ComposerPill.computer.id)
-                                if !model.isClosed, !model.dialogGone {
+                                if dock {
+                                    ComputerDock(isPresented: true, open: close)
+                                        .environment(\.composerPillsInBar, true)
+                                        .id(ComposerPill.computer.id)
+                                }
+                                if !model.isClosed {
                                     ComputerRailButtons(model: model, agentActive: agentActive)
                                 }
                             }

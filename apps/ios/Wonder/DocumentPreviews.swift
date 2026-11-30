@@ -49,12 +49,11 @@ struct PreviewDeck: View {
                             else if selected.mimeType == "text/html", let html = prepared?.text {
                                 Button("Open visual view", systemImage: "doc.richtext") { visualPage = html }
                                     .frame(minHeight: 44)
-                                    .accessibilityHint("Shows the page full screen as text, tables and charts.")
+                                    .accessibilityHint("Opens the page full screen with its scripts running offline.")
                                     .accessibilityIdentifier("html-file-visual")
                                 ConstrainedHTML(html: html).frame(minHeight: 550)
                             }
-                            // A native visual and an SVG draw from their own verified download.
-                            else if selected.mimeType?.lowercased() == ConversationFile.wonderUIType { PublishedPageView(model: model, chat: chat, file: selected) }
+                            // An SVG draws from its own verified download.
                             else if selected.mimeType?.lowercased() == "image/svg+xml" { InlineSVGPreview(model: model, chat: chat, file: selected) }
                             else if selected.mimeType?.hasPrefix("text/") == true, let text = prepared?.text {
                                 if prepared?.truncated == true {
@@ -114,7 +113,7 @@ struct PreviewDeck: View {
             }
             .sheet(isPresented: Binding(get: { visualPage != nil }, set: { if !$0 { visualPage = nil } })) {
                 if let visualPage {
-                    ExpandedMessageSheet(title: selected?.name ?? "Page", content: .page(visualPage, fence: false))
+                    ExpandedMessageSheet(title: selected?.name ?? "Page", source: visualPage, fence: false)
                 }
             }
             .fullScreenCover(item: $photoFile) { file in
@@ -901,15 +900,22 @@ struct HTMLArtifactTheme: Equatable {
     """
 }
 
-/// Inline frames fit their contents up to a phone-sized preview; long pages
-/// scroll inside that frame and Expand opens the same original HTML full screen.
+/// Inline frames fit the page (T3's `htmlRenderFrameHeight`, up to 20,000 pt), so
+/// a vertical drag over the page scrolls the chat; Expand opens the same original
+/// HTML full screen.
 struct HTMLArtifactView: View {
     let html: String
     var inline = false
     @Environment(\.wonderTheme) private var theme
     @Environment(\.wonderTypography) private var fonts
     @ScaledMetric(relativeTo: .body) private var textScale = 1.0
-    @State private var height: CGFloat = 80
+    @State private var height: CGFloat
+
+    /// `initialHeight`: the frame before the page measures itself (T3's `height`).
+    init(html: String, inline: Bool = false, initialHeight: CGFloat = 80) {
+        self.html = html; self.inline = inline
+        _height = State(initialValue: min(2_000, max(80, initialHeight)))
+    }
     @State private var loaded = false
     @State private var failure = false
     @State private var retry = 0
@@ -929,16 +935,18 @@ struct HTMLArtifactView: View {
     }
 
     @ViewBuilder private var browser: some View {
-        let view = HTMLArtifactWebView(html: html, theme: HTMLArtifactTheme(theme: theme, fonts: fonts, textScale: textScale, overPhoto: !inline),
-            onHeight: { height = min(20_000, max(1, $0)) }, onLoad: { loaded = true }, onFailure: { failure = true })
+        let view = HTMLArtifactWebView(html: html, scrolls: !inline, theme: HTMLArtifactTheme(theme: theme, fonts: fonts, textScale: textScale, overPhoto: !inline),
+            onHeight: { height = min(20_000, max(80, $0)) }, onLoad: { loaded = true }, onFailure: { failure = true })
             .id(retry)
-        if inline { view.frame(height: min(600, height)) }
+        if inline { view.frame(height: height) }
         else { view.frame(maxWidth: .infinity, maxHeight: .infinity) }
     }
 }
 
 struct HTMLArtifactWebView: UIViewRepresentable {
     let html: String
+    /// Off for an inline page: its frame fits it and the chat takes vertical drags.
+    var scrolls = true
     let theme: HTMLArtifactTheme
     var onHeight: @MainActor (CGFloat) -> Void = { _ in }
     var onLoad: @MainActor () -> Void = {}
@@ -957,6 +965,10 @@ struct HTMLArtifactWebView: UIViewRepresentable {
             self.view = view
             onHeight = value.onHeight; onLoad = value.onLoad; onFailure = value.onFailure
             view.overrideUserInterfaceStyle = value.theme.appearance == "dark" ? .dark : .light
+            // Inline, the frame fits the page: no vertical bounce, so a vertical drag
+            // reaches the chat while sideways overflow still scrolls.
+            view.scrollView.bounces = value.scrolls
+            view.scrollView.alwaysBounceVertical = false
             guard html != value.html else {
                 if theme != value.theme {
                     theme = value.theme
@@ -975,7 +987,7 @@ struct HTMLArtifactWebView: UIViewRepresentable {
                 do {
                     let rules = try await HTMLArtifactSandbox.rules()
                     guard !Task.isCancelled, let self, let view else { return }
-                    guard value.html.utf8.count <= HTMLVisualPage.Limits.inputBytes else { self.onFailure(); return }
+                    guard value.html.utf8.count <= HTMLPage.inputBytes else { self.onFailure(); return }
                     // Compile before loading: a blocker failure must never allow a page to run.
                     controller.add(rules)
                     // Prefix is parsed before any author script or resource. Additional

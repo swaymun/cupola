@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Download the pinned Rust host release (release.json) and print the archive's path.
+
+  tests/fixtures/rust-host/fetch-release linux-x86_64            the archive, checksum verified
+  tests/fixtures/rust-host/fetch-release macos-aarch64 --unpack  unpacked beside it; prints the folder
+  tests/fixtures/rust-host/fetch-release --version               the pinned version
+
+The archive is kept in $CUPOLA_RUST_RELEASE_CACHE (default ~/.cache/cupola-rust-release) and reused
+when its SHA-256 still matches. A download whose SHA-256 differs is deleted and the command fails.
+Nothing in the archive is run here.
+"""
+import hashlib
+import json
+import os
+import shutil
+import sys
+import tarfile
+import urllib.request
+import zipfile
+from pathlib import Path
+
+PIN = json.loads((Path(__file__).resolve().parent / 'release.json').read_text())
+
+
+def sha256(path):
+    digest = hashlib.sha256()
+    with path.open('rb') as file:
+        for chunk in iter(lambda: file.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def fetch(platform):
+    artifact = PIN['artifacts'].get(platform)
+    if artifact is None:
+        raise SystemExit(f"fetch-release: no {platform} artifact; release.json has {', '.join(PIN['artifacts'])}")
+    cache = Path(os.environ.get('CUPOLA_RUST_RELEASE_CACHE') or Path.home() / '.cache/cupola-rust-release') / PIN['version']
+    cache.mkdir(parents=True, exist_ok=True)
+    archive = cache / artifact['file']
+    if archive.is_file() and sha256(archive) == artifact['sha256']:
+        return archive
+    url = f"{PIN['feed']}/{artifact['file']}"
+    partial = archive.with_name(archive.name + '.partial')
+    with urllib.request.urlopen(url, timeout=120) as response, partial.open('wb') as out:
+        shutil.copyfileobj(response, out, 1024 * 1024)
+    found = sha256(partial)
+    if found != artifact['sha256']:
+        partial.unlink()
+        raise SystemExit(f"fetch-release: {url} has SHA-256 {found}, release.json pins {artifact['sha256']}; nothing kept")
+    partial.replace(archive)
+    return archive
+
+
+def unpack(archive):
+    target = archive.with_name(archive.name + '.unpacked')
+    if target.is_dir():
+        return target
+    partial = archive.with_name(archive.name + '.unpacking')
+    shutil.rmtree(partial, ignore_errors=True)
+    if archive.name.endswith('.zip'):
+        if sys.platform == 'darwin':  # ditto keeps the app's symlinks, modes and signature
+            import subprocess
+            subprocess.run(['/usr/bin/ditto', '-x', '-k', str(archive), str(partial)], check=True)
+        else:
+            with zipfile.ZipFile(archive) as bundle:
+                bundle.extractall(partial)
+    else:
+        with tarfile.open(archive) as bundle:
+            bundle.extractall(partial, filter='data')
+    partial.replace(target)
+    return target
+
+
+def main(argv):
+    if argv == ['--version']:
+        print(PIN['version'])
+        return
+    names = [arg for arg in argv if not arg.startswith('--')]
+    flags = [arg for arg in argv if arg.startswith('--')]
+    if len(names) != 1 or any(flag != '--unpack' for flag in flags):
+        raise SystemExit(__doc__.strip())
+    archive = fetch(names[0])
+    print(unpack(archive) if flags else archive)
+
+
+if __name__ == '__main__':
+    main(sys.argv[1:])

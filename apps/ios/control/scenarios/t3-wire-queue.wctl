@@ -1,0 +1,76 @@
+# On a computer that serves T3, a running chat's waiting messages (T3's queued runs) list in the queue dock in T3's order and stay out of the conversation; a message sent during the turn joins the end of the queue (queue_after_active); Edit, Move earlier, Remove and Send now go out as T3's queue commands and the dock follows what T3 applied. A reply that finishes in another chat raises an in-app banner, and the pending-request list is complete once the chat list is read. Scripted T3 server only, no model
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,running-turn,queue --arg=-diagnostics-in-app-banner-seconds --arg=60
+assert --path t3wire.attentionLanded --equals true --timeout 20
+assert --path t3wire.pendingRequests --equals '[]'
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-thread:claude:thread:fixture:queue --timeout 20
+tap --id project-thread:claude:thread:fixture:queue
+wait --id "queued-message:run:thread:fixture:queue:q1" --timeout 15
+wait --id "queued-message:run:thread:fixture:queue:q2" --timeout 5
+driver on
+assert --path t3wire.open.thread:fixture:queue.queue --equals '["Then add a test for the empty state.","Also update the changelog."]' --timeout 10
+assert --path t3wire.open.thread:fixture:queue.turnStatus --equals '"inProgress"'
+driver off
+shot t3-queue-dock
+
+# A message sent while the turn runs joins the end of the queue.
+tap --id message-draft --type TextArea
+type "And the screenshots."
+tap --id send-message
+driver on
+assert --path t3wire.open.thread:fixture:queue.queue --equals '["Then add a test for the empty state.","Also update the changelog.","And the screenshots."]' --timeout 15
+assert --path t3wire.dispatched --equals '["And the screenshots."]'
+assert --path t3wire.chatRouteRequests --equals '[]'
+driver off
+
+# Edit the second message.
+tap --id "queued-message-menu:run:thread:fixture:queue:q2"
+wait --label "Move earlier" --timeout 5
+wait --label "Move later" --timeout 5
+shot t3-queue-menu
+tap --label "Edit"
+wait --id queued-message-draft --timeout 10
+tap --id queued-message-draft
+keys e3:down,04,e3:up
+type "Also update the changelog and the README."
+tap --label "Save"
+wait --id queued-message-draft --gone --timeout 15
+driver on
+assert --path t3wire.open.thread:fixture:queue.queue --equals '["Then add a test for the empty state.","Also update the changelog and the README.","And the screenshots."]' --timeout 15
+driver off
+
+# Move it earlier: T3 puts it first.
+tap --id "queued-message-menu:run:thread:fixture:queue:q2"
+tap --label "Move earlier"
+driver on
+assert --path t3wire.open.thread:fixture:queue.queue --equals '["Also update the changelog and the README.","Then add a test for the empty state.","And the screenshots."]' --timeout 15
+driver off
+shot t3-queue-moved
+
+# Remove the other one: it leaves the dock and does not show in the conversation.
+tap --id "queued-message-menu:run:thread:fixture:queue:q1"
+tap --label "Remove"
+wait --id "queued-message:run:thread:fixture:queue:q1" --gone --timeout 15
+wait --contains "Then add a test for the empty state." --gone --timeout 5
+
+# Send now: the first message joins the running turn.
+tap --id "queued-message-menu:run:thread:fixture:queue:q2"
+tap --label "Send now"
+driver on
+assert --path t3wire.open.thread:fixture:queue.queue --equals '["And the screenshots."]' --timeout 15
+assert --path t3wire.queueCommands --equals '["queued-run.edit run:thread:fixture:queue:q2","queued-run.reorder run:thread:fixture:queue:q2 before run:thread:fixture:queue:q1","queued-run.cancel run:thread:fixture:queue:q1","queued-message.promote-to-steer run:thread:fixture:queue:q2"]'
+driver off
+wait --id "queued-message:run:thread:fixture:queue:q2" --gone --timeout 10
+wait --contains "Also update the changelog and the README." --timeout 10
+shot t3-queue-steered
+
+# Another chat's reply finishes: a banner, from T3's chat list.
+driver on
+signal t3-finish-turn
+assert --path t3wire.alerts --equals '[{"chat":"thread:fixture:running","kind":"finished"}]' --timeout 15
+driver off
+wait --id in-app-banner --contains "Dark mode is in Settings › Appearance." --timeout 10
+shot t3-queue-banner

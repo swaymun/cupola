@@ -1,0 +1,20 @@
+{
+  "group": "t3-socket",
+  "ported": false,
+  "owns": "T3 Code's own protocol inside the sealed channel: `t3.open`, `t3.send` and `t3.close`, the `t3.frame` and `t3.closed` notifications, the per-device-kind allow-list and the signed approval",
+  "rpcMethods": [
+    "t3.open",
+    "t3.send",
+    "t3.close"
+  ],
+  "httpRoutes": [],
+  "rust": [],
+  "rustLines": 0,
+  "oracle": "tests/oracle/t3-socket",
+  "existingOracles": [
+    "tests/fixtures/t3-socket"
+  ],
+  "docs": [
+    "docs/protocol/RPC.md#t3-socket"
+  ]
+}

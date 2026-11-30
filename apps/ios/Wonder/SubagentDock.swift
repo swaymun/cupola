@@ -11,12 +11,13 @@ struct ComposerStatusPill: ViewModifier {
     @Environment(\.wonderTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.composerPillsInBar) private var inBar
+    @Environment(\.duoRailTileSide) private var tileSide
     func body(content: Content) -> some View {
         if inBar {
             content
                 .font(.system(size: 20, weight: .medium))
                 .foregroundStyle(isActive ? theme.accent : theme.text)
-                .frame(width: DuoRailLayout.buttonSide, height: DuoRailLayout.buttonSide)
+                .frame(width: tileSide, height: tileSide)
                 .clipped()
                 .background(isActive ? theme.accent.opacity(0.14) : theme.surface,
                             in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -58,12 +59,39 @@ struct ComposerStatusPill: ViewModifier {
 enum DuoRailLayout {
     static let buttonSide: CGFloat = 44
     static let spacing: CGFloat = 6
-    /// Keyboard up: rows that fit between the rail's resting top and the keyboard's top.
-    /// Unknown geometry (the rail attached after the keyboard) takes the smallest useful rail.
+    /// The vertical bar ends this far above the keyboard. Measured on the unfolded Duo simulator: a 194 pt
+    /// rail from y 191 (ending 20 pt above the keyboard at 405) went to the overflow button, whose own
+    /// 44 pt slot ends at 379; so 6 pt of spacing alone let a fourth row in that the bar cannot place.
+    static let keyboardClearance: CGFloat = 30
+    /// The rail's top below the Chats button's bottom (measured 22 pt folded and unfolded).
+    static let belowChats: CGFloat = 22
+    /// One smaller tile for a bar with less than a full row left: folded with Terminal, its key rows
+    /// leave room for UIKit's 38 pt More button but not a 44 pt tile with the bar's padding (measured).
+    static let compactSide: CGFloat = 34
+    /// Keyboard up: rows that fit between the rail's resting top and the bar's end above the keyboard;
+    /// 0 when not even one does, or the top is unknown (the rail attached after the keyboard with no
+    /// Chats above it): the rail is then one compact tile, which can be placed and then measured.
     static func keyboardRows(railTop: CGFloat?, keyboardTop: CGFloat, spacing: CGFloat = DuoRailLayout.spacing) -> Int {
-        guard let railTop else { return 2 }
-        let room = keyboardTop - railTop - spacing
-        return min(4, max(1, Int((room + spacing) / (buttonSide + spacing))))
+        guard let railTop else { return 0 }
+        let room = keyboardTop - railTop - keyboardClearance
+        return min(4, max(0, Int((room + spacing) / (buttonSide + spacing))))
+    }
+
+    /// The window the bar is in: its height and top safe-area inset, both on screen.
+    struct BarWindow: Equatable {
+        let height: CGFloat
+        let safeTop: CGFloat
+    }
+
+    /// The keyboard as the shell sees it. Folding with the keyboard up can deliver the old display's keyboard hide
+    /// after the new keyboard's show (measured, KEYBOARD-RAIL-FLAKE: 304 pt at y 374, then none 30 ms later, while
+    /// the shell stayed 350 pt tall), and the rail then asked for four rows where two fit: UIKit slid it over Chats
+    /// or moved it into the overflow button. A shell shortened by more than its safe-area insets can account for
+    /// (no keyboard: 58 pt; the shortest keyboard: 227 pt) is under a keyboard whose top is the shell's bottom.
+    static func keyboard(height: CGFloat, top: CGFloat, shell: CGSize?, bar: BarWindow?) -> (height: CGFloat, top: CGFloat) {
+        guard height < 120, let shell, let bar, shell.height > 0, bar.height - shell.height > 200 else { return (height, top) }
+        let shellBottom = bar.safeTop + shell.height
+        return (bar.height - shellBottom, shellBottom)
     }
 
     static func height(content: CGFloat, window: CGSize?, keyboard: CGFloat, keyboardRows: Int? = nil,
@@ -92,10 +120,24 @@ struct DuoRailControls<Content: View>: View {
     }
     @Environment(\.shellWindowSize) private var window
     @State private var contentHeight: CGFloat = 44
-    @State private var keyboardHeight: CGFloat = 0
-    @State private var keyboardTop: CGFloat = 0
+    /// App-lifetime, so a rail item hosted afresh while the keyboard is already up (a fold, an unfold,
+    /// a new `barEpoch`, a new chat) starts from the keyboard that is showing instead of none.
+    @ObservedObject private var keyboard = RailKeyboard.shared
     /// Where the rail starts with no keyboard: UIKit slides a too-tall item up over the buttons above it.
+    /// Dropped when the window changes (a fold or an unfold), so it is not carried to the other posture.
     @State private var restingTop: CGFloat?
+    /// The bottom of the bar's leading item above the rail (Chats) on screen, read on each rail layout.
+    /// The rail starts `DuoRailLayout.belowChats` under it; unlike the rail's own top it does not move when
+    /// UIKit slides a too-tall rail up, and it is right for the posture the bar is in now.
+    @State private var leadingBottom: CGFloat?
+    /// Set in the background: its snapshot layouts place the rail with no Chats above it (measured y 191 folded,
+    /// where it rests at 241), and a top latched there asked for a row too many on return, which UIKit moved into
+    /// the overflow button (rail-stuck-keyboard-duo). Cleared on the next activation, which measures afresh.
+    @State private var wasInBackground = false
+    /// Bumped to make the sizing view report its top again even when it has not moved.
+    @State private var measureEpoch = 0
+    /// Reported by the sizing view, for `DuoRailLayout.keyboard`.
+    @State private var barWindow: DuoRailLayout.BarWindow?
 
     private struct ReadingTarget: Hashable {
         let selection: String?
@@ -103,13 +145,18 @@ struct DuoRailControls<Content: View>: View {
     }
 
     var body: some View {
-        let height = DuoRailLayout.height(
-            content: contentHeight, window: window, keyboard: keyboardHeight,
-            keyboardRows: DuoRailLayout.keyboardRows(railTop: restingTop, keyboardTop: keyboardTop, spacing: spacing),
+        let shown = DuoRailLayout.keyboard(height: keyboard.height, top: keyboard.top, shell: window, bar: barWindow)
+        let rows = DuoRailLayout.keyboardRows(
+            railTop: leadingBottom.map { $0 + DuoRailLayout.belowChats } ?? restingTop,
+            keyboardTop: shown.top, spacing: spacing)
+        let compact = shown.height >= 120 && rows == 0
+        let height = compact ? DuoRailLayout.compactSide : DuoRailLayout.height(
+            content: contentHeight, window: window, keyboard: shown.height, keyboardRows: max(1, rows),
             spacing: spacing)
         ScrollViewReader { proxy in
             ScrollView(.vertical) {
                 content()
+                    .environment(\.duoRailTileSide, compact ? DuoRailLayout.compactSide : DuoRailLayout.buttonSide)
                     .fixedSize(horizontal: false, vertical: true)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
             }
@@ -128,24 +175,152 @@ struct DuoRailControls<Content: View>: View {
         }
         .background(alignment: .top) {
             // A toolbar item's SwiftUI global frame is its own host's; the screen's is real and matches the keyboard frame.
-            RailToolbarSizing(size: CGSize(width: 64, height: height)) { top in
-                if keyboardHeight < 120, restingTop != top { restingTop = top }
-            } reportKeyboard: { height, top in
-                // A rail built while the keyboard is already up (a fold, an unfold or a new chat with the
-                // keyboard open) never saw keyboardWillShow, so it took full rows, and UIKit slid it up
-                // over the Chats button. Seed from the window's own keyboard guide; show/hide notifications
-                // keep it current afterwards.
-                if keyboardHeight < 120, height >= 120 { keyboardHeight = height; keyboardTop = top }
+            RailToolbarSizing(size: CGSize(width: 64, height: height), epoch: measureEpoch) { top, leading, bar in
+                if barWindow != bar { barWindow = bar }
+                // With the keyboard up a too-tall item is slid up, so its top is kept from before the keyboard;
+                // a placed compact tile cannot be slid up, so its top seeds an unknown one.
+                if shown.height < 120 ? restingTop != top : compact && restingTop == nil { restingTop = top }
+                if leadingBottom != leading { leadingBottom = leading }
             }
                 .frame(width: 0, height: 0).accessibilityHidden(true)
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
-            let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
-            keyboardHeight = frame?.height ?? 0
-            keyboardTop = frame?.minY ?? 0
+        .onChange(of: window) {
+            restingTop = nil
+            leadingBottom = nil
+            DuoRailRehost.shared.watch()
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardHeight = 0 }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in keyboardHeight = 0 }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            wasInBackground = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIScene.didActivateNotification)) { _ in
+            guard wasInBackground else { return }
+            wasInBackground = false
+            restingTop = nil
+            leadingBottom = nil
+            measureEpoch += 1
+        }
+        #if WONDER_DIAGNOSTICS
+        .onChange(of: "reported=\(Int(keyboard.height)) keyboardHeight=\(Int(shown.height)) keyboardTop=\(Int(shown.top)) restingTop=\(restingTop.map { "\(Int($0))" } ?? "nil") content=\(Int(contentHeight)) height=\(Int(height))", initial: true) { _, line in
+            DuoShellTrail.note("railControls \(line)")
+        }
+        .onAppear { DuoShellTrail.note("railControls appear") }
+        .onDisappear { DuoShellTrail.note("railControls disappear") }
+        #endif
+    }
+}
+
+/// The software keyboard's frame in screen coordinates, from its show, change and hide notifications,
+/// for the whole app run. A rail item reads it when it is created: UIKit sends no `keyboardWillShow`
+/// for a keyboard that is already up, and the window's keyboard layout guide reads a zero rect there
+/// (measured, RAIL-REFRESH), so a rail hosted afresh took every row and UIKit moved it into the bar's
+/// overflow button. The shell's vertical-bar reader starts it at launch.
+@MainActor final class RailKeyboard: ObservableObject {
+    static let shared = RailKeyboard()
+    @Published private(set) var height: CGFloat = 0
+    @Published private(set) var top: CGFloat = 0
+    private var observers: [NSObjectProtocol] = []
+
+    private init() {
+        let center = NotificationCenter.default
+        for name in [UIResponder.keyboardWillShowNotification, UIResponder.keyboardWillChangeFrameNotification] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { note in
+                let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+                MainActor.assumeIsolated { RailKeyboard.shared.update(frame) }
+            })
+        }
+        for name in [UIResponder.keyboardWillHideNotification, UIApplication.didEnterBackgroundNotification] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { RailKeyboard.shared.update(nil) }
+            })
+        }
+    }
+
+    /// A frame that ends off the bottom of its screen (a hide animated as a frame change) counts as none.
+    private func update(_ frame: CGRect?) {
+        let screen = UIScreen.main.bounds.height
+        let visible = frame.map { max(0, min($0.height, screen - $0.minY)) } ?? 0
+        let newTop = visible > 0 ? frame?.minY ?? 0 : 0
+        guard height != visible || top != newTop else { return }
+        if height != visible { height = visible }
+        if top != newTop { top = newTop }
+        DuoRailRehost.shared.watch()
+    }
+}
+
+/// Asks the shell for a new `barEpoch` when a rail item was moved into the bar's overflow button, so the
+/// rail is hosted afresh at its current (shorter) size. At most one request per second: the item a rehost
+/// replaces leaves the window too and asks again, which this drops; `watch` catches an item still stranded.
+@MainActor final class DuoRailRehost: ObservableObject {
+    static let shared = DuoRailRehost()
+    @Published private(set) var requests = 0
+    private var last = Date.distantPast
+    private var check: Task<Void, Never>?
+    private var watchRehosts: [Date] = []
+
+    /// False when dropped (another request within the second).
+    @discardableResult func request(_ reason: String) -> Bool {
+        guard Date().timeIntervalSince(last) > 1 else { return false }
+        last = Date()
+        #if WONDER_DIAGNOSTICS
+        DuoShellTrail.note("railRehost request \(reason)")
+        #endif
+        // Published after the current update, never from inside it.
+        Task { @MainActor in self.requests += 1 }
+        return true
+    }
+
+    /// Looks at the bar again once UIKit has placed it after a change that can resize the bar or the rail (the
+    /// keyboard, a fold or unfold, a new rail size). Two cases leave the rail in the overflow button otherwise: an
+    /// item hosted afresh while the keyboard came or went that UIKit put there before it was ever placed (it never
+    /// had a window, so it cannot report itself), and an item whose own request fell in another one's second.
+    /// An item whose host is off the window of a visible bar is hosted afresh; at most three such rehosts in 10 s,
+    /// so an item UIKit keeps out of the bar does not rebuild it forever.
+    func watch() {
+        check?.cancel()
+        check = Task { @MainActor [weak self] in
+            for delay in [800, 1500] {
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+                let stranded = Self.strandedFrontItems()
+                guard let self, !stranded.isEmpty else { continue }
+                let now = Date()
+                self.watchRehosts.removeAll { now.timeIntervalSince($0) > 10 }
+                #if WONDER_DIAGNOSTICS
+                DuoShellTrail.note("railRehost watch stranded=\(stranded.joined(separator: ",")) recent=\(self.watchRehosts.count)")
+                #endif
+                guard self.watchRehosts.count < 3 else { return }
+                // Inside another request's second: look again at the next check.
+                guard self.request("stranded") else { continue }
+                self.watchRehosts.append(now)
+                return
+            }
+        }
+    }
+
+    /// Bar items whose hosts are off the window, in an active scene's bars that are on screen and not under a
+    /// presentation. Under a folded tool's cover the conversation's items stay off the window, and a rehost
+    /// cannot bring them back (measured, KEYBOARD-RAIL-FLAKE: Terminal cover, three rehosts in a row).
+    /// One entry (the owner's type) per stranded item.
+    private static func strandedFrontItems() -> [String] {
+        var owners: [String] = []
+        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+        where scene.activationState == .foregroundActive {
+            var queue = scene.windows.compactMap(\.rootViewController)
+            var visited = Set<ObjectIdentifier>()
+            while !queue.isEmpty, visited.count < 200 {
+                let owner = queue.removeFirst()
+                guard visited.insert(ObjectIdentifier(owner)).inserted else { continue }
+                queue += owner.children
+                if let presented = owner.presentedViewController { queue.append(presented) }
+                guard sequence(first: owner, next: \.parent).allSatisfy({ $0.presentedViewController == nil }),
+                      owner.viewIfLoaded?.window != nil,
+                      owner.navigationController?.isNavigationBarHidden != true else { continue }
+                let navigation = owner.navigationItem
+                let groups = navigation.leadingItemGroups + navigation.centerItemGroups + navigation.trailingItemGroups
+                let stranded = groups.flatMap(\.barButtonItems).compactMap(\.customView).filter { $0.window == nil }
+                owners += stranded.map { _ in String(describing: type(of: owner)).prefix(40).description }
+            }
+        }
+        return owners
     }
 }
 
@@ -153,12 +328,12 @@ struct DuoRailControls<Content: View>: View {
 /// size. Revalidate that same item's layout after a bounded viewport change.
 private struct RailToolbarSizing: UIViewRepresentable {
     let size: CGSize
-    let reportTop: (CGFloat) -> Void
-    let reportKeyboard: (CGFloat, CGFloat) -> Void
+    var epoch = 0
+    let reportTop: (CGFloat, CGFloat?, DuoRailLayout.BarWindow) -> Void
     func makeUIView(context: Context) -> SizingView { SizingView() }
     func updateUIView(_ view: SizingView, context: Context) {
         view.reportTop = reportTop
-        view.reportKeyboard = reportKeyboard
+        view.remeasure(epoch)
         view.request(size)
     }
     static func dismantleUIView(_ view: SizingView, coordinator: ()) { view.pending?.cancel() }
@@ -167,43 +342,97 @@ private struct RailToolbarSizing: UIViewRepresentable {
         var pending: Task<Void, Never>?
         private var desired = CGSize.zero
         private var applied: CGSize?
+        /// The bar item's custom view, found on the last apply.
+        private weak var itemHost: UIView?
+        /// The size re-applied because the item host kept another height; at most once per size.
+        private var reapplied: CGSize?
         override init(frame: CGRect) {
             super.init(frame: frame)
             isUserInteractionEnabled = false
             isAccessibilityElement = false
         }
         required init?(coder: NSCoder) { nil }
-        var reportTop: ((CGFloat) -> Void)?
-        var reportKeyboard: ((CGFloat, CGFloat) -> Void)?
-        private var reportedTop: CGFloat?
-        private var reportedKeyboard: CGFloat?
-        func request(_ size: CGSize) { desired = size; schedule(); announceTop() }
-        override func didMoveToWindow() { super.didMoveToWindow(); applied = nil; schedule(); announceTop() }
+        var reportTop: ((CGFloat, CGFloat?, DuoRailLayout.BarWindow) -> Void)?
+        private var reported: (top: CGFloat, leading: CGFloat?, bar: DuoRailLayout.BarWindow)?
+        private var epoch = 0
+        func request(_ size: CGSize) {
+            if size != desired {
+                reapplied = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.verifyHost() }
+            }
+            desired = size; schedule(); announceTop()
+        }
+        /// A size that flips away and back within a few frames (the keyboard during a fold: 94, 44, 234, 34, 94 pt
+        /// in 250 ms) can leave UIKit holding an intermediate one while `applied` already equals the request:
+        /// the item host stayed 44 pt under a 94 pt rail, which overlapped Chats (measured, KEYBOARD-RAIL-FLAKE).
+        /// Apply the size again when the placed host's height differs from it.
+        private func verifyHost() {
+            guard window != nil, pending == nil, applied == desired, reapplied != desired,
+                  let host = itemHost, host.window != nil, abs(host.bounds.height - desired.height) > 1 else { return }
+            #if WONDER_DIAGNOSTICS
+            DuoShellTrail.note("railSizing reapply host=\(Int(host.bounds.height)) desired=\(Int(desired.height))")
+            #endif
+            reapplied = desired
+            applied = nil
+            schedule()
+        }
+        /// A new epoch forgets the last report, so the same top is reported to a rail that dropped it.
+        func remeasure(_ next: Int) {
+            guard next != epoch else { return }
+            epoch = next
+            reported = nil
+        }
+        /// Set once the rail has been placed in a window. Afterwards, a new size while it has no window means
+        /// UIKit moved the item into the bar's overflow button: it does not bring an item back from there once
+        /// it is short enough again (measured, RAIL-REFRESH), so the shell hosts the item afresh.
+        private var wasPlaced = false
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            #if WONDER_DIAGNOSTICS
+            DuoShellTrail.note("railSizing window=\(window != nil) wasPlaced=\(wasPlaced) desired=\(Int(desired.height))")
+            #endif
+            if window != nil { wasPlaced = true }
+            applied = nil; schedule(); announceTop()
+            DuoRailRehost.shared.watch()
+        }
         override func layoutSubviews() { super.layoutSubviews(); schedule(); announceTop() }
         /// Where the rail starts on the screen (the keyboard's coordinate space), after layout (never from inside it).
         private func announceTop() {
             guard let window, bounds.height >= 0 else { return }
-            announceKeyboard(in: window)
-            let top = window.screen.coordinateSpace.convert(convert(bounds, to: window), from: window).minY
-            guard top != reportedTop else { return }
-            reportedTop = top
-            DispatchQueue.main.async { [weak self] in self?.reportTop?(top) }
-        }
-        /// The keyboard as the window sees it now, in screen coordinates (the guide sits at the window's bottom with none).
-        private func announceKeyboard(in window: UIWindow) {
+            #if WONDER_DIAGNOSTICS
+            RailSizingTrail.record(self, desired: desired, leading: reported?.leading)
+            #endif
             let screen = window.screen.coordinateSpace
-            let frame = window.keyboardLayoutGuide.layoutFrame
-            // Before its first layout the guide is a zero rect at the origin, which reads as a keyboard
-            // filling the screen and collapses the rail to two rows.
-            guard frame.width > 0 else { return }
-            let guide = screen.convert(frame, from: window)
-            let height = max(0, screen.bounds.maxY - guide.minY)
-            guard height != reportedKeyboard else { return }
-            reportedKeyboard = height
-            let top = guide.minY
-            DispatchQueue.main.async { [weak self] in self?.reportKeyboard?(height, top) }
+            let frame = screen.convert(convert(bounds, to: window), from: window)
+            let leading = Self.leadingBottom(in: window, above: frame)
+            let bar = DuoRailLayout.BarWindow(height: window.bounds.height, safeTop: window.safeAreaInsets.top)
+            guard reported?.top != frame.minY || reported?.leading != leading || reported?.bar != bar else { return }
+            reported = (frame.minY, leading, bar)
+            DispatchQueue.main.async { [weak self] in self?.reportTop?(frame.minY, leading, bar) }
+        }
+        /// The lowest bar item placed above the rail in the same column (the Chats button), on screen.
+        private static func leadingBottom(in window: UIWindow, above rail: CGRect) -> CGFloat? {
+            let screen = window.screen.coordinateSpace
+            var queue = window.rootViewController.map { [$0] } ?? []
+            var visited = Set<ObjectIdentifier>()
+            var bottom: CGFloat?
+            while !queue.isEmpty, visited.count < 200 {
+                let owner = queue.removeFirst()
+                guard visited.insert(ObjectIdentifier(owner)).inserted else { continue }
+                queue += owner.children
+                if let presented = owner.presentedViewController { queue.append(presented) }
+                for custom in owner.navigationItem.leadingItemGroups.flatMap(\.barButtonItems).compactMap(\.customView)
+                where custom.window === window {
+                    let item = screen.convert(custom.convert(custom.bounds, to: window), from: window)
+                    guard item.height > 0, item.maxX > rail.minX - 32, item.minX < rail.minX + 32,
+                          item.midY < rail.minY else { continue }
+                    bottom = max(bottom ?? item.maxY, item.maxY)
+                }
+            }
+            return bottom
         }
         private func schedule() {
+            if window == nil, wasPlaced, desired != applied { DuoRailRehost.shared.request("offWindow") }
             guard window != nil, desired != applied, pending == nil else { return }
             let request = desired
             pending = Task { @MainActor [weak self] in
@@ -227,6 +456,10 @@ private struct RailToolbarSizing: UIViewRepresentable {
                         $0.customView.map { self.isDescendant(of: $0) } == true
                     }), let custom = item.customView else { continue }
                     self.applied = request
+                    self.itemHost = custom
+                    #if WONDER_DIAGNOSTICS
+                    DuoShellTrail.note("railSizing apply \(Int(request.width))x\(Int(request.height)) app=\(UIApplication.shared.applicationState.rawValue) scene=\(window.windowScene?.activationState.rawValue ?? -9) owner=\(String(describing: type(of: owner)).prefix(40))")
+                    #endif
                     custom.invalidateIntrinsicContentSize()
                     custom.superview?.invalidateIntrinsicContentSize()
                     custom.superview?.setNeedsLayout()
@@ -239,6 +472,11 @@ private struct RailToolbarSizing: UIViewRepresentable {
                     #endif
                     owner.viewIfLoaded?.setNeedsLayout()
                     window.setNeedsLayout()
+                    // Read the bar again once it has placed its items for this size or posture.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                        self?.announceTop()
+                        self?.verifyHost()
+                    }
                     return
                 }
             }
@@ -374,6 +612,8 @@ struct PillSheet: ViewModifier {
 extension EnvironmentValues {
     /// Composer pills shown as items in the system's vertical bar (a folded iPhone Duo).
     @Entry var composerPillsInBar = false
+    /// The side of a rail tile: `DuoRailLayout.compactSide` when the keyboard leaves less than one row.
+    @Entry var duoRailTileSide = DuoRailLayout.buttonSide
     /// The folded display shows Chats as its own page, including hiding the
     /// conversation's system-managed toolbar outside the navigation stack.
     @Entry var shellChatsCoverConversation = false
@@ -416,6 +656,7 @@ struct VerticalBarReader: UIViewRepresentable {
             super.init(frame: frame)
             isUserInteractionEnabled = false
             isAccessibilityElement = false
+            _ = RailKeyboard.shared
             #if canImport(SwiftUI, _version: 8.0.85)
             if #available(iOS 27.1, *) {
                 registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) { (view: ReaderView, _: UITraitCollection) in
@@ -447,6 +688,9 @@ struct VerticalBarReader: UIViewRepresentable {
         }
         private func publish() {
             let value = hasBar
+            #if WONDER_DIAGNOSTICS
+            DuoShellTrail.note("reader \(UInt(bitPattern: ObjectIdentifier(self).hashValue) % 10_000) publish bar=\(value) window=\(window != nil) app=\(UIApplication.shared.applicationState.rawValue) scene=\(window?.windowScene?.activationState.rawValue ?? -9)")
+            #endif
             Task { @MainActor [weak self] in self?.report?(value) }
         }
     }
@@ -476,8 +720,13 @@ struct ProjectSubagentDock: View {
     var closePane: () -> Void = {}
     let loadOlder: () -> Void
     let stop: (ProjectSubagentSummary) -> Void
+    /// The chat's one Stop for the work its agent left running (T3's
+    /// `thread.stop`); nil when there is none or the computer cannot.
+    var backgroundStop: BackgroundWorkStop.State? = nil
+    var stopBackground: () -> Void = {}
     let open: (ProjectSubagentSummary) -> Void
     @State private var confirmingStop: ProjectSubagentSummary?
+    @State private var confirmingBackgroundStop = false
     @Environment(\.composerPillsInBar) private var inBar
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -553,6 +802,8 @@ struct ProjectSubagentDock: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("project-subagent-stop-error")
                 }
+                // Up top, in view without scrolling past a long list of tasks.
+                backgroundStopControl
                 if tasksOnly {
                     let sections = sections ?? agents.sectioned()
                     taskSection("Running", sections.running)
@@ -592,6 +843,41 @@ struct ProjectSubagentDock: View {
         } message: { task in
             Text(task.stopConfirmation(provider: provider).message)
         }
+        .confirmationDialog("Stop background work?", isPresented: $confirmingBackgroundStop, titleVisibility: .visible) {
+            Button("Stop background work", role: .destructive) { stopBackground() }
+                .accessibilityIdentifier("project-background-stop-confirm")
+            Button("Keep running", role: .cancel) {}
+        } message: {
+            Text("Stops every command, monitor and agent task this chat left running. Work already finished is kept.")
+        }
+    }
+
+    /// One Stop for all of it, as the computer offers it: T3 ends a chat's
+    /// background work together, not row by row. A live reply is stopped
+    /// first with the composer's Stop.
+    @ViewBuilder private var backgroundStopControl: some View {
+        if let backgroundStop {
+            let stopping = backgroundStop == .stopping
+            VStack(alignment: .leading, spacing: 4) {
+                Button(role: .destructive) { confirmingBackgroundStop = true } label: {
+                    HStack(spacing: 8) {
+                        if stopping { ProgressView().controlSize(.small).accessibilityHidden(true) }
+                        Text(stopping ? "Stopping background work…" : "Stop background work")
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .frame(maxWidth: .infinity, minHeight: 32)
+                }
+                .buttonStyle(.bordered)
+                .disabled(backgroundStop != .ready || !available)
+                .accessibilityIdentifier("project-background-stop")
+                .accessibilityValue(stopping ? "Stopping" : "")
+                if backgroundStop == .replyRunning {
+                    Text("Available once the reply stops.").font(.caption).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("project-background-stop-detail")
+                }
+            }
+            .padding(.vertical, 4)
+        }
     }
 
     @ViewBuilder private func taskSection(_ title: String, _ tasks: [ProjectSubagentSummary]) -> some View {
@@ -611,7 +897,9 @@ struct ProjectSubagentDock: View {
         let status = agent.isRunningElsewhere ? "Running on your computer" : agent.statusLabel(available: fresh)
         // The glyph shows the status; the words stay in the accessibility label.
         let step = fresh ? agent.currentStep : nil
-        let captionParts: [String?] = [step ?? agent.kindLabel, agent.durationLabel, agent.isRunningElsewhere ? status : nil]
+        // Background work says whether the agent waits for it or it just runs (a dev server).
+        let state = agent.holdsCompletion != nil && agent.isRunning ? status : nil
+        let captionParts: [String?] = [step ?? agent.kindLabel, state, agent.durationLabel, agent.isRunningElsewhere ? status : nil]
         let caption = captionParts.compactMap { $0 }.joined(separator: " \u{00B7} ")
         let labelParts: [String?] = [agent.title, agent.kindLabel, step ?? status, agent.durationAccessibilityLabel]
         let label = labelParts.compactMap { $0 }.joined(separator: ", ")
@@ -639,7 +927,7 @@ struct ProjectSubagentDock: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("project-subagent-roster:" + agent.threadId)
                     .accessibilityLabel(label)
-                    .accessibilityHint("Open read-only agent task")
+                    .accessibilityHint(agent.kind == "command" || agent.kind == "monitor" ? "Show the command" : "Open read-only agent task")
             } else {
                 // A command Codex left running has no history to open; Stop is its action.
                 summary
@@ -698,6 +986,7 @@ struct ProjectSubagentTranscriptView: View {
     /// The newest page and the older pages loaded under it.
     @State private var pages: SubagentTranscriptPages?
     @State private var chatDetail: ChatDetailSettings?
+    @AppStorage(PhoneChatDetail.storageKey) private var phoneChatDetail = PhoneChatDetail.defaultLevel
     private var snapshot: ConversationSnapshot? { pages?.shown }
     @State private var entries: [ChatFeedEntry] = []
     @State private var unsaved: SubagentTranscriptNode.Unsaved = [:]
@@ -738,7 +1027,7 @@ struct ProjectSubagentTranscriptView: View {
                     // Each visible row is a peer in this one lazy stack (no nested
                     // stacks); IDs come from the history so state survives reloads.
                     ForEach(SubagentTranscriptNode.visible(entries, expanded: expanded, unsaved: unsaved,
-                                                           detail: chatDetail?.detail(for: model.agentFamily(parent), chat: parent.id) ?? .everything)) { node in
+                                                           detail: PhoneChatDetail.level(chatDetail, family: model.agentFamily(parent), chat: parent.id, t3: model.t3Active, phone: phoneChatDetail))) { node in
                         switch node {
                         case .feed(let node): transcriptNode(node)
                         case .unsaved(let row, let media): ProjectSubagentFileNotice(unsaved: media, rowID: row)
@@ -849,10 +1138,6 @@ struct ProjectSubagentTranscriptView: View {
             ProjectSubagentFileNotice(files: [file])
         case .gallery(let files):
             ProjectSubagentFileNotice(files: files)
-        case .updatedPage(let file):
-            // An agent task's files have no route to open from here (the
-            // chat's own Updated notice opens the parent chat's files).
-            ProjectSubagentFileNotice(files: [file])
         case .outcome, .question:
             EmptyView()
         }
@@ -1111,7 +1396,7 @@ struct ProjectSubagentFileNotice: View {
     }
 
     private static func isPage(_ file: ConversationFile) -> Bool {
-        ConversationFile.publishedPageTypes.contains(file.mimeType?.lowercased() ?? "")
+        file.isPublishedPage
     }
 }
 
@@ -1213,47 +1498,6 @@ private struct MacDialogComputerControl: View {
     }
 }
 
-/// A dismissed banner stays reachable without redirecting the Computer entry.
-/// Its subscription belongs to this viewer's current computer, not its chat.
-/// One compact badge, never a row: it floats beside the computer's name and
-/// jumps straight to the waiting dialog.
-struct MacDialogViewerChip: View {
-    @StateObject private var dialogs: MacDialogCount
-    let enabled: Bool
-    let open: () -> Void
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    init(host: String, enabled: Bool, open: @escaping () -> Void) {
-        _dialogs = StateObject(wrappedValue: MacDialogCount(host: host))
-        self.enabled = enabled
-        self.open = open
-    }
-    var body: some View {
-        if dialogs.count > 0 {
-            Button(action: open) {
-                HStack(spacing: 6) {
-                    Image(systemName: "exclamationmark.bubble.fill").foregroundStyle(.orange)
-                    if !dynamicTypeSize.isAccessibilitySize {
-                        Text(dialogs.count == 1 ? "1 dialog" : "\(dialogs.count) dialogs").lineLimit(1)
-                    }
-                }
-                .font(.footnote.weight(.semibold))
-                .padding(.horizontal, 12).padding(.vertical, 7)
-                .background(.regularMaterial, in: Capsule())
-                .frame(minHeight: 44)
-                .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-            .disabled(!enabled)
-            .accessibilityLabel("Mac dialog waiting")
-            .accessibilityValue(dialogs.accessibilityValue)
-            .accessibilityHint("Show a current dialog window on this computer")
-            .accessibilityAction(.default, open)
-            .accessibilityIdentifier("computer-session-dialogs")
-        }
-    }
-}
-
 struct FilesDock: View {
     let isPresented: Bool
     let open: () -> Void
@@ -1340,16 +1584,12 @@ struct GoalRunningNotice: View {
     }
 }
 
-/// A compact status control. The sheet owns only presentation and draft state;
-/// the connection model remains the source of truth for Goal mutations.
+/// A compact status control for the goal the agent keeps (the provider's
+/// own; T3 reports it on the chat). Read-only: the goal changes by asking
+/// the agent in the chat, as on the computer.
 struct GoalDock: View {
     let goal: ConversationGoal
-    let error: String?
     @Binding var isPresented: Bool
-    let save: (String, Int?, Int?) async -> Bool
-    let pause: () async -> Void
-    let resume: () async -> Void
-    let clear: () async -> Void
     var contentTypeSize: DynamicTypeSize? = nil
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -1413,8 +1653,9 @@ struct GoalDock: View {
             .pillPopover(isPresented: presentsPopover ? $isPresented : .constant(false)) {
                 details(wide: true)
                     .frame(width: popoverWidth)
-                    .frame(idealHeight: min(popoverContentHeight + 44, max(200, (window?.height ?? 640) - 100)),
-                           maxHeight: min(popoverContentHeight + 44, max(200, (window?.height ?? 640) - 100)))
+                    // The sheet's title bar takes about 96 points above the measured content.
+                    .frame(idealHeight: min(popoverContentHeight + 96, max(200, (window?.height ?? 640) - 100)),
+                           maxHeight: min(popoverContentHeight + 96, max(200, (window?.height ?? 640) - 100)))
             }
         }
         .buttonStyle(.plain)
@@ -1422,40 +1663,24 @@ struct GoalDock: View {
         .accessibilityLabel("Goal \(statusLabel)")
         .accessibilityValue(isPresented ? "Expanded" : "Collapsed")
         .accessibilityAddTraits(isPresented ? .isSelected : [])
-        .accessibilityHint("Show goal details and controls")
+        .accessibilityHint("Show goal details")
         .pillSheet(isPresented: presentsPopover ? .constant(false) : $isPresented, wide: false) {
             details(wide: sizeClass == .regular)
         }
     }
 
     private func details(wide: Bool) -> some View {
-        GoalDetailsSheet(goal: goal, error: error, wide: wide, save: save, pause: pause, resume: resume, clear: clear,
-                         close: { isPresented = false },
+        GoalDetailsSheet(goal: goal, wide: wide,
                          contentHeightChanged: { height in if presentsPopover { popoverContentHeight = height } })
             .environment(\.dynamicTypeSize, contentTypeSize ?? typeSize)
     }
 }
 
 private struct GoalDetailsSheet: View {
-    @Environment(\.wonderTheme) private var theme
     let goal: ConversationGoal
-    let error: String?
     let wide: Bool
-    let save: (String, Int?, Int?) async -> Bool
-    let pause: () async -> Void
-    let resume: () async -> Void
-    let clear: () async -> Void
-    let close: () -> Void
     let contentHeightChanged: (CGFloat) -> Void
 
-    @State private var editing = false
-    @State private var objectiveDraft = ""
-    @State private var budgetDraft = ""
-    @State private var timeBudgetDraft = ""
-    @State private var originalTimeBudgetDraft = ""
-    @State private var validationError: String?
-    @State private var saving = false
-    @State private var showingRemoveConfirmation = false
     @State private var detent: PresentationDetent = .medium
 
     private var statusTitle: String {
@@ -1485,33 +1710,10 @@ private struct GoalDetailsSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    if editing {
-                        Text("Objective").font(.headline)
-                        TextEditor(text: $objectiveDraft)
-                            .frame(minHeight: 100)
-                            .padding(6)
-                            .background(theme.surface, in: RoundedRectangle(cornerRadius: 12))
-                            .accessibilityIdentifier("goal-objective-editor")
-                        TextField("Token budget (optional)", text: $budgetDraft)
-                            .keyboardType(.numberPad)
-                            .textFieldStyle(.roundedBorder)
-                            .accessibilityIdentifier("goal-budget-editor")
-                        TextField("Time limit in minutes (optional)", text: $timeBudgetDraft)
-                            .keyboardType(.numberPad)
-                            .textFieldStyle(.roundedBorder)
-                            .accessibilityIdentifier("goal-time-budget-editor")
-                        Text("Only active work counts toward the time limit.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                        if let validationError {
-                            Text(validationError).font(.footnote).foregroundStyle(.red)
-                        }
-                    } else {
-                        Text(goal.objective)
-                            .font(.body)
-                            .textSelection(.enabled)
-                            .accessibilityIdentifier("goal-objective")
-                        actionRow
-                    }
+                    Text(goal.objective)
+                        .font(.body)
+                        .textSelection(.enabled)
+                        .accessibilityIdentifier("goal-objective")
 
                     VStack(alignment: .leading, spacing: 12) {
                         metadataRow {
@@ -1543,14 +1745,10 @@ private struct GoalDetailsSheet: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
 
-                    if let error {
-                        Text(error)
-                            .font(.footnote)
-                            .foregroundStyle(.red)
-                            .accessibilityIdentifier("goal-error")
-                    }
-
-                    if saving { ProgressView("Updating goal…") }
+                    Text("The agent keeps this goal. To change or stop it, ask in the chat.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("goal-note")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding()
@@ -1560,27 +1758,7 @@ private struct GoalDetailsSheet: View {
             .accessibilityIdentifier("goal-details-scroll")
             .navigationTitle("Goal")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if editing {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") { editing = false; validationError = nil }
-                            .disabled(saving)
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Save") { saveDraft() }
-                            .disabled(saving || objectiveDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                            .accessibilityIdentifier("goal-save")
-                    }
-                }
-            }
             .modifier(PillSheet(wide: wide, detent: $detent))
-            .confirmationDialog("Remove this goal?", isPresented: $showingRemoveConfirmation, titleVisibility: .visible) {
-                Button("Remove goal", role: .destructive) {
-                    perform(clear)
-                }
-            } message: {
-                Text("This removes the goal from this chat.")
-            }
         }
     }
 
@@ -1609,87 +1787,36 @@ private struct GoalDetailsSheet: View {
             .accessibilityLabel(meaning)
             .accessibilityIdentifier("goal-metadata-" + id)
     }
+}
 
-    private var actionRow: some View {
-        HStack(spacing: 16) {
-            Button {
-                objectiveDraft = goal.objective
-                budgetDraft = goal.tokenBudget.map(String.init) ?? ""
-                timeBudgetDraft = goal.timeBudgetSeconds.map { String(($0 + 59) / 60) } ?? ""
-                originalTimeBudgetDraft = timeBudgetDraft
-                editing = true
-                detent = .large
-            } label: {
-                Label("Edit goal", systemImage: "pencil").frame(minWidth: 48, minHeight: 48)
-                    .contentShape(Rectangle())
+#if WONDER_DIAGNOSTICS
+/// Diagnostics builds only: `duo-rail-sizing.log` in the app's tmp records, 1 s after the rail's last layout,
+/// the size the rail asked for and every superview up to the window (class, frame in window coordinates),
+/// so the vertical bar's height can be read against the item's. Bounded to 64 KB.
+@MainActor enum RailSizingTrail {
+    private static let url = FileManager.default.temporaryDirectory.appendingPathComponent("duo-rail-sizing.log")
+    private static var pending: Task<Void, Never>?
+    static func record(_ view: UIView, desired: CGSize, leading: CGFloat?) {
+        pending?.cancel()
+        pending = Task { @MainActor [weak view] in
+            do { try await Task.sleep(for: .milliseconds(1000)) } catch { return }
+            guard let view, let window = view.window else { return }
+            let screenFrame = window.screen.coordinateSpace.convert(view.convert(view.bounds, to: window), from: window)
+            var lines = ["\(Date().timeIntervalSince1970) desired=\(desired) keyboardHeight=\(RailKeyboard.shared.height) keyboardTop=\(RailKeyboard.shared.top) railTopOnScreen=\(screenFrame.minY) leadingBottom=\(leading.map { "\($0)" } ?? "none") window=\(window.bounds.integral) screen=\(window.screen.bounds.integral)"]
+            var next: UIView? = view
+            while let current = next, current !== window {
+                lines.append("  \(type(of: current)) \(current.convert(current.bounds, to: window).integral) clips=\(current.clipsToBounds)")
+                next = current.superview
             }
-            .accessibilityIdentifier("goal-edit")
-            if goal.status == "active" {
-                Button { perform(pause) } label: {
-                    Label("Pause goal", systemImage: "pause.fill").frame(minWidth: 48, minHeight: 48)
-                    .contentShape(Rectangle())
-                }
-                .accessibilityIdentifier("goal-pause")
-            } else if goal.status != "complete" {
-                Button { perform(resume) } label: {
-                    Label("Resume goal", systemImage: "play.fill").frame(minWidth: 48, minHeight: 48)
-                    .contentShape(Rectangle())
-                }
-                .accessibilityIdentifier("goal-resume")
-            }
-            Spacer(minLength: 0)
-            Button(role: .destructive) { showingRemoveConfirmation = true } label: {
-                Label("Remove goal", systemImage: "trash").frame(minWidth: 48, minHeight: 48)
-                    .contentShape(Rectangle())
-            }
-            .foregroundStyle(.red)
-            .accessibilityIdentifier("goal-remove")
-        }
-        .labelStyle(.iconOnly)
-        .font(.title3)
-        .buttonStyle(.plain)
-        .foregroundStyle(.tint)
-        .disabled(saving)
-    }
-
-    private func saveDraft() {
-        let objective = objectiveDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !objective.isEmpty else { validationError = "Enter a goal."; return }
-        let budgetText = budgetDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let budget: Int?
-        if budgetText.isEmpty {
-            budget = nil
-        } else if let value = Int(budgetText), value > 0 {
-            budget = value
-        } else {
-            validationError = "Enter a positive token budget."; return
-        }
-        let timeText = timeBudgetDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let timeBudgetSeconds: Int?
-        if timeText == originalTimeBudgetDraft {
-            timeBudgetSeconds = goal.timeBudgetSeconds
-        } else if timeText.isEmpty {
-            timeBudgetSeconds = nil
-        } else if let minutes = Int(timeText), minutes > 0, minutes <= Int.max / 60 {
-            timeBudgetSeconds = minutes * 60
-        } else {
-            validationError = "Enter a positive time limit in minutes."; return
-        }
-        validationError = nil
-        guard !saving else { return }
-        saving = true
-        Task { @MainActor in
-            if await save(objective, budget, timeBudgetSeconds) { editing = false }
-            saving = false
+            append(lines.joined(separator: "\n") + "\n")
         }
     }
-
-    private func perform(_ action: @escaping () async -> Void) {
-        guard !saving else { return }
-        saving = true
-        Task { @MainActor in
-            await action()
-            saving = false
+    private static func append(_ text: String) {
+        if let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int), size > 64_000 {
+            try? FileManager.default.removeItem(at: url)
         }
+        if let handle = try? FileHandle(forWritingTo: url) { handle.seekToEndOfFile(); handle.write(Data(text.utf8)); try? handle.close() }
+        else { try? text.write(to: url, atomically: true, encoding: .utf8) }
     }
 }
+#endif

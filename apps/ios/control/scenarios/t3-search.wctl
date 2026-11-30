@@ -1,0 +1,23 @@
+# On a computer that serves T3, searching the Chats list finds message text with orchestration.searchThreads: the result is named by the chat's title with the words marked, and opening it opens that chat; scripted T3 server only
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-row:project:fixture:cupola --timeout 20
+tap --id sidebar-search
+type "garden"
+wait --id sidebar-message-results --timeout 15
+wait --contains "travel plans, the garden" --timeout 10
+driver on
+assert --path t3wire.searches --equals '["garden"]' --timeout 10
+assert --path t3wire.chatRouteRequests --equals '[]'
+driver off
+shot t3-search-results
+tap --contains "travel plans, the garden"
+wait --id message-draft --timeout 15
+wait --contains "Three themes: travel plans, the garden, and a reading list." --timeout 15
+driver on
+assert --path t3wire.open.thread:fixture:chat-3.status --equals '"live"' --timeout 15
+driver off
+shot t3-search-opened

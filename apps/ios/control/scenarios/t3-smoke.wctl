@@ -1,0 +1,29 @@
+# The Diagnostics build boots on the scripted T3 pipe (no host, no network) and its T3 client holds the recipe's shell snapshot; a live thread.updated then finishes the running turn
+driver on
+launch --fixture t3-scripted --arg all
+assert --path t3.snapshots --equals 1 --timeout 30
+assert --path t3.synchronized --equals true --timeout 10
+assert --path t3.failure --equals null
+assert --path t3.ingredients --equals '["projects","chats","running-turn","approval","question","long-history","queue"]'
+assert --path t3.projects --equals '["project:fixture:cupola","project:fixture:notes"]'
+assert --path t3.threadCount --equals 8
+assert --path t3.sequence --equals 40
+assert --path t3.threads.thread:fixture:running.status --equals '"running"'
+assert --path t3.threads.thread:fixture:running.running --equals true
+assert --path t3.threads.thread:fixture:approval.status --equals '"waiting"'
+assert --path t3.threads.thread:fixture:approval.pendingRequest --equals '{"id":"runtime-request:fixture:approval","kind":"command"}'
+assert --path t3.threads.thread:fixture:long-history.itemCount --equals 1200
+assert --path t3.threads.thread:fixture:chat-3.projectId --equals '"project:fixture:notes"'
+assert --path t3.requests --equals '["orchestration.subscribeShell"]'
+driver off
+wait --id t3-fixture --timeout 10
+shot t3-smoke-snapshot
+driver on
+signal t3-finish-turn
+assert --path t3.threads.thread:fixture:running.status --equals '"completed"' --timeout 15
+assert --path t3.threads.thread:fixture:running.running --equals false
+assert --path t3.threads.thread:fixture:running.preview --equals '"Dark mode is in Settings › Appearance."'
+assert --path t3.sequence --equals 41
+assert --path t3.snapshots --equals 1
+driver off
+shot t3-smoke-finished

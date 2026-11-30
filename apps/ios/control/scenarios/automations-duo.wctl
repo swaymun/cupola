@@ -1,0 +1,84 @@
+# devices: duo
+# Automations on T3 on the folded Duo: the same steps as automations-create, -details and -runs through the Diagnostics driver (Duo taps are gated, #387), Automations opened by launch flag: list, create, pause, run now, delete, edit, open its chat, a list T3 cannot read and refused changes; scripted T3 server only
+hinge 180
+hinge 0
+orient portrait
+driver on
+launch --fixture t3-wire --fixture automations-open --fixture t3-scripted --arg projects,chats,providers,scheduled-tasks
+wait --id automation-row:scheduled-task:fixture:morning --timeout 30
+wait --label "Morning brief" --timeout 5
+wait --id automation-repeat:scheduled-task:fixture:morning --contains "Every day at 9:00" --timeout 10
+wait --id automation-repeat:scheduled-task:fixture:deploys --contains "Every 2 hours" --timeout 10
+wait --id automation-last-failure:scheduled-task:fixture:deploys --contains "The run failed." --timeout 10
+wait --label "Open chat: Cupola · Tidy the settings screen" --timeout 10
+wait --id automation-destination:scheduled-task:fixture:deploys --contains "Notes · New chat each run" --timeout 10
+wait --id automation-repeat:scheduled-task:fixture:push --contains "When its webhook is called" --timeout 10
+wait --id automation-edit:scheduled-task:fixture:push --never 2
+wait --id automation-run:scheduled-task:fixture:push --never 2
+shot automations-duo-listed
+assert --path t3wire.scheduledTaskCalls --equals '["scheduledTasks.subscribe"]' --timeout 15
+# Create: a new chat each run in the first Project, every day at 9:00.
+tap --id project-automation-new
+wait --id project-automation-project --timeout 15
+wait --id project-automation-destination-note --contains "Each run starts a chat" --timeout 10
+tap --id project-automation-prompt
+type "Review the launch plan."
+tap --id project-automation-name
+type "Daily launch review"
+shot automations-duo-new
+tap --id project-automation-save
+wait --label "Daily launch review" --timeout 15
+assert --path t3wire.scheduledTaskCalls --equals '["scheduledTasks.subscribe","scheduledTasks.upsert Daily launch review fixed_time new_thread on new","scheduledTasks.subscribe"]' --timeout 15
+assert --path t3wire.scheduledTasks --equals '["Morning brief=on/succeeded","Watch deploys=on/failed","Review each push=off/never","Daily launch review=on/never"]' --timeout 15
+shot automations-duo-saved
+# Pause: the row says Paused and offers Resume.
+tap --id automation-toggle:scheduled-task:fixture:morning
+wait --id automation-paused:scheduled-task:fixture:morning --timeout 10
+wait --id automation-toggle:scheduled-task:fixture:morning --contains "Resume" --timeout 10
+shot automations-duo-paused
+# Run now: T3 marks it running and the row says where the reply goes; the run then ends on the computer.
+tap --id automation-run:scheduled-task:fixture:deploys
+wait --id automation-running:scheduled-task:fixture:deploys --timeout 10
+wait --id automation-run-notice:scheduled-task:fixture:deploys --contains "new chat" --timeout 10
+shot automations-duo-running
+signal t3-scheduled-run-finish
+wait --id automation-running:scheduled-task:fixture:deploys --gone --timeout 15
+# Delete asks first and removes the row.
+tap --id automation-delete:scheduled-task:fixture:push
+wait --id automation-delete-confirm --timeout 10
+tap --id automation-delete-confirm
+wait --id automation-row:scheduled-task:fixture:push --gone --timeout 15
+assert --path t3wire.scheduledTaskCalls --equals '["scheduledTasks.subscribe","scheduledTasks.upsert Daily launch review fixed_time new_thread on new","scheduledTasks.subscribe","scheduledTasks.setEnabled scheduled-task:fixture:morning off","scheduledTasks.runNow scheduled-task:fixture:deploys","scheduledTasks.delete scheduled-task:fixture:push"]' --timeout 15
+assert --path t3wire.scheduledTasks --equals '["Morning brief=off/succeeded","Watch deploys=on/succeeded","Daily launch review=on/never"]' --timeout 15
+shot automations-duo-after
+# Edit keeps its chat and shows the computer's clock; the save names the task.
+tap --id automation-edit:scheduled-task:fixture:morning
+wait --id project-automation-target --contains "Cupola · Tidy the settings screen" --timeout 10
+wait --id project-automation-zone --contains "clock" --timeout 10
+tap --id project-automation-name
+type " daily"
+shot automations-duo-edit
+tap --id project-automation-save
+wait --id project-automation-save --gone --timeout 15
+assert --path t3wire.scheduledTasks --equals '["Morning brief daily=off/succeeded","Watch deploys=on/succeeded","Daily launch review=on/never"]' --timeout 15
+# The row opens the chat its runs post into.
+tap --id automation-open-chat:scheduled-task:fixture:morning
+assert --path selection.id --equals '"thread:fixture:chat-1"' --timeout 20
+assert --path timeline.2.rows.0.text --equals '"Settings now group appearance and notifications."' --timeout 20
+shot automations-duo-chat-opened
+# A list T3 cannot read says so with Try again; a refused Run now or Delete explains itself on the row and the row stays.
+launch --fixture t3-wire --fixture automations-open --fixture t3-scheduled-list-fails --fixture t3-scheduled-refused --fixture t3-scripted --arg projects,chats,providers,scheduled-tasks
+wait --id automations-failure --contains "Could not list schedule tasks." --timeout 30
+shot automations-duo-load-failed
+tap --id automations-retry
+wait --id automation-row:scheduled-task:fixture:morning --timeout 15
+wait --id automations-failure --gone --timeout 10
+tap --id automation-run:scheduled-task:fixture:morning
+wait --id automation-change-failure:scheduled-task:fixture:morning --contains "Schedule task is already running." --timeout 10
+shot automations-duo-refused
+tap --id automation-delete:scheduled-task:fixture:morning
+tap --id automation-delete-confirm
+wait --id automation-change-failure:scheduled-task:fixture:morning --contains "Could not delete schedule task." --timeout 10
+wait --id automation-row:scheduled-task:fixture:morning --timeout 10
+assert --path t3wire.scheduledTaskCalls --equals '["scheduledTasks.subscribe","scheduledTasks.subscribe","scheduledTasks.runNow scheduled-task:fixture:morning","scheduledTasks.delete scheduled-task:fixture:morning"]' --timeout 15
+assert --path t3wire.scheduledTasks --equals '["Morning brief=on/succeeded","Watch deploys=on/failed","Review each push=off/never"]' --timeout 15

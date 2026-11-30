@@ -429,6 +429,27 @@ def reboot(device):
     return True
 
 
+def turns_duo(scenario):
+    """A passing scenario may also end unfolded or turned: duo-unfolded/settings-navigation ends at
+    `hinge 180`, and demo-tour after it found no Done on the computer view (2026-11-19 verify retry)."""
+    files = [scenario] if scenario.is_file() else sorted(scenario.glob("*.wctl"))
+    return any(line.split()[:1] in (["hinge"], ["orient"])
+               for path in files for line in path.read_text().splitlines())
+
+
+def restore_folded(device):
+    """An unfolded Duo scenario folds the Duo again only in its last steps, so one that fails
+    leaves the lane unfolded; scenarios written for every device (no `hinge`) then run on the
+    rotated inner display (2026-11-18: t3-wire-page after t3-wire-services-unfolded failed)."""
+    for args in (["hinge", "0"], ["pause", "1"], ["orient", "portrait"]):
+        result = subprocess.run([str(ROOT / "scripts/wonderctl"), "--device", device, *args],
+                                cwd=ROOT, text=True, capture_output=True)
+        if result.returncode != 0:
+            print(f"could not fold the Duo again ({' '.join(args)}): "
+                  f"{(result.stderr or result.stdout).strip()[-300:]}", flush=True)
+            return
+
+
 def report(device, results, images):
     passed = sum(r["passed"] for r in results)
     crashed = sum(r.get("result") == "crashed" for r in results)
@@ -476,6 +497,8 @@ def main():
                   flush=True)
             if not r["passed"]:
                 print(r["output"], file=sys.stderr)
+            if args.device == "duo" and (not r["passed"] or turns_duo(scenario)):
+                restore_folded(args.device)
             results.append(r)
 
     if args.results:

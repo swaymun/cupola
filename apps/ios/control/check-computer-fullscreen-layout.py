@@ -4,8 +4,8 @@
 Usage: check-computer-fullscreen-layout.py TREE.json [--controlling]
 The full-screen cover (and a phone or iPad turned sideways) spans the whole
 screen. The computer's title pill is centred on the PICTURE (within 1 pt; the
-picture is the preview beside the action rail, or the whole screen when the
-actions are a row), the window buttons (More) sit beside the action rail, or end
+picture is the preview beside the action rail or the Duo's system bar, or the whole
+screen when the actions are a row), the window buttons (More) sit beside the action rail, or end
 at the trailing edge when there is no rail, and the key row (computer-session-controls-row) is centred on the
 picture too.
 With --controlling the trackpad toggle must also be on screen. Accessibility
@@ -92,8 +92,10 @@ else:
 if buttons["x"] < title["x"] + title["width"] - 1:
     problems.append("the window buttons overlap the title pill")
 if "computer-session-exit-full-screen" not in frames:
-    problems.append("the exit-full-screen control (in the action rail) is missing")
-bar = frames.get("computer-session-control-bar") or frames.get("computer-session-controls-row")
+    problems.append("the exit-full-screen control (in the action rail or the Duo's system bar) is missing")
+# The visible keys: the row's own background reaches into a system bar's safe area beside it.
+bar = (frames.get("computer-session-shortcuts-row") or frames.get("computer-session-control-bar")
+       or frames.get("computer-session-controls-row"))
 if bar:
     off = bar["x"] + bar["width"] / 2 - middle
     if abs(off) > 1:

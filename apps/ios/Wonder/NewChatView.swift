@@ -140,16 +140,6 @@ enum NewChatDraftStore {
     static func load(host: String) -> NewChatDraft? { read(key(host)) }
     private static func pendingKey(_ host: String, _ request: String) -> String { key(host) + ".pending." + request }
     @discardableResult static func save(_ draft: NewChatDraft, host: String, separately: Bool = false, makeCurrent: Bool = true) -> Bool {
-        var draft = draft
-        // A launch that may have started stays marked until it starts or the
-        // draft is retired: a save from a view that hasn't seen the mark yet
-        // (debounce, disappear) must not erase it and allow a duplicate launch.
-        if draft.t3LaunchUnconfirmed == nil, draft.startsInT3Code == true {
-            draft.t3LaunchUnconfirmed = [key(host), destinationKey(host, draft.destination), pendingKey(host, draft.requestID)].lazy
-                .compactMap { read($0) }
-                .first { $0.requestID == draft.requestID && $0.t3LaunchUnconfirmed != nil }?
-                .t3LaunchUnconfirmed
-        }
         do {
             try FileManager.default.createDirectory(at: draftDirectory, withIntermediateDirectories: true)
             let data = try JSONEncoder().encode(draft)
@@ -250,7 +240,12 @@ enum NewChatDraftStore {
                           capabilities: (AgentFamily) -> ProviderCapabilities,
                           startable: (AgentFamily) -> Bool = { _ in true }) -> NewChatDraft {
         guard !draft.isSubmitted, draft.destination != destination else { return draft }
-        var next = load(host: host, destination: destination) ?? NewChatDraft()
+        var next = load(host: host, destination: destination) ?? {
+            // A new draft follows Settings › Agents › New chats' plan-mode default.
+            var fresh = NewChatDraft()
+            if NewChatPlanDefault.isOn { fresh.planMode = true }
+            return fresh
+        }()
         if case .project = destination, !next.isSubmitted, next.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
            (next.attachments ?? []).isEmpty, (next.annotations ?? []).isEmpty {
             next.text = draft.text; next.attachments = draft.attachments
@@ -326,71 +321,6 @@ enum NewChatDraftStore {
             UserDefaults.standard.set(newValue, forKey: hostKey)
             NotificationCenter.default.post(name: lastHostChanged, object: nil)
         }
-    }
-}
-
-/// Start in T3 Code's send: the draft is saved first, the launch goes once,
-/// and a failure keeps the draft (and the choice) as typed. T3 Code has no
-/// retry key, so nothing here sends it again.
-@MainActor enum T3CodeSubmission {
-    enum Outcome: Equatable {
-        case cancelled
-        /// Not started, in words for the owner; the draft is kept. A launch
-        /// T3 Code turned away re-reads its connection (`refreshed`), so an
-        /// expired authorization stops offering Start in T3 Code.
-        case failed(String, refreshed: T3CodeStatus? = nil)
-        /// The answer was lost and T3 Code may have started it; the draft is
-        /// kept, marked (`t3LaunchUnconfirmed`), so sending it again needs
-        /// the owner's say-so, also after New chat reopens.
-        case mayHaveStarted(String, refreshed: T3CodeStatus)
-        /// Started: the next draft, and the thread's conversation to open
-        /// (nil when the Mac answered none).
-        case started(next: NewChatDraft, conversationID: String?)
-    }
-
-    static func launch(_ draft: NewChatDraft, host: String, projectID: String, project: ProjectSummary?,
-                       planToggle: Bool, model: ConnectionModel, catalog: T3CodeCatalog? = nil) async -> Outcome {
-        guard NewChatDraftStore.save(draft, host: host) else {
-            return .failed("Your message could not be saved. Free some storage and try again.")
-        }
-        let request = T3CodeLaunch.request(for: draft, body: draft.text, project: project, planToggle: planToggle,
-                                           deviceID: model.connection?.credential.deviceId, catalog: catalog)
-        let launched: T3CodeLaunched
-        do {
-            launched = try await model.launchInT3Code(projectID: projectID, request: request)
-        } catch is CancellationError {
-            return .cancelled
-        } catch {
-            let message = T3CodeLaunch.failureMessage(error, macName: model.macName)
-            guard T3CodeLaunch.mayHaveStarted(error) else {
-                return .failed(message, refreshed: await readStatus(model))
-            }
-            // Record "may have started" before any further await, so a quit or
-            // crash during the status read can't restore an unguarded Send.
-            // The owner may have reopened New chat and edited while the launch waited.
-            let current = NewChatDraftStore.load(host: host)
-            let marked = T3CodeLaunch.markingUnconfirmed(draft, message: message, current: current,
-                saved: draft.destination.flatMap { NewChatDraftStore.load(host: host, destination: $0) })
-            NewChatDraftStore.save(marked, host: host, makeCurrent: current == nil || current?.requestID == marked.requestID)
-            return .mayHaveStarted(message, refreshed: await readStatus(model))
-        }
-        // Started: retire the draft even if New chat moved on, so it can't start twice.
-        guard let next = NewChatDraftStore.complete(draft, host: host) else {
-            return .failed("The thread started in T3 Code, but a new draft could not be saved. Free some storage.")
-        }
-        return .started(next: next, conversationID: launched.conversationId)
-    }
-
-    /// The "may have started" mark the saved draft still carries for this
-    /// request (NewChatDraftStore.save keeps it until the launch starts).
-    static func storedUnconfirmed(host: String, requestID: String) -> String? {
-        NewChatDraftStore.load(host: host).flatMap { $0.requestID == requestID ? $0.t3LaunchUnconfirmed : nil }
-    }
-
-    /// T3 Code's connection now; unreadable reads as unavailable, so Send
-    /// says so instead of checking forever.
-    static func readStatus(_ model: ConnectionModel, refresh: Bool = false) async -> T3CodeStatus {
-        await model.t3CodeStatus(refresh: refresh, catalog: true) ?? T3CodeStatus(state: "unavailable")
     }
 }
 
@@ -760,6 +690,10 @@ private struct ProjectRouteGate<Content: View>: View {
                        prepared: (NewChatDraft) -> Void) async throws -> ChatSummary? {
         let noteDraftID = draft.annotations?.first?.draftID ?? draft.requestID
         let descriptors = draft.attachments ?? []
+        if model.t3Active, draft.preparedConversationID == nil, draft.t3Workspace?.isWorktree == true,
+           !descriptors.isEmpty || !(draft.annotations ?? []).isEmpty {
+            throw PairingFailure.hostMessage(422, NewChatWorkspaceStrip.attachmentsNote)
+        }
         var files: [StagedFile]
         do { files = try await Task.detached { try NewChatDraftStore.files(descriptors) }.value }
         catch { throw Failure.attachmentUnavailable }
@@ -771,6 +705,13 @@ private struct ProjectRouteGate<Content: View>: View {
             let response = try await model.projects.createThread(projectID: projectID, draft: draft, body: body, deviceID: device)
             guard stillCurrent() else { return nil }
             guard let created = response.conversation.conversationId else { throw PairingFailure.response(500) }
+            if response.receipt != nil {
+                // The first message went with the chat (a T3 chat started in a worktree). A
+                // retry repeats the same launch, which T3 answers from its first receipt.
+                let detail = try await model.projects.loadDetail(created)
+                guard stillCurrent() else { return nil }
+                return model.projectChat(detail)
+            }
             conversation = created
             draft.preparedConversationID = created
             prepared(draft)
@@ -879,6 +820,9 @@ private struct NewChatContent: View {
     @State private var sketchContext: String?
     @State private var cameraScope: String?
     @State private var showingModel = false
+    /// The chosen Project's branches and worktrees on a computer that serves T3 (`vcs.listRefs`).
+    @State private var t3Refs: T3VcsRefs.Result?
+    @State private var t3RefsFailed = false
     @State private var hasDisplayFold = false
     @State private var modelSearch = ""
     @State private var showingConnectionPicker = false
@@ -896,36 +840,16 @@ private struct NewChatContent: View {
     @State private var editingAnnotation: PendingNewChatAnnotation?
     /// The inline `@` file list; see `ConversationView.completion`.
     @State private var completion = ComposerCompletionModel()
-    /// The T3 Code connection of the computer it was read from, for Start in
-    /// T3 Code; another computer's, or none, hides it.
-    @State private var t3Read: (scope: String, status: T3CodeStatus)?
-    /// The latest T3 Code read; an older one that answers late is dropped.
-    @State private var t3ReadGeneration = 0
-    @State private var t3CatalogSearchError: String?
-    @State private var t3DefaultsRead: (scope: String, enabled: Bool?)?
-    @State private var providerProblem: ConnectionModel.SendRecoveryReason?
-    @State private var recoveryRefresh = 0
-    @State private var checkingRecovery = false
-    @State private var recoveryCheckID = UUID()
-    @State private var showingT3Connection = false
-    @StateObject private var t3ComputerControl = ComputerUseSettingsModel()
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.voiceScene) private var voiceScene
     @State private var showingVoice = false
-    /// A thread just started in T3 Code, until it shows in Chats.
-    @State private var t3Notice: String?
     @State private var selectionNote: String?
     @State private var destinationNote: String?
     private var selectionChangeMessage: String? { destinationNote ?? selectionNote }
-    @State private var switchedComputer = false
     @State private var destinationChanged = false
-    /// The owner flipped the destination switch; the next destination change may explain what it adjusted.
-    @State private var ownerToggledDestination = false
     @State private var pendingComputerSelection: NewChatDraft?
     #if WONDER_DIAGNOSTICS
     @State private var driverMenu: String?
     #endif
-    @State private var confirmingT3Resend = false
 
     private var draftChat: ChatSummary {
         ChatSummary(conversationId: "new-chat:" + draft.requestID, title: "New chat",
@@ -943,51 +867,34 @@ private struct NewChatContent: View {
         !sending && !draft.isSubmitted && !loadingAttachment && draft.attachmentCount < 4
     }
 
-    /// This computer's T3 Code connection; nil until read from it.
-    private var t3Status: T3CodeStatus? { t3Read?.scope == model.assignmentScope ? t3Read?.status : nil }
-    /// Send starts this draft's thread in T3 Code on the Mac, and only there.
-    private var savedT3Default: Bool? {
-        t3DefaultsRead?.scope == model.assignmentScope ? t3DefaultsRead?.enabled : nil
-    }
-    private var startsInT3Code: Bool {
-        draft.usesT3Code(defaultEnabled: savedT3Default == true, status: t3Status, project: project)
-    }
-    private var recoveryNeedsModel: Bool { providerProblem?.needsModel == true }
-    private var t3DefaultFallback: String? {
-        guard !draft.isSubmitted, savedT3Default == true, draft.startsInT3Code == nil, !startsInT3Code else { return nil }
-        if let problem = T3CodeLaunch.connectionProblem(t3Status, computer: model.macName) { return problem }
-        if project?.primaryFolder == nil { return "This Project has no folder for T3 Code." }
-        if let issue = t3Status?.launchCatalogError { return issue }
-        return "T3 Code doesn’t support this provider in Cupola yet."
-    }
-    /// Start in T3 Code is offered for this Project on this Mac, or stays
-    /// shown once chosen so it can be turned off while T3 Code is unavailable.
-    private var showsT3CodeToggle: Bool {
-        startsInT3Code || (!draft.isSubmitted && t3Status?.state == "connected" && project?.primaryFolder != nil
-            && !(t3Status?.launchCatalog?.families.isEmpty ?? t3Status?.launchProviders?.isEmpty ?? true))
-    }
-    /// Why a draft that chose T3 Code can't be sent now; nil when it can.
-    private var t3Blocked: String? {
-        if startsInT3Code, t3Status?.state == "connected" {
-            guard let catalog = t3Status?.launchCatalog else {
-                return t3Status?.launchCatalogError ?? "Update Cupola on this computer to read T3 Code’s models."
-            }
-            guard selectedModel != nil, let provider = catalog.provider(for: draft.model) else {
-                return "T3 Code has no available model for this chat. Choose another destination."
-            }
-            guard let mode = draft.t3RuntimeMode, provider.runtimeModes.contains(mode) else {
-                return "T3 Code hasn’t offered permission options for this model. Update T3 Code or start in Cupola."
-            }
-        }
-        var resolved = draft
-        resolved.startsInT3Code = startsInT3Code
-        return T3CodeLaunch.blockedReason(resolved, status: t3Status, project: project,
-                                   connected: model.macConnected == true, macName: model.macName)
-    }
 
     private var project: ProjectSummary? {
         if case .project(let id) = draft.destination { return projects.project(id) }
         return nil
+    }
+
+    private var t3RefsKey: String {
+        guard model.t3Active, model.macConnected == true, let project, let root = project.primaryFolder?.path else { return "" }
+        return model.assignmentScope + ":" + project.id + ":" + root
+    }
+
+    /// Reads where a chat in the chosen Project can work. A Project whose
+    /// default for new chats is a worktree starts the draft in a new one.
+    private func loadT3Refs() async {
+        t3Refs = nil; t3RefsFailed = false
+        guard !t3RefsKey.isEmpty, let project, let root = project.primaryFolder?.path else { return }
+        do {
+            let refs = try await model.t3Call(T3VcsRefs.tag, payload: T3VcsRefs.Input(cwd: root), as: T3VcsRefs.Result.self)
+            guard !Task.isCancelled, self.project?.id == project.id else { return }
+            t3Refs = refs
+            let shell = model.t3ShellSnapshot?.projects.first { $0.id == project.id }
+            let preferred = shell?.defaultThreadEnvMode ?? model.t3AgentSettings?.workspace
+            if draft.t3Workspace == nil, !draft.isSubmitted, preferred == .worktree, refs.isRepo, let base = refs.defaultBase,
+               draft.attachmentCount == 0 {
+                draft.t3Workspace = .newWorktree(base: base)
+            }
+        } catch is CancellationError {
+        } catch { t3RefsFailed = true }
     }
     private var projectFilesChat: ChatSummary? {
         guard let project, project.isIncluded,
@@ -1000,7 +907,7 @@ private struct NewChatContent: View {
     /// mentions. A new chat has no session yet, so it has no command list.
     private var completionContext: ComposerCompletionModel.Context? {
         guard let family = draft.family, let chat = projectFilesChat else { return nil }
-        return .init(conversationID: chat.id, family: family, commands: true, files: capabilities.fileMentions, threads: capabilities.threadTools, inT3Code: startsInT3Code)
+        return .init(conversationID: chat.id, family: family, commands: true, files: capabilities.fileMentions, threads: capabilities.threadTools)
     }
     private var draftAnnotationActions: WorkspaceDraftAnnotationActions? {
         guard projectFilesChat != nil, let project,
@@ -1086,18 +993,33 @@ private struct NewChatContent: View {
     private var familyModels: [AgentOptions.Model] {
         pickerModels.filter { !$0.hidden && $0.family == draft.family }
     }
-    private var pickerModels: [AgentOptions.Model] { startsInT3Code ? t3Status?.launchCatalog?.models ?? [] : projects.options?.models ?? [] }
-    private var pickerFamilies: [AgentFamily] { startsInT3Code ? t3Status?.launchCatalog?.families ?? [] : AgentFamily.allCases.filter(projects.families.lists) }
-    private func pickerAvailable(_ family: AgentFamily) -> Bool { startsInT3Code ? pickerFamilies.contains(family) : projects.isAvailable(family) }
+    private var pickerModels: [AgentOptions.Model] { projects.options?.models ?? [] }
+    private var pickerFamilies: [AgentFamily] {
+        if model.t3Active { return projects.families.map(\.family) }
+        return AgentFamily.allCases.filter(projects.families.lists)
+    }
+    /// The agents the sheet lists, in its order (T3's own on a computer that serves T3).
+    private var pickerAgentRows: [AgentFamily] {
+        if model.t3Active, let t3 = projects.t3Providers {
+            return t3.families + (draft.family.map { t3.provider($0) == nil ? [$0] : [] } ?? [])
+        }
+        return AgentFamily.allCases.filter { $0 == draft.family || pickerFamilies.contains($0) }
+    }
+    /// The agent's name as its computer gives it ("Gemini CLI", not "Acp_gemini").
+    private func agentName(_ family: AgentFamily?) -> String? {
+        guard let family else { return nil }
+        return (model.t3Active ? projects.t3Providers?.provider(family)?.name : nil) ?? family.title
+    }
+    /// A computer that serves T3 has not said which agents it offers yet.
+    private var t3AgentsMissing: Bool { model.t3Active && projects.t3Providers == nil }
+    private func pickerAvailable(_ family: AgentFamily) -> Bool { projects.isAvailable(family) }
     private var selectedModel: AgentOptions.Model? { familyModels.first { $0.id == draft.model } }
     /// A short list has no search field, so a search typed for another provider does not apply.
     private var searchingModels: Bool {
         familyModels.count > ProjectModelPicker.searchThreshold
-            || (startsInT3Code && t3Status?.launchCatalog?.providers.contains { $0.family == draft.family && ($0.omittedModels ?? 0) > 0 } == true)
     }
-    private var t3CatalogMissing: Bool { startsInT3Code && t3Status?.launchCatalog == nil }
-    /// What the chip shows: the model Send runs, and T3 Code when that is where it runs.
-    private var chipTitle: String { startsInT3Code && !modelTitle.contains("T3 Code") ? modelTitle + " · T3 Code" : modelTitle }
+    /// What the chip shows: the model Send runs.
+    private var chipTitle: String { modelTitle }
     /// The model's name without its provider ("Opus 5.5", not "Claude Opus 5.5"): the provider icon already says it, and the chip must fit a folded Duo.
     private var modelTitle: String {
         let full = ProjectModelPicker.title(model: selectedModel, family: draft.family)
@@ -1116,10 +1038,15 @@ private struct NewChatContent: View {
     private var placeholder: String { "Message" }
     /// What the draft's provider offers. A draft whose provider is not chosen yet is shown as Codex.
     private var capabilities: ProviderCapabilities {
-        var value = projects.capabilities(draft.family ?? .codex) // provider identity
-        if startsInT3Code { value.plan = .toggle; value.skills = false; value.attachments = false }
-        return value
+        projects.capabilities(draft.family ?? .codex) // provider identity
     }
+    /// What Send does while the computer can't be reached. A computer that serves T3 has no phone-side
+    /// outbox for new chats in practice (measured: t3-new-chat-offline.wctl, Send stays off), so it
+    /// does not promise one.
+    private var offlineSendLine: String {
+        model.t3Active ? "You can send once the computer is back." : "Send queues this until the computer is back."
+    }
+
     private var canSend: Bool {
         guard (draft.codexSkills ?? []).isEmpty || (draft.family != nil && capabilities.skills) else { return false }
         if model.dictation.blocksSending(conversationID: draftChat.id) { return false }
@@ -1130,12 +1057,7 @@ private struct NewChatContent: View {
               draft.attachmentCount <= 4,
               text.utf8.count <= 65536, !loadingAttachment else { return false }
         guard case .project = draft.destination else { return false }
-        // Read the saved choice before a fresh draft can send. A failed read
-        // offers Retry rather than silently ignoring an unknown default.
-        if !draft.isSubmitted, draft.startsInT3Code == nil, model.macConnected == true, savedT3Default == nil { return false }
-        // An explicit T3 choice waits until T3 Code can start it.
-        if startsInT3Code { return t3Blocked == nil && selectedModel != nil && !text.isEmpty }
-        return !checkingRecovery && providerProblem == nil && project != nil && selectedModel != nil && draft.family.map(projects.isAvailable) == true
+        return project != nil && selectedModel != nil && draft.family.map(projects.isAvailable) == true
     }
 
     /// Without a Project Send stays off, so say how to get one.
@@ -1217,37 +1139,9 @@ private struct NewChatContent: View {
         #endif
         .task(id: optionsLoadKey) {
             settleDestination()
-            await projects.loadOptions()
             if projects.supportsProjects == nil { await projects.refresh() }
             settleDestination()
             ensureModel()
-        }
-        .task(id: optionsLoadKey + ":t3") {
-            // Reads are scoped to their computer, so another computer's answer is never used.
-            // Keep the last answer while rereading: clearing it flips the destination for a moment.
-            await refreshT3Status()
-        }
-        .task(id: optionsLoadKey + ":recovery:\(draft.family?.rawValue ?? ""):\(draft.model ?? ""):\(startsInT3Code):\(recoveryRefresh)") {
-            let checkID = UUID(); recoveryCheckID = checkID
-            checkingRecovery = !startsInT3Code
-            defer { if recoveryCheckID == checkID { checkingRecovery = false } }
-            providerProblem = nil
-            guard !startsInT3Code else { return }
-            let scope = model.assignmentScope, request = draft.requestID, family = draft.family, selected = draft.model
-            let reason = await model.sendRecoveryReason(family: family, selectedModel: selected, refresh: recoveryRefresh > 0)
-            guard !Task.isCancelled, scope == model.assignmentScope, request == draft.requestID,
-                  family == draft.family, selected == draft.model else { return }
-            providerProblem = reason
-        }
-        // T3 Code's authorization can end while New chat stays open; the
-        // task above rereads it each time New chat appears.
-        .onChange(of: scenePhase) { _, phase in if phase == .active { Task { await refreshT3Status() } } }
-        .alert("Send again anyway?", isPresented: $confirmingT3Resend) {
-            Button("Cancel", role: .cancel) {}
-            Button("Send again anyway") { T3CodeLaunch.confirmResend(&draft); startSendConfirmed() }
-                .accessibilityIdentifier("new-chat-t3-resend")
-        } message: {
-            Text(T3CodeLaunch.resendWarning(macName: model.macName))
         }
         .alert("Discard this message?", isPresented: Binding(
             get: { discardingRecovery != nil }, set: { if !$0 { discardingRecovery = nil } }), presenting: discardingRecovery) { record in
@@ -1264,16 +1158,9 @@ private struct NewChatContent: View {
         .onChange(of: projects.projects.filter(\.isIncluded).map(\.id)) { _, _ in settleDestination(); ensureModel() }
         .onChange(of: draft.family) { _, _ in ensureModel() }
         .onChange(of: projects.options?.models) { _, _ in ensureModel() }
-        .onChange(of: startsInT3Code) { previous, current in
-            destinationChanged = true
-            let explicit = ownerToggledDestination
-            ownerToggledDestination = false
-            selectionNote = nil
-            if current { destinationNote = nil }
-            if previous, !current { adoptT3PermissionForNative() }
-            ensureModel(explaining: explicit)
-        }
-        .onChange(of: t3Status?.launchCatalog) { _, _ in ensureModel() }
+        .onChange(of: projects.t3Providers) { _, _ in ensureModel() }
+        .environment(\.t3ProviderCatalog, model.t3Active ? projects.t3Providers : nil)
+        .task(id: t3RefsKey) { await loadT3Refs() }
         .task(id: model.assignmentScope + ":" + draft.requestID) {
             reloadRecovery()
             model.reloadQueuedNewChats()
@@ -1315,6 +1202,7 @@ private struct NewChatContent: View {
     private var pickerContent: some View {
         // Erase baseContent so its ~24 modifiers do not nest on its opaque type
         // during one metadata walk on the physical phone's main stack.
+        // A computer that serves T3 takes pictures only, so Files offers only those.
         AnyView(baseContent).fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             guard importingFor == draft.requestID, canAttach else { return }
             if case .success(let urls) = result, !urls.isEmpty {
@@ -1384,13 +1272,6 @@ private struct NewChatContent: View {
         AnyView(pickerContent)
         .sheet(isPresented: Binding(get: { showingModel && !hasDisplayFold }, set: { showingModel = $0 })) { modelSheet }
         .sheet(isPresented: $showingVoice) { VoiceSheet(controller: model.voice, macName: model.macName, scene: shell) }
-        .sheet(isPresented: $showingT3Connection, onDismiss: { Task { await refreshT3Status() } }) {
-            NavigationStack {
-                ConnectedAppsView(model: model, computerControl: t3ComputerControl)
-            }
-            .environment(\.settingsInlineNavigation, false)
-            .presentationDragIndicator(.hidden)
-        }
         .sheet(item: $editingAnnotation) { pending in
             NewChatAnnotationEditor(pending: pending) { note in
                 guard let hostID, !sending, !draft.isSubmitted,
@@ -1476,7 +1357,7 @@ private struct NewChatContent: View {
             ["route": "new-chat", "composer": ["text": draft.text, "attachmentCount": draft.attachmentCount,
                 "attachmentHashes": (draft.attachments ?? []).map(\.sha256), "canSend": canSend,
                 "outbox": model.queuedNewChats.map { ["text": $0.text, "attachmentHashes": ($0.attachments ?? []).map(\.sha256)] as [String: Any] }],
-             "recovery": ["blocked": t3Blocked ?? "", "provider": providerProblem?.message ?? "", "failure": failure ?? ""],
+             "recovery": ["failure": failure ?? ""],
              "sheets": showingModel ? ["model"] : []]
         }, controls: {
             if showingModel {
@@ -1489,28 +1370,12 @@ private struct NewChatContent: View {
                 .init(id: "new-chat-draft", label: draft.text),
                 .init(id: "new-chat-send", label: "Send", enabled: canSend, tap: { startSend() }),
                 .init(id: "project-agent-picker", label: "Model", tap: { showingModel = true })]
-            if model.macConnected == false, !startsInT3Code {
-                controls.append(.init(id: "new-chat-offline", label: "Send queues this until the computer is back."))
-            }
-            if let providerProblem {
-                controls.append(.init(id: "new-chat-provider-recovery", label: providerProblem.message))
-                controls.append(.init(id: "new-chat-recovery-retry", label: recoveryNeedsModel ? "Choose model" : "Check again", tap: {
-                    if recoveryNeedsModel { showingModel = true } else { recoveryRefresh += 1 }
-                }))
-            }
-            if startsInT3Code, t3Status?.state == "expired" || t3Status?.state == "disconnected" {
-                controls.append(.init(id: "new-chat-t3-reconnect", label: "Connect T3 Code", tap: { showingT3Connection = true }))
-            }
-            if startsInT3Code, model.macConnected == true && (t3Status?.running == false || t3Status?.reachable == false || t3Status?.state == "unavailable") {
-                controls.append(.init(id: "new-chat-t3-retry", label: "Check again", tap: { Task { await model.check(renew: true, userInitiated: true); await refreshT3Status(refresh: true) } }))
-            }
-            if let t3Blocked { controls.append(.init(id: "new-chat-t3-note", label: t3Blocked)) }
-            if showsT3CodeToggle, startsInT3Code {
-                controls.append(.init(id: "composer-start-in-t3", label: "Start in T3 Code", tap: { toggleDestination() }))
+            if model.macConnected == false {
+                controls.append(.init(id: "new-chat-offline", label: offlineSendLine))
             }
             return controls
         }, actions: ["type": { args in draft.text += args["text"] ?? "" },
-                     "dismiss": { _ in showingModel = false; showingT3Connection = false },
+                     "dismiss": { _ in showingModel = false },
                      "send": { _ in startSend() },
                      "open-thread": { args in
                          // wonderctl sends an empty host when none is named: use this draft's computer.
@@ -1563,43 +1428,8 @@ private struct NewChatContent: View {
                     }.buttonStyle(.plain).font(.subheadline)
                 }.padding(.horizontal, 4)
             }
-            if let failure, startsInT3Code, t3UnconfirmedMessage == nil {
-                // Not started: the draft stays as typed; the reason shows open.
-                VStack(alignment: .leading, spacing: 4) {
-                    Label("Didn’t start in T3 Code", systemImage: "exclamationmark.triangle")
-                        .font(.caption.weight(.semibold))
-                    Text(failure).font(.caption).foregroundStyle(.secondary)
-                        .accessibilityIdentifier("new-chat-t3-failure-reason")
-                    Button("Try again") { startSend() }
-                        .font(.caption.weight(.semibold)).frame(minHeight: 44)
-                        .disabled(sending || !canSend)
-                        .accessibilityIdentifier("new-chat-t3-try-again")
-                }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12)
-                .accessibilityIdentifier("new-chat-t3-failure")
-            } else if let failure, draft.preparedConversationID.flatMap({ model.uploadFailures[$0] }) == nil {
+            if let failure, draft.preparedConversationID.flatMap({ model.uploadFailures[$0] }) == nil {
                 FailureDetails(draft.isSubmitted ? "Not confirmed" : "Couldn’t send", message: failure)
-            }
-            if sending, startsInT3Code {
-                Text("Starting in T3 Code on \(model.macName)…").font(.caption).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12)
-                    .accessibilityIdentifier("new-chat-t3-starting")
-            }
-            if let t3UnconfirmedMessage {
-                // Shown open, not in a disclosure: sending again could start a second thread.
-                VStack(alignment: .leading, spacing: 2) {
-                    Label(T3CodeLaunch.unconfirmedTitle, systemImage: "questionmark.circle")
-                        .font(.caption.weight(.semibold))
-                    Text(t3UnconfirmedMessage).font(.caption).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12)
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("new-chat-t3-unconfirmed")
-            }
-            if let t3Notice {
-                Text(t3Notice).font(.caption).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12)
-                    .accessibilityIdentifier("new-chat-t3-started")
             }
             // Keep a destination adjustment in the initial reading order,
             // before large picker rows or a provider sign-in recovery notice.
@@ -1645,77 +1475,31 @@ private struct NewChatContent: View {
                             editingAnnotation = draft.annotations?.first(where: { $0.id == item.id })
                         })
                 }
-                let planChip = projects.supportsModes && draft.planMode == true && capabilities.plan == .toggle
-                if planChip || startsInT3Code {
+                if model.t3Active, let project, let refs = t3Refs, refs.isRepo {
+                    NewChatWorkspaceStrip(workspace: draft.t3Workspace ?? .currentCheckout, refs: refs,
+                                          root: project.primaryFolder?.path ?? "",
+                                          hasAttachments: draft.attachmentCount > 0 || !(draft.annotations ?? []).isEmpty,
+                                          isDisabled: sending || draft.isSubmitted) { next in
+                        draft.t3Workspace = next == .currentCheckout ? .currentCheckout : next
+                    }
+                    .padding(.horizontal, 8).padding(.top, 4)
+                }
+                // T3's modes and Plan first live in the shield menu beside the model.
+                if !model.t3Active, projects.supportsModes, draft.planMode == true, capabilities.plan == .toggle {
                     HStack(spacing: 6) {
-                        if planChip { PlanModeChip(isDisabled: sending || draft.isSubmitted) { draft.planMode = nil } }
-                        if startsInT3Code { t3CodeChip }
+                        PlanModeChip(isDisabled: sending || draft.isSubmitted) { draft.planMode = nil }
                         Spacer(minLength: 0)
                     }.padding(.horizontal, 8).padding(.top, 4)
                 }
-                if let reason = t3DefaultFallback {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(reason).font(.caption).foregroundStyle(.secondary)
-                            .accessibilityIdentifier("new-chat-t3-default-fallback")
-                        if t3Status?.state != "connected" {
-                            Button { showingT3Connection = true } label: {
-                                Text("Connect T3 Code").font(.caption)
-                                    .frame(minHeight: 44).contentShape(Rectangle())
-                            }
-                                .accessibilityIdentifier("new-chat-t3-default-connect")
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12).padding(.top, 6)
-                }
-                if !draft.isSubmitted, draft.startsInT3Code == nil, t3DefaultsRead?.scope == model.assignmentScope, savedT3Default == nil {
-                    HStack {
-                        Text("Couldn’t read this computer’s new-chat default.").font(.caption).foregroundStyle(.secondary)
-                        Button { Task { await refreshT3Status() } } label: {
-                            Text("Retry").frame(minHeight: 44).contentShape(Rectangle())
-                        }.accessibilityIdentifier("new-chat-t3-default-retry")
-                    }.padding(.horizontal, 12)
-                }
-                if model.macConnected == false, !startsInT3Code {
+                if model.macConnected == false {
                     (typeSize.isAccessibilitySize
                         ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
                         : AnyLayout(HStackLayout(alignment: .firstTextBaseline))) {
                         // The computer reconnects on its own; the red dot beside its name is the only status.
-                        Text("Send queues this until the computer is back.")
+                        Text(offlineSendLine)
                             .font(.caption).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("new-chat-offline")
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12)
-                }
-                if let providerProblem, !startsInT3Code {
-                    (typeSize.isAccessibilitySize
-                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-                        : AnyLayout(HStackLayout(alignment: .firstTextBaseline))) {
-                        Text(providerProblem.message).font(.caption).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
-                            .accessibilityIdentifier("new-chat-provider-recovery")
-                        Button(recoveryNeedsModel ? "Choose model" : "Check again") {
-                            if recoveryNeedsModel { showingModel = true } else { recoveryRefresh += 1 }
-                        }
-                            .font(.caption).foregroundStyle(Color(uiColor: .systemBlue)).frame(minHeight: 44)
-                            .accessibilityIdentifier("new-chat-recovery-retry")
-                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12)
-                }
-                if startsInT3Code, let t3Blocked {
-                    // Send waits; say why and what to do.
-                    (typeSize.isAccessibilitySize
-                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-                        : AnyLayout(HStackLayout(alignment: .firstTextBaseline))) {
-                        Text(t3Blocked).font(.caption).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
-                            .accessibilityIdentifier("new-chat-t3-note")
-                        if t3Status?.state == "expired" || t3Status?.state == "disconnected" {
-                            Button("Connect T3 Code") { showingT3Connection = true }
-                                .font(.caption).foregroundStyle(Color(uiColor: .systemBlue)).frame(minHeight: 44)
-                                .accessibilityIdentifier("new-chat-t3-reconnect")
-                        } else if model.macConnected == true && (t3Status?.running == false || t3Status?.reachable == false || t3Status?.state == "unavailable") {
-                            Button("Check again") { Task { await model.check(renew: true, userInitiated: true); await refreshT3Status(refresh: true) } }
-                                .font(.caption).foregroundStyle(Color(uiColor: .systemBlue)).frame(minHeight: 44)
-                                .accessibilityIdentifier("new-chat-t3-retry")
-                        }
-                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.top, 6)
                 }
         }
     }
@@ -1742,13 +1526,14 @@ private struct NewChatContent: View {
                         }
                     },
                     canPasteImages: canAttach, pasteImages: pasteImages,
-                    completion: completionContext == nil ? nil : completion)
+                    completion: completionContext == nil ? nil : completion,
+                    returnSends: { if canSend { startSend() } })
                     .frame(maxWidth: .infinity)
                     .accessibilityLabel(placeholder)
                     .accessibilityIdentifier("new-chat-draft")
                     .onChange(of: completionContext, initial: true) { _, context in
                         completion.configure(context,
-                            loadCommands: { [model] in try await model.loadComposerCommands($0, family: $1, inT3Code: $2) },
+                            loadCommands: { [model] in try await model.loadComposerCommands($0, family: $1) },
                             searchFiles: { [model] in try await model.searchComposerFiles($0, query: $1, family: $2) },
                             searchThreads: { [model] in try await model.searchComposerThreads($0, query: $1) })
                     }
@@ -1780,12 +1565,8 @@ private struct NewChatContent: View {
                         }.disabled(!canAttach).accessibilityIdentifier("new-chat-add-sketch")
                         Button("Add media", systemImage: "photo.on.rectangle") { importingFor = draft.requestID; selectingPhoto = true }.disabled(!canAttach)
                         Button("Attach file", systemImage: "paperclip") { importingFor = draft.requestID; importing = true }.disabled(!canAttach)
-                        if showsT3CodeToggle, !startsInT3Code {
-                            Button("Start in T3 Code", systemImage: "terminal") { toggleDestination() }
-                                .accessibilityIdentifier("new-chat-add-t3")
-                        }
                     } label: { Image(systemName: "plus").font(.system(size: 22)).frame(width: 44, height: 44) }
-                    .disabled(sending || draft.isSubmitted).accessibilityLabel("Add").accessibilityHint("Attachments and Start in T3 Code").accessibilityIdentifier("new-chat-attach")
+                    .disabled(sending || draft.isSubmitted).accessibilityLabel("Add").accessibilityHint("Attachments").accessibilityIdentifier("new-chat-attach")
                     if project != nil {
                         projectSettings(placement: separatesComposerChoices ? .inputs : .inline)
                             .environment(\.composerCompactChips, composerControlWidth < 420 && !typeSize.isAccessibilitySize)
@@ -1796,7 +1577,7 @@ private struct NewChatContent: View {
                     }
                     DictationSendControls(controller: model.dictation, conversationID: draftChat.id) {
                     Button(action: startSend) {
-                        if sending || checkingRecovery { ProgressView().frame(width: 44, height: 44) }
+                        if sending { ProgressView().frame(width: 44, height: 44) }
                         else { Image(systemName: "arrow.up").font(.system(size: 20, weight: .semibold)).frame(width: 44, height: 44) }
                     }
                     .sendCircle(responds: canSend)
@@ -1830,22 +1611,6 @@ private struct NewChatContent: View {
                   fold.width < proxy.size.width / 2, fold.minX > 0, fold.maxX < proxy.size.width else { return nil }
             return fold
         } action: { setupFold = $0 }
-    }
-
-    /// Where Send runs this chat, in the draft's own controls rather than the system bar.
-    /// An owner flip arms the note for the destination change it causes; a flip that changes nothing leaves nothing armed.
-    private func toggleDestination() {
-        let before = startsInT3Code
-        ownerToggledDestination = true
-        draft.startsInT3Code = !before
-        if startsInT3Code == before { ownerToggledDestination = false }
-    }
-
-    /// Shows that Send starts this chat in T3 Code; tapping removes it. Added back from the + menu.
-    private var t3CodeChip: some View {
-        ComposerModeChip(title: "T3 Code", systemImage: "terminal", label: "Start in T3 Code",
-                         hint: "Removes T3 Code; the chat starts in Cupola", id: "composer-start-in-t3",
-                         isDisabled: sending || draft.isSubmitted) { toggleDestination() }
     }
 
     private var computerMenu: some View {
@@ -1981,19 +1746,16 @@ private struct NewChatContent: View {
         sending = false
         linkedProjectID = nil
         let previous = draft
-        let previousDestinationIsT3 = startsInT3Code
         let saved = NewChatDraftStore.load(host: host)
         var next = NewChatDraft.switching(from: draft, toSaved: saved)
-        let preservesPendingChoices = next.isSubmitted || T3CodeLaunch.unconfirmedLaunch(next) != nil
+        let preservesPendingChoices = next.isSubmitted
         // Each computer retains its words and Project. The current picker
         // choices travel with the switch and are revalidated at the destination.
         pendingComputerSelection = preservesPendingChoices ? nil : previous
         if !preservesPendingChoices {
             next.family = previous.family; next.model = previous.model; next.effort = previous.effort
             next.serviceTier = previous.serviceTier; next.access = previous.access
-            next.startsInT3Code = previousDestinationIsT3; next.t3RuntimeMode = previous.t3RuntimeMode
         }
-        switchedComputer = true
         destinationChanged = true
         selectionNote = nil
         destinationNote = preservesPendingChoices ? "Restored this computer’s pending message and its saved choices." : nil
@@ -2012,11 +1774,9 @@ private struct NewChatContent: View {
         let modelLabel = ComposerModelLabel(family: draft.family, title: modelTitle, fast: speed != nil)
         let efforts = selectedModel?.reasoningEfforts ?? []
         return ComposerSettingsRow(placement: placement) {
-            HStack(spacing: 0) {
-                permissionMenu(family: family)
-                    .fixedSize(horizontal: true, vertical: false)
-                composerInputControls
-            }
+            composerInputControls
+        } permissions: {
+            permissionMenu(family: family)
         } model: {
             Button { showingModel = true } label: {
                 modelLabel.pillPopover(isPresented: Binding(get: { showingModel && hasDisplayFold }, set: { showingModel = $0 })) {
@@ -2043,23 +1803,15 @@ private struct NewChatContent: View {
     }
 
     @ViewBuilder private func permissionMenu(family: AgentFamily) -> some View {
-        if startsInT3Code {
-            Menu {
-                ForEach(T3CodeCatalog.permissionOrder(t3Status?.launchCatalog?.provider(for: draft.model)?.runtimeModes ?? []), id: \.self) { mode in
-                    Button { draft.t3RuntimeMode = mode } label: {
-                        if draft.t3RuntimeMode == mode { Label(T3CodeCatalog.permissionTitle(mode), systemImage: "checkmark") }
-                        else { Text(T3CodeCatalog.permissionTitle(mode)) }
-                    }.accessibilityIdentifier("new-chat-t3-permission:" + mode)
-                }
-            } label: {
-                ComposerPermissionsLabel()
-                    .foregroundStyle(draft.t3RuntimeMode == "full-access" ? Color.orange : Color.primary)
+        if model.t3Active {
+            // T3's permission modes for the chosen agent, and Plan first.
+            T3PermissionsMenu(modes: T3ThreadModes(runtimeMode: ProjectLibrary.t3NewChatRuntimeMode(draft, settings: model.t3AgentSettings),
+                                                   interactionMode: draft.planMode == true ? .plan : .default),
+                              supported: projects.t3Providers?.provider(family)?.runtimeModes,
+                              isDisabled: sending || draft.isSubmitted, identifier: "new-chat-access") { next in
+                draft.t3RuntimeMode = next.runtimeMode
+                draft.planMode = next.plan ? true : nil
             }
-            .menuOrder(.fixed)
-            .disabled(sending || draft.isSubmitted || t3Status?.launchCatalog?.provider(for: draft.model)?.runtimeModes.isEmpty != false)
-            .accessibilityLabel("Permissions")
-            .accessibilityValue(draft.t3RuntimeMode.map(T3CodeCatalog.permissionTitle) ?? "Unavailable")
-            .accessibilityIdentifier("new-chat-access")
         } else {
             ProjectAccessMenu(family: family, capabilities: capabilities, supportsModes: projects.supportsModes, access: draft.access,
                               isDisabled: sending || draft.isSubmitted, identifier: "new-chat-access") { choice in
@@ -2096,11 +1848,14 @@ private struct NewChatContent: View {
     private var modelSheet: some View {
         NavigationStack {
             WonderForm {
-                if t3CatalogMissing {
+                if t3AgentsMissing {
                     Section {
-                        Text(t3Blocked ?? "Reading T3 Code’s models…").foregroundStyle(.secondary)
-                        Button("Retry") { Task { await refreshT3Status() } }.accessibilityIdentifier("new-chat-t3-catalog-retry")
-                    }
+                        Text(projects.t3ProvidersUnreadable
+                             ? "Couldn’t read the agents on \(model.macName). Cupola keeps trying while it’s in reach."
+                             : "Reading the agents on \(model.macName)…")
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("new-chat-agents-note")
+                    } header: { Text("Agent").accessibilityIdentifier("sheet-top") }
                 } else {
                 HarnessModelPicker(
                     family: draft.family, offered: pickerFamilies.contains, canChoose: pickerAvailable,
@@ -2108,45 +1863,21 @@ private struct NewChatContent: View {
                     hasModels: !familyModels.isEmpty, query: modelSearch, selectedModel: draft.model,
                     speeds: selectedModel?.serviceTiers ?? [], speed: draft.serviceTier ?? "default",
                     computerName: model.macName, identifier: "new-chat",
+                    t3: model.t3Active ? projects.t3Providers : nil,
                     chooseFamily: choosePickerFamily,
                     chooseModel: choosePickerModel,
                     chooseSpeed: { draft.serviceTier = $0 },
-                    middle: {
-                        if let t3CatalogSearchError, startsInT3Code {
-                            Section { Text(t3CatalogSearchError).foregroundStyle(.secondary) }
-                        }
-                    },
+                    middle: { EmptyView() },
                     trailing: { workingFolderSection })
                 }
             }
             .listSectionSpacing(hasDisplayFold ? .custom(8) : .default)
             .foregroundStyle(.primary)
             .disabled(sending || draft.isSubmitted)
+            .environment(\.t3ProviderCatalog, model.t3Active ? projects.t3Providers : nil)
             .pinnedSheetHeader("", search: searchingModels
                 ? SheetSearch(text: $modelSearch, prompt: "Search models", identifier: "new-chat-model-search") : nil)
             .onDisappear { modelSearch = "" }
-            .task(id: model.assignmentScope + ":" + String(startsInT3Code) + ":" + modelSearch) {
-                t3CatalogSearchError = nil
-                let query = modelSearch.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard startsInT3Code, !query.isEmpty else { return }
-                let scope = model.assignmentScope
-                do {
-                    try await Task.sleep(for: .milliseconds(300))
-                    let result: T3CodeStatus = try await model.manage("/api/v1/t3-code?search=" + ConnectionModel.escape(String(query.prefix(200))))
-                    guard !Task.isCancelled, scope == model.assignmentScope, startsInT3Code,
-                          query == modelSearch.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
-                    guard let catalog = result.launchCatalog, let current = t3Status?.launchCatalog else {
-                        t3CatalogSearchError = result.launchCatalogError ?? "Couldn’t search T3 Code’s models. Try searching again."
-                        return
-                    }
-                    t3Read?.status.launchCatalog = current.mergingSearch(catalog, selected: draft.model)
-                } catch is CancellationError {
-                } catch {
-                    if !Task.isCancelled, scope == model.assignmentScope {
-                        t3CatalogSearchError = "Couldn’t search T3 Code’s models. Try searching again."
-                    }
-                }
-            }
         }
         .alert("Switch working folder?", isPresented: $showingFolderChangeConfirmation,
                presenting: pendingFolderSelection) { folder in
@@ -2164,7 +1895,7 @@ private struct NewChatContent: View {
         var next = draft
         next.chooseFamily(family, capabilities: projects.capabilities(family))
         draft = next
-        ensureModel(explaining: true, ownerPickedProvider: true)
+        ensureModel(explaining: true)
     }
 
     private func choosePickerModel(_ option: AgentOptions.Model) {
@@ -2177,24 +1908,33 @@ private struct NewChatContent: View {
     /// Drives the mounted picker for explicit semantic layout probes.
     /// Native input runs separately through AXe or the simulator touch rig.
     private var pickerDriverSurface: DiagnosticTestDriver.Surface {
-        .init(priority: DiagnosticSubagentFixture.t3CodePickerFixture ? 250 : 5, active: { !showingComputer && !showingT3Connection && !shell.settingsOpen }, state: {
-            ["route": "new-chat", "newChat": ["host": hostID ?? "", "t3": startsInT3Code, "destination": startsInT3Code ? "T3 Code" : "Cupola", "chip": chipTitle,
+        // Above the composer's surface where the picker's agents are under test (also on a computer that serves T3).
+        // Any full page (Settings, Automations, Usage…) covers it.
+        .init(priority: model.t3Active ? 250 : 5, active: { !showingComputer && shell.page == nil }, state: {
+            ["route": "new-chat", "newChat": ["host": hostID ?? "", "chip": chipTitle,
                 "model": draft.model ?? "", "effort": draft.effort ?? "", "speed": draft.serviceTier ?? "default",
-                "permission": draft.t3RuntimeMode ?? ""],
+                "family": draft.family?.rawValue ?? "",
+                // On a computer that serves T3: its agents as the sheet lists them.
+                "agents": model.t3Active ? (projects.t3Providers?.providers ?? []).map { provider -> [String: Any] in
+                    ["id": provider.instanceId, "name": provider.name, "acp": provider.isACP, "available": provider.isAvailable,
+                     "reason": provider.unavailableReason as Any? ?? NSNull(), "models": provider.models.map(\.id)]
+                } : []],
              "semanticMenus": driverMenu.map { [$0] } ?? [], "sheets": showingModel ? ["model"] : []]
         }, controls: {
             let enabled = !sending && !draft.isSubmitted
             if showingModel {
                 var controls: [DiagnosticTestDriver.Control] = [.init(id: "sheet-top", label: "Agent")]
-                if t3CatalogMissing {
-                    controls.append(.init(id: "new-chat-t3-catalog-retry", label: "Retry", tap: { Task { await refreshT3Status() } }))
-                    return controls
-                }
                 if searchingModels {
                     controls.append(.init(id: "new-chat-model-search", label: "Search models", value: modelSearch, tap: {}))
                 }
-                for family in AgentFamily.allCases.filter({ $0 == draft.family || pickerFamilies.contains($0) }) {
-                    controls.append(.init(id: "new-chat-agent:" + family.rawValue, label: family.title,
+                if t3AgentsMissing {
+                    controls.append(.init(id: "new-chat-agents-note", label: projects.t3ProvidersUnreadable ? "Couldn’t read the agents" : "Reading the agents"))
+                }
+                for family in pickerAgentRows {
+                    // As VoiceOver reads the row: the name, then why it can't be chosen.
+                    let reason = model.t3Active ? projects.t3Providers?.provider(family)?.unavailableReason : nil
+                    controls.append(.init(id: "new-chat-agent:" + family.rawValue,
+                        label: (agentName(family) ?? family.title) + (reason.map { ", " + $0 } ?? ""),
                         enabled: enabled && pickerAvailable(family), tap: { choosePickerFamily(family) }))
                 }
                 for option in ProjectModelPicker.matching(familyModels, query: searchingModels ? modelSearch : "") {
@@ -2205,9 +1945,6 @@ private struct NewChatContent: View {
                     controls.append(.init(id: "new-chat-speed:" + tier.id, label: tier.label, enabled: enabled,
                         tap: { draft.serviceTier = tier.id }))
                 }
-                if startsInT3Code, t3Status?.launchCatalog == nil {
-                    controls.append(.init(id: "new-chat-t3-catalog-retry", label: "Retry", tap: { Task { await refreshT3Status() } }))
-                }
                 return controls
             }
             if showingConnectionPicker {
@@ -2216,30 +1953,16 @@ private struct NewChatContent: View {
                         enabled: enabled, tap: { showingConnectionPicker = false; choose(host: saved.credential.hostInstallationId) })
                 }
             }
-            if driverMenu == "attachments" {
-                // Mirrors the + menu: Start in T3 Code is offered only while the chip is absent.
-                return showsT3CodeToggle && !startsInT3Code
-                    ? [.init(id: "new-chat-add-t3", label: "Start in T3 Code", enabled: enabled, tap: { toggleDestination(); driverMenu = nil })] : []
-            }
-            if driverMenu == "permissions", startsInT3Code {
-                return T3CodeCatalog.permissionOrder(t3Status?.launchCatalog?.provider(for: draft.model)?.runtimeModes ?? []).map { mode in
-                    .init(id: "new-chat-t3-permission:" + mode, label: T3CodeCatalog.permissionTitle(mode), enabled: enabled,
-                          tap: { draft.t3RuntimeMode = mode; driverMenu = nil })
-                }
-            }
+            if driverMenu == "attachments" { return [] }
             var controls: [DiagnosticTestDriver.Control] = [
                 .init(id: "new-chat-draft", label: draft.text),
-                .init(id: "project-agent-picker", label: modelTitle, value: [draft.family?.title, speed?.label, startsInT3Code ? "T3 Code" : "Cupola"].compactMap { $0 }.joined(separator: ", "), enabled: enabled, tap: { showingModel = true }),
+                .init(id: "project-agent-picker", label: modelTitle, value: [agentName(draft.family), speed?.label].compactMap { $0 }.joined(separator: ", "), enabled: enabled, tap: { showingModel = true }),
                 .init(id: "connection-picker", label: model.macName, enabled: enabled, tap: { showingConnectionPicker = true }),
-                .init(id: "new-chat-access", label: "Permissions", value: draft.t3RuntimeMode.map(T3CodeCatalog.permissionTitle) ?? "", enabled: enabled, tap: { driverMenu = "permissions" }),
+                .init(id: "new-chat-access", label: "Permissions", enabled: enabled),
                 .init(id: "new-chat-attach", label: "Attach", enabled: enabled, tap: { driverMenu = "attachments" })]
-            if showsT3CodeToggle, startsInT3Code {
-                controls.append(.init(id: "composer-start-in-t3", label: "Start in T3 Code", enabled: enabled, tap: { toggleDestination() }))
-            }
             if let effort = selectedModel?.reasoningEfforts.first(where: { $0.id == draft.effort }) {
                 controls.append(.init(id: "new-chat-effort", label: "Effort", value: effort.label))
             }
-            if let t3Blocked, startsInT3Code { controls.append(.init(id: "new-chat-t3-note", label: t3Blocked)) }
             if let selectionChangeMessage { controls.append(.init(id: "new-chat-selection-note", label: selectionChangeMessage)) }
             return controls
         }, actions: ["type": { arguments in
@@ -2248,13 +1971,17 @@ private struct NewChatContent: View {
         }, "dismiss": { _ in
             guard showingModel || showingConnectionPicker || driverMenu != nil else { throw DiagnosticTestDriver.DriverError("No picker presentation to dismiss") }
             showingModel = false; showingConnectionPicker = false; driverMenu = nil
+        }, "send": { _ in
+            // On a computer that serves T3 this surface is in front of the composer's, so it sends too.
+            guard !showingModel, !showingConnectionPicker, driverMenu == nil else { throw DiagnosticTestDriver.DriverError("Close the picker before sending") }
+            startSend()
         }])
     }
     #endif
 
     @ViewBuilder private var workingFolderSection: some View {
         if let project, project.folders.count > 1 {
-            Section(startsInT3Code ? "Worktree" : "Working folder") {
+            Section("Working folder") {
                 ForEach(project.folders) { folder in
                     Button {
                         guard folder.id != (draft.folderId ?? project.primaryFolder?.id) else { return }
@@ -2302,7 +2029,7 @@ private struct NewChatContent: View {
     /// provider, else the computer's default.
     /// `explaining` is true only for the call an owner action triggers, so a
     /// change they did not choose never produces an "Adjusted …" note.
-    private func ensureModel(explaining: Bool = false, ownerPickedProvider: Bool = false) {
+    private func ensureModel(explaining: Bool = false) {
         guard !draft.isSubmitted, let project else { return }
         // A draft saved before its provider was known starts from the project's.
         var next = draft
@@ -2312,13 +2039,9 @@ private struct NewChatContent: View {
             if next != draft { draft = next }
             return
         }
-        // Resolve the computer's destination default before using its native
-        // catalog; otherwise a late T3 read can silently change the provider.
-        if draft.startsInT3Code == nil, savedT3Default == nil, model.macConnected == true { return }
-        if startsInT3Code, t3Status?.launchCatalog == nil { return }
         // Keep an explicit unavailable choice visible until the owner picks
-        // another model, unless they changed destination (T3 Code or computer).
-        if !startsInT3Code, !destinationChanged, pendingComputerSelection == nil,
+        // another model, unless they changed computer.
+        if !destinationChanged, pendingComputerSelection == nil,
            let selected = draft.model, !familyModels.contains(where: { $0.id == selected }) { return }
         let before = next
         let available = pickerFamilies.filter { family in
@@ -2327,15 +2050,13 @@ private struct NewChatContent: View {
         if !available.contains(next.family ?? .codex), let first = available.first { // provider identity: default provider
             next.chooseFamily(first, capabilities: projects.capabilities(first))
         }
-        var models = pickerModels.filter { !$0.hidden && $0.family == next.family }
+        let models = pickerModels.filter { !$0.hidden && $0.family == next.family }
         // The same model listed under another catalogue's identifier is not a change.
         var sameModelRemapped = false
-        // Preserve an equivalent native/T3 model before using the destination's default.
+        // Preserve an equivalent model before using the destination's default.
         if !models.contains(where: { $0.id == next.model }), let old = next.model {
-            let nativeID = t3Status?.launchCatalog?.nativeModel(old) ?? old
-            // The old id may come from either catalogue (turning T3 Code on or off).
-            let oldTitle = (projects.options?.models.first(where: { $0.id == old })
-                ?? t3Status?.launchCatalog?.models.first(where: { $0.id == old }))?.displayName
+            let nativeID = old
+            let oldTitle = projects.options?.models.first(where: { $0.id == old })?.displayName
             // Same name in another catalogue ("Claude Sonnet 5.5" vs "Sonnet 5.5") is the same model.
             func plainName(_ name: String?) -> String? {
                 guard var text = name?.lowercased() else { return nil }
@@ -2364,14 +2085,6 @@ private struct NewChatContent: View {
                 sameModelRemapped = exact != nil
             }
         }
-        // A model T3 Code doesn't offer has no equivalent to keep: start from
-        // Claude, which T3 Code runs by default, not the first provider listed.
-        // A provider the owner just picked is kept (its model is still nil).
-        if startsInT3Code, !ownerPickedProvider, next.family != .claude, available.contains(.claude), // provider identity: T3 default
-           !models.contains(where: { $0.id == next.model }) {
-            next.chooseFamily(.claude, capabilities: projects.capabilities(.claude))
-            models = pickerModels.filter { !$0.hidden && $0.family == .claude } // provider identity: T3 default
-        }
         next.ensureModel(among: models, remembered: project.lastModel(for: next.family))
         if let option = models.first(where: { $0.id == next.model }) {
             // A replacement model can still support the previous effort/speed.
@@ -2383,12 +2096,6 @@ private struct NewChatContent: View {
                 ?? tiers.first { $0.id == "default" } ?? tiers.first
             next.serviceTier = tier?.id
         }
-        if startsInT3Code, let provider = t3Status?.launchCatalog?.provider(for: next.model) {
-            let desired = next.t3RuntimeMode ?? nativeT3Permission
-            if !provider.runtimeModes.contains(desired) {
-                next.t3RuntimeMode = provider.runtimeModes.first(where: { $0 == "approval-required" }) ?? provider.runtimeModes.first
-            } else { next.t3RuntimeMode = desired }
-        }
         var changed: [String] = []
         if before.family != nil, before.family != next.family { changed.append("provider") }
         if before.model != nil, before.model != next.model, !sameModelRemapped { changed.append("model") }
@@ -2397,18 +2104,13 @@ private struct NewChatContent: View {
             let tier = option?.serviceTiers?.first { $0.id == id }
             return (tier?.label ?? ((id == nil || id == "default") ? "standard" : id!)).lowercased()
         }
-        let oldOption = (projects.options?.models.first(where: { $0.id == before.model })
-            ?? t3Status?.launchCatalog?.models.first(where: { $0.id == before.model }))
+        let oldOption = projects.options?.models.first(where: { $0.id == before.model })
         if before.serviceTier != nil,
            tierName(before.serviceTier, in: oldOption) != tierName(next.serviceTier, in: models.first { $0.id == next.model }) {
             changed.append("speed")
         }
-        if startsInT3Code, (before.t3RuntimeMode ?? nativeT3Permission) != next.t3RuntimeMode
-            || (startsInT3Code && before.t3RuntimeMode == nil && before.accessMode == .readOnly) {
-            changed.append("permissions (\(next.t3RuntimeMode.map(T3CodeCatalog.permissionTitle) ?? "unavailable"))")
-        }
         if !changed.isEmpty, explaining {
-            let destination = startsInT3Code ? "T3 Code" : "Cupola"
+            let destination = "Cupola"
             let oldName = oldOption.map { ProjectModelPicker.title(model: $0, family: before.family) }
             let newOption = models.first { $0.id == next.model }
             if changed.contains("model") || changed.contains("provider"), let oldName, let newOption {
@@ -2419,23 +2121,6 @@ private struct NewChatContent: View {
             }
         }
         if next != draft { draft = next }
-    }
-
-    private var nativeT3Permission: String {
-        if draft.accessMode == .fullAccess { return "full-access" }
-        switch draft.claudeApproval {
-        case .auto: return "auto"
-        case .acceptEdits: return "auto-accept-edits"
-        default: return "approval-required"
-        }
-    }
-
-    private func adoptT3PermissionForNative() {
-        guard let mode = draft.t3RuntimeMode, !draft.isSubmitted else { return }
-        draft.accessMode = mode == "full-access" ? .fullAccess : .workspace
-        if draft.family == .claude { // provider identity: permission mapping
-            draft.claudeApproval = mode == "auto" ? .auto : mode == "auto-accept-edits" ? .acceptEdits : .ask
-        }
     }
 
     private func importAttachment(_ load: @escaping @MainActor () async throws -> [StagedFile]) {
@@ -2478,15 +2163,7 @@ private struct NewChatContent: View {
         }
     }
 
-    /// Why this draft's last T3 Code launch may have started; nil otherwise.
-    private var t3UnconfirmedMessage: String? { T3CodeLaunch.unconfirmedLaunch(draft) }
-
     private func startSend() {
-        if t3UnconfirmedMessage != nil { confirmingT3Resend = true; return }
-        startSendConfirmed()
-    }
-
-    private func startSendConfirmed() {
         guard !sendTask.isActive else { return }
         let generation = sendTask.generation
         sendTask.start(Task { await send(generation: generation) })
@@ -2501,17 +2178,7 @@ private struct NewChatContent: View {
         guard generation == sendTask.generation, canSend,
               case .project(let projectID) = draft.destination, let hostID,
               let device = model.connection?.credential.deviceId else { return }
-        sending = true; failure = nil; t3Notice = nil
-        if startsInT3Code {
-            // Freeze the resolved default for retries and uncertain outcomes.
-            draft.startsInT3Code = true
-            await launchInT3Code(projectID: projectID, hostID: hostID)
-            return
-        }
-        let recoveryScope = model.assignmentScope, recoveryRequest = draft.requestID
-        let reason = await model.sendRecoveryReason(family: draft.family, selectedModel: draft.model)
-        guard !Task.isCancelled, recoveryScope == model.assignmentScope, recoveryRequest == draft.requestID else { return }
-        if let reason { providerProblem = reason; return }
+        sending = true; failure = nil
         guard !(draft.annotations ?? []).contains(where: \.sourceChanged) else {
             failure = "A file you commented on changed. Remove that comment and select the current content before sending."
             return
@@ -2593,81 +2260,6 @@ private struct NewChatContent: View {
             failure = draft.preparedConversationID.flatMap { model.uploadFailures[$0] }
                 ?? "Your computer didn’t confirm the new thread. Send again to retry the same request; it won’t start twice."
         }
-    }
-
-    /// Start in T3 Code (`T3CodeSubmission`): the Mac answers the thread's
-    /// conversation, which opens at once with the message and "Starting in
-    /// T3 Code…"; T3 Code's agent session joins that same conversation.
-    private func launchInT3Code(projectID: String, hostID: String) async {
-        if let t3Blocked { failure = t3Blocked; return }
-        let scope = model.assignmentScope, requestID = draft.requestID
-        let outcome = await T3CodeSubmission.launch(draft, host: hostID, projectID: projectID, project: project,
-            planToggle: projects.supportsModes && capabilities.plan == .toggle, model: model, catalog: t3Status?.launchCatalog)
-        guard scope == model.assignmentScope, self.hostID == hostID, draft.requestID == requestID else { return }
-        switch outcome {
-        case .cancelled: return
-        case .failed(let message, let refreshed):
-            failure = message
-            // A confirmed retry that is refused leaves the earlier launch
-            // still unconfirmed: the saved draft kept the mark, so ask again.
-            draft.t3LaunchUnconfirmed = T3CodeSubmission.storedUnconfirmed(host: hostID, requestID: requestID)
-            if let refreshed { t3ReadGeneration += 1; t3Read = (scope, refreshed) }
-        case .mayHaveStarted(let message, let refreshed):
-            draft.t3LaunchUnconfirmed = message
-            t3ReadGeneration += 1; t3Read = (scope, refreshed)
-        case .started(let next, let conversationID):
-            draft = next
-            projects.loadThreads(projectID)
-            guard let conversationID else {
-                t3Notice = T3CodeLaunch.startedNotice(macName: model.macName)
-                return
-            }
-            // Opened like any new chat; the conversation shows the message
-            // and that it is starting in T3 Code.
-            do {
-                let chat = model.projectChat(try await projects.loadDetail(conversationID))
-                guard scope == model.assignmentScope, self.hostID == hostID else { return }
-                shell.open(host: hostID, conversation: chat.id)
-            } catch {
-                t3Notice = T3CodeLaunch.startedNotice(macName: model.macName)
-            }
-        }
-    }
-
-    /// Reads this computer's T3 Code connection, keeping the last answer
-    /// while a new read is in flight so the menu doesn't flicker.
-    private func refreshT3Status(refresh: Bool = false) async {
-        guard model.macConnected == true else { return }
-        t3ReadGeneration += 1
-        let generation = t3ReadGeneration, scope = model.assignmentScope
-        async let defaults: DefaultModelPreferences? = try? model.manage("/api/v1/settings/default-models")
-        // A read that fails outright says nothing about T3 Code: keep the last
-        // answer unless the owner asked to check again.
-        let read = await model.t3CodeStatus(refresh: refresh, catalog: true)
-        if read == nil, !refresh, t3Status != nil { _ = await defaults; return }
-        var status = read ?? T3CodeStatus(state: "unavailable")
-        // T3's short list can omit a model chosen through search. Recheck it
-        // by name before replacing it with a destination default.
-        if let previous = t3Status?.launchCatalog, let rawModel = previous.nativeModel(draft.model),
-           let current = status.launchCatalog, current.provider(for: draft.model) == nil,
-           let searched: T3CodeStatus = try? await model.manage("/api/v1/t3-code?search=" + ConnectionModel.escape(rawModel)),
-           let catalog = searched.launchCatalog {
-            status.launchCatalog = current.mergingSearch(catalog, selected: draft.model)
-        }
-        let preferences = await defaults
-        guard !Task.isCancelled, generation == t3ReadGeneration, scope == model.assignmentScope else { return }
-        t3Read = (scope, status)
-        if status.state == "connected" { destinationNote = nil }
-        t3DefaultsRead = (scope, preferences.map { $0.startsInT3Code == true })
-        if switchedComputer {
-            switchedComputer = false
-            if status.state != "connected", !draft.isSubmitted,
-               T3CodeLaunch.unconfirmedLaunch(draft) == nil, draft.startsInT3Code == true {
-                draft.startsInT3Code = false
-                destinationNote = "T3 Code isn’t connected on \(model.macName). Starting in Cupola."
-            }
-        }
-        ensureModel()
     }
 
     private func rejectSubmission(host: String) {

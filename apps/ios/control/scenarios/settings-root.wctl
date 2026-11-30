@@ -1,0 +1,55 @@
+# Settings on a computer that serves T3: the root groups Computers, Agents (Providers, Keep working; Secrets only for computers without T3), This iPhone (Notifications, Chats, Voice, Appearance) and Help & About; Agents › Providers lists the agents with T3's ACP agents and opens a provider page with its New chats defaults (Model); the computer page is slim (connection, Cupola, Reach from anywhere, Advanced) with no Providers, Connected apps, Projects, Cupola skills or Start new chats in T3 Code; Chats holds the confirmations and Help & About the version. Several computers' title menu: settings-computer-menu.wctl (iPhone, Duo) and settings-computer-menu-ipad.wctl. Scripted T3 server and fixture computers only, no model
+# devices: iphone ipad duo
+# Source: ConnectionsView.settingsSections, SettingsPages.swift (AgentsComputerPage, AgentsProvidersList, SettingsChatsPage, SettingsHelpAboutPage), ConnectionDetail.
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats,acp-registry
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id sidebar-settings --timeout 15
+tap --id sidebar-settings
+wait --id settings-agents-providers --timeout 15
+order --axis y --ids settings-computer:diagnostic-host,settings-add-computer,settings-agents-providers,settings-keep-working,settings-archive,settings-notifications-row,settings-chats
+wait --id settings-chats --contains "Steer" --timeout 10
+shot settings-root
+# Agents › Providers: the agents on this computer, and T3's ACP agents.
+tap --id settings-agents-providers
+wait --id settings-provider:codex --contains "Ready" --timeout 15
+wait --id settings-provider:acp_gemini --contains "Gemini CLI" --timeout 15
+wait --id settings-acp-agents --contains "Add an agent" --timeout 15
+# One computer: a plain title, no computer menu.
+wait --id settings-computer-menu --gone --timeout 5
+shot settings-root-providers
+tap --id settings-provider:claudeAgent
+wait --id provider-default-model:claudeAgent --timeout 15
+shot settings-root-provider
+back
+wait --id settings-provider:codex --timeout 10
+back
+# The computer page: connection and Cupola only.
+wait --id settings-computer:diagnostic-host --timeout 10
+tap --id settings-computer:diagnostic-host
+wait --id connection-rename --timeout 15
+wait --id connection-state --timeout 10
+wait --id settings-provider:codex --gone --timeout 5
+wait --id settings-acp-agents --gone --timeout 2
+reveal up --id connection-details
+shot settings-root-computer
+back
+# This iPhone › Chats: the send choice, links, pills and the one confirmation (deleting automations; archiving asks nothing).
+# Agents › Archive puts Chats below the folded Duo's fold.
+wait --id settings-chats --timeout 10
+reveal up --id settings-chats
+tap --id settings-chats
+wait --id settings-follow-up --timeout 10
+wait --id settings-confirm-archive --never 1
+wait --id settings-confirm-delete --timeout 5
+shot settings-root-chats
+back
+reveal up --id settings-help-about
+wait --id settings-help-about --contains "(" --timeout 10
+tap --id settings-help-about
+wait --id settings-version --contains "(" --timeout 10
+wait --id settings-acknowledgements --timeout 5
+shot settings-root-help-about
+

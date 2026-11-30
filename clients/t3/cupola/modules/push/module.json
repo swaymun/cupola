@@ -1,0 +1,34 @@
+{
+  "group": "push",
+  "ported": true,
+  "owns": "push notifications: config, registration, revocation, routes, the preview encryption and external-run notifications",
+  "rpcMethods": [],
+  "httpRoutes": [
+    "GET /api/v1/push/config",
+    "POST /api/v1/push/registration",
+    "POST /api/v1/push/revoke",
+    "GET /api/v1/push/routes/{route}"
+  ],
+  "rust": [
+    {
+      "path": "crates/wonderd/src/push.rs",
+      "count": 1053
+    },
+    {
+      "path": "crates/wonder-store/src/push.rs",
+      "count": 3646
+    },
+    {
+      "path": "crates/wonderd/src/external_push.rs",
+      "count": 1392
+    }
+  ],
+  "rustLines": 6091,
+  "oracle": "tests/oracle/push",
+  "existingOracles": [
+    "packages/protocol/fixtures/push-v1.json",
+    "packages/protocol/fixtures/push-preview-v1.json",
+    "tests/oracle/crypto/actions.json"
+  ],
+  "docs": []
+}

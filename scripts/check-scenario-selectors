@@ -5,7 +5,7 @@
   scripts/check-scenario-selectors --list    # also print allowlisted ones
 
 A scenario step (`wait`, `tap`, `axe-tap`, `hold`, `reveal`, `assert`, `order --ids`,
-`swipe --in/--from`, `reveal --in`) names an element by `--id` (accessibility identifier), `--label`
+`swipe --in/--from`, `reveal --in`, `drag --id/--to-id`) names an element by `--id` (accessibility identifier), `--label`
 (the whole label) or `--contains` (part of a label or value). When the app renames
 or removes that element, the scenario only fails on a simulator. This check finds
 those steps statically: each selector must match a string literal in the shipped
@@ -31,6 +31,19 @@ Anything else (system UI, SF Symbol labels, text the host or a fixture file
 supplies) goes in scripts/scenario-selectors-allowlist.json with a reason. An
 allowlist entry that no longer matches any failing selector is reported, so the
 list stays exact.
+
+Every `launch --fixture NAME` must name a Diagnostics flag the app still reads:
+`scripts/wonderctl launch` accepts NAME when `-diagnostics-NAME` or `-NAME` is a
+string literal in apps/ios/Wonder, and refuses the launch otherwise. When a change
+removes a fixture's flag, port the scenario to the fixtures that remain (see
+`scripts/wonderctl fixtures`) rather than restoring a handler the phone no longer calls.
+
+The check also reads apps/ios/CONTROL.md: every scenario it names with a `.wctl`
+suffix, and every relative link, must be a file. A name is looked up from the
+repository root, apps/ios, apps/ios/control and apps/ios/control/scenarios; a
+bare file name may sit in any scenario folder; `*` must match a file. Point a
+stale name at the scenario that covers the feature now, or say it is uncovered
+without naming a file.
 """
 import argparse
 import functools
@@ -446,10 +459,57 @@ def selectors(text):
             for value in flags.get("--ids", []):
                 for ident in filter(None, str(value).split(",")):
                     yield number, line, "id", ident, (), False
-        if verb in {"swipe", "reveal"}:
-            for value in flags.get("--in", []) + flags.get("--from", []):
+        if verb in {"swipe", "reveal", "drag"}:
+            for value in flags.get("--in", []) + flags.get("--from", []) + (
+                    flags.get("--id", []) + flags.get("--to-id", []) if verb == "drag" else []):
                 if isinstance(value, str):
                     yield number, line, "id", value, (), False
+
+
+# The flags `scripts/wonderctl launch --fixture` accepts: its fixture_flags() reads
+# the same literals from the same folder.
+FIXTURE_SOURCES = "apps/ios/Wonder"
+FIXTURE_FLAG = re.compile(r'"(-[a-z][a-z0-9]+(?:-[a-z0-9]+)+)"')
+
+
+def fixture_flags(root):
+    flags = set()
+    for path in (root / FIXTURE_SOURCES).rglob("*.swift"):
+        flags.update(FIXTURE_FLAG.findall(path.read_text(errors="ignore")))
+    return flags
+
+
+def launch_fixtures(text):
+    """(line number, fixture name) for each `launch --fixture NAME`."""
+    for number, line in enumerate(text.splitlines(), 1):
+        line = line.strip()
+        if not line.startswith("launch"):
+            continue
+        try:
+            words = shlex.split(line)
+        except ValueError:
+            continue
+        if words[0] != "launch":
+            continue
+        for i, word in enumerate(words):
+            if word == "--fixture" and i + 1 < len(words):
+                yield number, words[i + 1]
+            elif word.startswith("--fixture="):
+                yield number, word.split("=", 1)[1]
+
+
+def unknown_fixtures(root):
+    """Launch fixtures wonderctl would refuse: [{scenario, line, value}]."""
+    flags = fixture_flags(root)
+    missing = []
+    for path in scenario_files(root):
+        rel = path.relative_to(root).as_posix()
+        for number, name in launch_fixtures(path.read_text()):
+            flag = name if name.startswith("-") else (
+                f"-diagnostics-{name}" if f"-diagnostics-{name}" in flags else f"-{name}")
+            if flag not in flags:
+                missing.append({"scenario": rel, "line": number, "value": name})
+    return missing
 
 
 def known(corpus, kind, value, typed):
@@ -520,6 +580,35 @@ def check(root, allowlist_path=ALLOWLIST):
     return violations, allowlisted, unused
 
 
+SCENARIO_DOC = "apps/ios/CONTROL.md"
+DOC_BASES = ["", "apps/ios", "apps/ios/control", "apps/ios/control/scenarios"]
+DOC_SCENARIO = re.compile(r"(?<![\w./*-])[\w.*-]+(?:/[\w.*-]+)*\.wctl\b")
+DOC_LINK = re.compile(r"\]\(([^)\s#]+)(?:#[^)]*)?\)")
+
+
+def documented_scenarios(root, doc=SCENARIO_DOC):
+    """Scenario files and relative links CONTROL.md names that do not exist: [{line, name, kind}]."""
+    path = root / doc
+    if not path.is_file():
+        return []
+    bare = {p.name for p in scenario_files(root)}
+    missing = []
+    for number, line in enumerate(path.read_text().splitlines(), 1):
+        for name in dict.fromkeys(DOC_SCENARIO.findall(line)):
+            if "*" in name:
+                found = any(any((root / base).glob(name)) for base in DOC_BASES)
+            else:
+                found = any((root / base / name).is_file() for base in DOC_BASES) or ("/" not in name and name in bare)
+            if not found:
+                missing.append({"line": number, "name": name, "kind": "scenario"})
+        for target in dict.fromkeys(DOC_LINK.findall(line)):
+            if re.match(r"[a-z][a-z0-9+.-]*:", target) or target.endswith(".wctl"):
+                continue  # a URL, or a scenario the loop above already judged
+            if not (path.parent / target).exists():
+                missing.append({"line": number, "name": target, "kind": "link"})
+    return missing
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--list", action="store_true", help="also print allowlisted selectors")
@@ -529,9 +618,17 @@ def main(argv=None):
     args = parser.parse_args(argv)
     allowlist = args.allowlist or args.root / "scripts/scenario-selectors-allowlist.json"
     violations, allowlisted, unused = check(args.root, allowlist)
+    undocumented = documented_scenarios(args.root)
+    fixtures = unknown_fixtures(args.root)
     if args.json:
-        print(json.dumps({"violations": violations, "allowlisted": allowlisted, "unused": unused}, indent=2))
+        print(json.dumps({"violations": violations, "allowlisted": allowlisted, "unused": unused,
+                          "missing_documented": undocumented, "unknown_fixtures": fixtures}, indent=2))
     else:
+        for f in fixtures:
+            print(f"{f['scenario']}:{f['line']}: launch --fixture {f['value']!r}: no "
+                  f"\"-diagnostics-{f['value']}\" flag in {FIXTURE_SOURCES}")
+        for m in undocumented:
+            print(f"{SCENARIO_DOC}:{m['line']}: no {m['kind']} file {m['name']!r}")
         for v in violations:
             what = "absence check can never fail: " if v["absent"] else ""
             print(f"{v['scenario']}:{v['line']}: {what}no {v['kind']} {v['value']!r} in apps/ios or apps/native Swift")
@@ -547,8 +644,15 @@ def main(argv=None):
                   "could show again, or delete the step), or, when the text really comes "
                   f"from outside the Swift sources, add it to {allowlist.relative_to(args.root) if allowlist.is_relative_to(args.root) else allowlist} with a reason.",
                   file=sys.stderr)
-        return 1
-    return 0
+    if undocumented and not args.json:
+        print(f"\n{len(undocumented)} name(s) in {SCENARIO_DOC} are not files. Name the scenario that covers the feature "
+              "now (apps/ios/control), or say it is uncovered without naming a file.", file=sys.stderr)
+    if fixtures and not args.json:
+        print(f"\n{len(fixtures)} launch fixture(s) name a Diagnostics flag the app no longer reads, so "
+              "`scripts/wonderctl launch` refuses them. Port the scenario to the fixtures that remain "
+              "(`scripts/wonderctl fixtures`), or drop the fixture if the scenario never relied on it; "
+              "do not restore a handler for a route the phone no longer calls.", file=sys.stderr)
+    return 1 if violations or unused or undocumented or fixtures else 0
 
 
 if __name__ == "__main__":

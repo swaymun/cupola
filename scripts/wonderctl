@@ -4,6 +4,7 @@
 See apps/ios/CONTROL.md. Pass --mini (or WONDER_CONTROL_MINI=1) to run on the Mac mini.
 """
 import argparse
+import functools
 import ast
 import contextlib
 import concurrent.futures
@@ -109,6 +110,55 @@ def host_state(name, blocking=True):
                 yield state
             finally:
                 save_host_state(name, state)
+
+
+def lock_openers(path):
+    """Other processes with PATH open: the lock's holder and anything else queued on it."""
+    listed = subprocess.run(["lsof", "-Fp", "--", str(path)], text=True, capture_output=True).stdout
+    pids = [line[1:] for line in listed.splitlines() if line.startswith("p") and line[1:] != str(os.getpid())]
+    if not pids:
+        return "holder unknown"
+    commands = subprocess.run(["ps", "-o", "pid=,command=", "-p", ",".join(pids)], text=True, capture_output=True).stdout
+    named = []
+    for line in commands.splitlines():
+        pid, *words = line.split()
+        if words and "ython" in words[0] and len(words) > 1:
+            words = words[1:]  # the script and its arguments say more than the interpreter's path
+        named.append(f"{pid} {' '.join(words).replace(str(Path.home()), '~')[:140]}")
+    return "; ".join(named) or "holder unknown"
+
+
+def storage_tools():
+    """scripts/clean-build-artifacts.py, with its repository lifecycle lock made to say when it waits. Every checkout
+    of this repository shares that lock (evidence and build ownership records, worktree removal), and a command
+    queued on it used to look hung (POLISH-IPHONE and FIX-DUO-REOPEN, 2026-11-19)."""
+    storage = runpy.run_path(str(Path(__file__).with_name('clean-build-artifacts.py')))
+    if not {'state_dir', 'transaction'} <= storage.keys():
+        return storage  # an older or fixture registry without the lock
+    state_dir = storage['state_dir']
+
+    @contextlib.contextmanager
+    def transaction(root, blocking=True):
+        folder = state_dir(root)
+        folder.mkdir(parents=True, exist_ok=True)
+        with (folder / 'lifecycle.lock').open('a+') as guard:
+            try:
+                fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                if not blocking:
+                    raise
+                started = time.monotonic()
+                print(f"waiting for the repository's lifecycle lock {folder / 'lifecycle.lock'} "
+                      f"(open in: {lock_openers(folder / 'lifecycle.lock')})", file=sys.stderr, flush=True)
+                fcntl.flock(guard, fcntl.LOCK_EX)
+                print(f"lifecycle lock acquired after {time.monotonic() - started:.1f}s", file=sys.stderr, flush=True)
+            yield
+
+    # The registry's own functions (artifact_use, update_record) look the name up in their module globals, so the
+    # replacement serves them too. state_dir is a plain function: its globals are that module's, where the
+    # contextmanager-wrapped transaction's are contextlib's.
+    state_dir.__globals__['transaction'] = storage['transaction'] = transaction
+    return storage
 
 
 def save_host_state(name, state):
@@ -251,7 +301,7 @@ def run_xcodebuild(command, *, optimized=False, **kwargs):
             return subprocess.run(command, pass_fds=(descriptor, *getattr(_guard_fds, 'value', ())), **kwargs)
         output = Path(command[command.index('-derivedDataPath') + 1]).absolute()
         try:
-            storage = runpy.run_path(str(Path(__file__).with_name('clean-build-artifacts.py')))
+            storage = storage_tools()
         except OSError:
             # Older/fixture checkouts without the additive registry retain output.
             return subprocess.run(command, pass_fds=(descriptor, *getattr(_guard_fds, 'value', ())), **kwargs)
@@ -812,6 +862,8 @@ def rig_display(inventory, width, height):
         if not match:
             continue
         name, w, h, scale = match.groups()
+        # iOS 26 names an iPhone's one display PurpleMain; it is the primary display.
+        name = "primary" if name == "PurpleMain" else name
         if name not in {"primary", "primary-1"} or int(scale) <= 0:
             continue
         if all(abs(a-b) < 1 for a,b in zip(size, sorted((int(w)/int(scale), int(h)/int(scale))))):
@@ -847,7 +899,19 @@ def rig_tap(inventory, x, y, width, height):
     y = min(y, math.nextafter(natural_height, 0))
     # The display's position among the integrated displays (primary cover, primary-1 inner) picks its
     # built-in digitizer on runtimes that name none (Xcode 27.2).
-    return x, y, natural_width, natural_height, ident, 0 if name == "primary" else 1
+    ordinal = 0 if name == "primary" else 1
+    # Xcode 27.1 lists a two-display device's digitizers the other way round: on the mini's Duo lane
+    # ordinal 0 never reached the cover and ordinal 1 opened the tapped chat (measured 2026-11-19;
+    # the inner display's ordinal there is inferred, not measured).
+    if rig_ordinals_swapped() and inventory.count("Screen Type: Integrated") == 2:
+        ordinal = 1 - ordinal
+    return x, y, natural_width, natural_height, ident, ordinal
+
+
+@functools.lru_cache(maxsize=1)
+def rig_ordinals_swapped():
+    version = sh(["xcodebuild", "-version"], check=False).stdout.split("\n")[0]
+    return version.strip() == "Xcode 27.1"
 
 
 RIG_COMPILE_FLAGS = ("-target", "arm64-apple-ios17.0-simulator", "-DWONDER_SIMRIG_STANDALONE=1",
@@ -880,6 +944,12 @@ def simrig(*args):
         start = rig_tap(inventory, x, y, width, height)
         end = rig_tap(inventory, end_x, end_y, width, height)
         args = ("swipe", *start[:2], *end[:2], *start[2:4], duration, *start[4:])
+    elif args[0] == "drag":
+        inventory = simctl("io", device["udid"], "enumerate").stdout
+        x, y, end_x, end_y, width, height, hold, duration = args[1:]
+        start = rig_tap(inventory, x, y, width, height)
+        end = rig_tap(inventory, end_x, end_y, width, height)
+        args = ("drag", *start[:2], *end[:2], *start[2:4], hold, duration, *start[4:])
     source = ROOT / "apps/ios/control/rig"
     digest, binary, command = rig_build_plan(source)
     if not binary.exists():
@@ -903,11 +973,8 @@ def simrig(*args):
 # qualify claude-access-picker until its off-screen dismissal is corrected.
 # Keep this list narrow: virtual keyboard input can change later UI layout.
 RIG_QUALIFIED_SCENARIOS = {
-    "duo": frozenset({"apps/ios/control/scenarios/agent-thread-messages.wctl",
-                      "apps/ios/control/scenarios/voice-mode.wctl",
-                      "apps/ios/control/scenarios/computer-trackpad-panel-duo.wctl",
+    "duo": frozenset({"apps/ios/control/scenarios/computer-trackpad-panel-duo.wctl",
                       "apps/ios/control/scenarios/computer-key-hold-alert.wctl",
-                      "apps/ios/control/scenarios/composer-pills.wctl",
                       "apps/ios/control/scenarios/link-opening-duo.wctl",
                       "apps/ios/control/scenarios/computer-frame-rate-duo.wctl",
                       "apps/ios/control/scenarios/ux-duo-8-fold-rail-duo.wctl",
@@ -917,17 +984,46 @@ RIG_QUALIFIED_SCENARIOS = {
                       "apps/ios/control/duo-cover/cover-pills.wctl",
                       "apps/ios/control/duo-unfolded/chat-delete-unfolded.wctl",
                       "apps/ios/control/duo-unfolded/chat-notify-unfolded.wctl",
-                      "apps/ios/control/duo-unfolded/companion-fold.wctl",
                       "apps/ios/control/duo-unfolded/settings-navigation.wctl",
+                      "apps/ios/control/duo-unfolded/companion-fold.wctl",
                       "apps/ios/control/scenarios/settings-edge-swipe.wctl",
                       "apps/ios/control/scenarios/settings-edge-swipe-duo.wctl",
-                      "apps/ios/control/duo-unfolded/companion-close.wctl",
-                      "apps/ios/control/duo-unfolded/pane-headers.wctl",
                       "apps/ios/control/duo-unfolded/terminal-tool-panel.wctl",
                       "apps/ios/control/scenarios/voice-announce-settings-duo.wctl",
-                      "apps/ios/control/scenarios/continuity-loop.wctl",
-                      "apps/ios/control/scenarios/demo-tour.wctl"}),
+                      "apps/ios/control/scenarios/demo-tour.wctl",
+                      "apps/ios/control/scenarios/t3-wire-modes.wctl",
+                      "apps/ios/control/scenarios/t3-wire-picker.wctl",
+                      "apps/ios/control/scenarios/t3-wire-workspace.wctl",
+                      "apps/ios/control/duo-unfolded/t3-wire-workspace-unfolded.wctl",
+                      "apps/ios/control/duo-unfolded/t3-wire-services-unfolded.wctl",
+                      "apps/ios/control/scenarios/t3-wire-acp.wctl",
+                      "apps/ios/control/scenarios/t3-wire-page.wctl",
+                      "apps/ios/control/scenarios/t3-wire-providers.wctl",
+                      "apps/ios/control/scenarios/t3-wire-effort.wctl",
+                      "apps/ios/control/scenarios/t3-wire-agent-settings.wctl",
+                      "apps/ios/control/scenarios/t3-wire-diffs.wctl",
+                      "apps/ios/control/scenarios/t3-wire-files.wctl",
+                      "apps/ios/control/scenarios/t3-wire-attach.wctl",
+                      "apps/ios/control/scenarios/t3-background-stop.wctl",
+                      "apps/ios/control/scenarios/t3-chats-show-more.wctl",
+                      "apps/ios/control/scenarios/t3-duo-fold.wctl",
+                      "apps/ios/control/scenarios/t3-import-duo.wctl",
+                      "apps/ios/control/scenarios/t3-large-text-duo.wctl",
+                      "apps/ios/control/duo-unfolded/t3-chat-unfolded.wctl",
+                      "apps/ios/control/scenarios/settings-root.wctl"}),
 }
+
+
+# Steps that send simulated touches or keys outside the Diagnostics driver.
+HID_STEPS = frozenset({"tap", "axe-tap", "back", "sidebar", "type", "swipe", "drag", "keys", "hold"})
+
+
+def axe_duo_cause(command):
+    """Name the usual cause when a new Duo scenario's touch step goes nowhere (VFIX-92948a96, VFIX-4210003a)."""
+    if os.environ.get("WONDER_CONTROL_PROFILE") != "duo" or driver_mode() or rig_input() or command not in HID_STEPS:
+        return ""
+    return (" [input: axe on the Duo, whose cover taps are dead (#387). Pass this whole scenario twice with"
+            " WONDER_CONTROL_INPUT=rig, then add it to RIG_QUALIFIED_SCENARIOS['duo'] in scripts/wonderctl]")
 
 
 def rig_input():
@@ -1006,7 +1102,7 @@ def own_evidence(path):
     if str(path) in _evidence_paths:
         return path
     try:
-        storage = runpy.run_path(str(Path(__file__).with_name('clean-build-artifacts.py')))
+        storage = storage_tools()
         root = storage['main_root'](ROOT)
         storage['artifact_path'](root, path)
         revision = subprocess.check_output(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True).strip()
@@ -1041,7 +1137,8 @@ _driver_endpoint = None
 
 
 class DriverRefused(ControlError):
-    """Nothing listens at the discovered port: the app is between listeners."""
+    """Nothing answered at the discovered port: the app is between listeners, or a state read outlasted the
+    3 s socket timeout (a main thread busy just after launch). Polling steps retry it within their own timeout."""
 
 
 class MissingPath(ControlError):
@@ -1053,6 +1150,9 @@ def driver_request(action=None, **arguments):
     try:
         return _driver_request(action, **arguments)
     except ControlError as error:
+        # A state read that timed out changed nothing; an action that timed out may have run, so it still fails.
+        if action is None and isinstance(error.__cause__, TimeoutError):
+            raise DriverRefused(str(error)) from error.__cause__
         # The app restarts its listener on a new port when it returns to the
         # foreground. Read discovery again once; a polling step (wait, assert
         # --timeout) retries a second refusal within its own timeout.
@@ -1114,7 +1214,19 @@ def cmd_driver_action(args):
     arguments = {}
     if args.command == "open-thread":
         arguments = {"id": args.id, "host": args.host or ""}
-    print(json.dumps(driver_request(args.command, **arguments)))
+    # launch returns once the driver listens, which on a loaded host or a freshly
+    # installed lane can be before the first screen registers its surface. The app
+    # refuses without performing anything then, so retrying is safe.
+    deadline = time.monotonic() + 15 * TIMEOUT_SCALE
+    while True:
+        try:
+            result = driver_request(args.command, **arguments)
+            break
+        except ControlError as error:
+            if str(error) != "test driver: No active surface" or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.2)
+    print(json.dumps(result))
 
 
 def state_path(path):
@@ -1923,8 +2035,8 @@ def cmd_sidebar(args):
             header = next((n for n in nodes if n.get("AXUniqueId") == "open-sidebar"
                            and n.get("type") == "Button"), None)
             # SwiftUI can leave the hidden iPad scrim in the AX tree at full size.
-            # A wide sidebar's header says Hide sidebar and is the real control.
-            target = header if not shown or header and header.get("AXLabel") == "Hide sidebar" else None
+            # A wide sidebar's header (and the folded Duo's rail) says Hide Chats and is the real control.
+            target = header if not shown or header and header.get("AXLabel") in {"Hide sidebar", "Hide Chats"} else None
             if shown and not target:
                 target = next((n for ident in ("sidebar-scrim", "ipad-sidebar-scrim") for n in nodes
                                if n.get("AXUniqueId") == ident and n.get("type") == "Button"), None)
@@ -1975,16 +2087,61 @@ def cmd_hold(args):
     print(f"held {args.seconds}s at {x:.0f},{y:.0f}")
 
 
+def cmd_privacy(args):
+    """Answer a system permission before the app asks, so its prompt (which AXe cannot rely on
+    reaching) does not cover the screen under test. Changing a permission ends the running app:
+    use it before `launch`."""
+    simctl("privacy", udid(), args.action, args.service, BUNDLE)
+    print(f"privacy {args.action} {args.service}")
+
+
+def cmd_drag(args):
+    """Press an element, hold until the list lifts it, then move it onto another element and let
+    go: a native long-press drag, as a finger reorders rows. The finger ends in the target's lower
+    edge (`--before`: upper edge), so the row lands after (before) it."""
+    if not args.id or not args.to_id:
+        raise ControlError("pass --id and --to-id")
+    deadline = time.time() + args.timeout
+    while True:
+        nodes = list(on_screen(walk(ui_tree())))
+        frames = {i: next((n["frame"] for n in nodes if n.get("AXUniqueId") == i and n.get("frame")), None)
+                  for i in (args.id, args.to_id)}
+        if all(frames.values()):
+            break
+        if time.time() > deadline:
+            raise ControlError(f"nothing on screen to drag for {[i for i, f in frames.items() if not f]}")
+        time.sleep(0.4)
+    source, target = frames[args.id], frames[args.to_id]
+    start = (source["x"] + source["width"] / 2, source["y"] + source["height"] / 2)
+    end = (start[0], target["y"] + 4 if args.before else target["y"] + target["height"] - 4)
+    # Always the rig: it times the press inside the simulator. AXe's batch steps each take about a
+    # second (measured 2026-11-19), so its "hold" is long enough to open the row's menu instead.
+    window = native_window_frame(nodes)
+    if not window:
+        raise ControlError("drag needs the application frame")
+    # Measured 2026-11-19 on the iPhone lane: 184 pt in 0.5 s left the row where it was, 0.8 s moved it.
+    seconds = args.seconds or max(0.5, abs(end[1] - start[1]) / 200)
+    simrig("drag", *start, *end, window["width"], window["height"], args.hold, seconds)
+    print(f"dragged {start[0]:.0f},{start[1]:.0f} to {end[0]:.0f},{end[1]:.0f} after holding {args.hold}s")
+
+
 def cmd_back(args):
     """Tap the navigation back control. It is a Button on the iPhone and a GenericElement on
     the Duo, and an id can match several hidden copies, so take the on-screen one. A Duo Settings
-    subsection draws its own header, whose Back is settings-subsection-back."""
-    deadline = time.time() + args.timeout
+    subsection draws its own header, whose Back is settings-subsection-back.
+    Two-column Settings (iPad beside Chats, unfolded Duo) shows the list beside a page at its
+    column's root, so going back to the list needs no tap there: with the page column on screen
+    and no back control after a short look, it reports that and returns."""
+    started = time.time()
+    deadline = started + args.timeout
     while True:
         nodes = list(on_screen(walk(ui_tree())))
         found = [n for n in nodes if n.get("AXUniqueId") in {"BackButton", "settings-subsection-back"} and n.get("frame")]
         if found:
             break
+        if time.time() > started + 3 and any(n.get("AXUniqueId") == "settings-split-root" for n in nodes):
+            print("already beside the Settings list (two columns)")
+            return
         if time.time() > deadline:
             raise ControlError("no back control on screen")
         time.sleep(0.4)
@@ -2088,7 +2245,7 @@ def cmd_swipe(args):
     elif getattr(args, "inside", None):
         # Drag within one element, such as a list in a short panel. The presets only scroll
         # the middle of a 390x844 screen, which can miss it on the iPhone Duo.
-        node = next((n for n in walk(ui_tree()) if n.get("AXUniqueId") == args.inside), None)
+        node = scroll_container(walk(ui_tree()), args.inside)
         if not node:
             if getattr(args, "optional", False):
                 print(f"skipped (no {args.inside!r} here)")
@@ -2105,6 +2262,15 @@ def cmd_swipe(args):
     else:
         axe(["gesture", presets[args.direction], "--udid", udid()])
     print(f"swiped {args.direction}")
+
+
+def scroll_container(nodes, ident):
+    """The element with this id to scroll in. SwiftUI can repeat a page's identifier on a
+    zero-size placeholder: on the folded Duo, a settings page's inline title bar
+    (`safeAreaBar`) leaves one at the bar's lower edge, ahead of the list in the tree.
+    Dragging there moves nothing, so take the largest frame with that id."""
+    framed = [n for n in nodes if n.get("AXUniqueId") == ident and n.get("frame")]
+    return max(framed, key=lambda n: n["frame"].get("width", 0) * n["frame"].get("height", 0), default=None)
 
 
 def reveal_obstacles(tree, content, *, infer_scroll_owner=False):
@@ -2172,7 +2338,7 @@ def cmd_reveal(args):
         nodes = list(walk(tree))
         app_node = next((n for n in nodes if n.get("type") == "Application" and n.get("frame")), None)
         app = app_node["frame"] if app_node else None
-        area_node = next((n for n in nodes if args.inside and n.get("AXUniqueId") == args.inside and n.get("frame")), app_node)
+        area_node = (scroll_container(nodes, args.inside) if args.inside else None) or app_node
         area = area_node["frame"] if area_node else None
         if not area:
             raise ControlError(f"no element with id {args.inside!r} to scroll in")
@@ -2202,6 +2368,13 @@ def cmd_reveal(args):
         if drags >= args.max_drags:
             raise ControlError(f"not revealed after {drags} drags: {vars(args)}")
         x = area["x"] + area["width"] / 2
+        if not args.inside:
+            # Drag in the target's own column when it is already in the tree: beside two-column Settings on an
+            # unfolded Duo, the window's centre is the hinge, outside either display.
+            target = next((n["frame"] for n in nodes if matches(n, args) and n.get("frame")
+                           and n["frame"].get("width", 0) > 0), None)
+            if target and app and 0 <= target["x"] + target["width"] / 2 <= app["width"]:
+                x = target["x"] + target["width"] / 2
         near, far = top + (bottom - top) * 0.35, top + (bottom - top) * 0.75
         # `up` moves the content up to reveal what is below, like `swipe up`.
         start, end = ((x, far), (x, near)) if args.direction == "up" else ((x, near), (x, far))
@@ -2438,8 +2611,9 @@ def saved_computer(host_id):
 def verification_text(nodes):
     for node in nodes:
         label = node.get("AXLabel") or ""
-        if label.startswith("Verification text "):
-            return "".join(label.removeprefix("Verification text ").split())
+        # The app reads the six digits one by one: "Verification code 2 7 2 0 9 8".
+        if label.startswith("Verification code "):
+            return "".join(label.removeprefix("Verification code ").split())
     return None
 
 
@@ -2615,22 +2789,6 @@ def pair_host(args):
         record.write_text(json.dumps(result, indent=2) + "\n")
 
 
-def stage_host(args):
-    """Copies this Mac's signed host bundle to the mini's nightly (never its installed host)."""
-    source = Path(args.app)
-    sh(["codesign", "--verify", "--deep", "--strict", str(source)])
-    with (source / "Contents/Info.plist").open("rb") as info:
-        version = plistlib.load(info).get("CFBundleVersion")
-    folder = ".wonder/nightly/host"
-    sh(["ssh", *MINI_SSH, MINI_HOST, f"mkdir -p {folder} && rm -rf {folder}/Cupola.app.new"])
-    sh(["rsync", "-a", "-e", shlex.join(["ssh", *MINI_SSH]), f"{source}/", f"{MINI_HOST}:{folder}/Cupola.app.new/"])
-    sh(["ssh", *MINI_SSH, MINI_HOST,
-        f"cd {folder} && codesign --verify --deep --strict Cupola.app.new && rm -rf Cupola.app.old && "
-        "{ [ ! -e Cupola.app ] || mv Cupola.app Cupola.app.old; } && mv Cupola.app.new Cupola.app && rm -rf Cupola.app.old"])
-    print(f"staged {source.name} {version} at {MINI_HOST}:~/{folder}/Cupola.app for the nightly live checks")
-    return 0
-
-
 def cmd_run(args):
     """Run a scenario: one wonderctl command per line; '#' comments; stops at the first failure."""
     script = Path(args.file)
@@ -2641,7 +2799,7 @@ def cmd_run(args):
         os.environ["WONDER_CONTROL_DRIVER"] = "1"
     try:
         with scenario_input(script, args.input):
-            run_scenario(script, record=args.record)
+            run_scenario(script, record=args.record, display=getattr(args, 'record_display', None))
     finally:
         if previous is None:
             os.environ.pop("WONDER_CONTROL_DRIVER", None)
@@ -2649,26 +2807,43 @@ def cmd_run(args):
             os.environ["WONDER_CONTROL_DRIVER"] = previous
 
 
-def run_scenario(script, record=False):
+def run_scenario(script, record=False, display=None):
     recording = None
     # simslim reboots the lane, so restore the services before recordVideo starts, not after.
     if "live-activity-probe" in script.read_text():
         ensure_activity_services(udid())
-    path = evidence_path(f"{script.stem}-{'driver' if driver_mode() else 'axe'}", ".mp4") if record else None
-    if path:
-        recording = subprocess.Popen([CORE_SIMCTL, "io", udid(), "recordVideo", str(path)],
-                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if record:
+        path = evidence_path(f"{script.stem}-{'driver' if driver_mode() else 'axe'}", ".mp4")
+        # The Duo has two displays and simctl refuses to pick ("Cannot choose between 2 displays"), which used to
+        # print a path with no file behind it (LIVE-CHECK, FIX-DUO-REOPEN). A simulator records one display at a
+        # time (measured 2026-11-19: a second recordVideo answers "A recording is already in progress", and two
+        # started together leave the device refusing every later one), so a run records the cover unless the
+        # scenario lives in duo-unfolded/ or --record-display says otherwise.
+        if DEVICE_TYPES == ("iPhone Duo",):
+            display = display or ("primary-1" if "duo-unfolded" in script.resolve().parts else "primary")
+        errors = tempfile.TemporaryFile(mode="w+")
+        recording = subprocess.Popen([CORE_SIMCTL, "io", udid(), "recordVideo",
+                                      *([f"--display={display}"] if display else []), str(path)],
+                                     stdout=subprocess.DEVNULL, stderr=errors)
     try:
         _run_scenario(script)
     finally:
         if recording:
-            recording.send_signal(2)
+            if recording.poll() is None:
+                recording.send_signal(signal.SIGINT)
             try:
                 recording.wait(timeout=15)
             except subprocess.TimeoutExpired:
                 recording.kill()
                 recording.wait()
-            print(f"recording: {path}")
+            errors.seek(0)
+            said = " ".join(errors.read().split())
+            errors.close()
+            if path.is_file() and path.stat().st_size:
+                print(f"recording: {path}" + (f" ({display} display)" if display else ""))
+            else:
+                print(f"recording failed, no file at {path}: {said[-400:] or f'simctl exit {recording.returncode}'}",
+                      file=sys.stderr, flush=True)
 
 
 # ActivityKit and the Lock Screen need these daemons; a slim pooled lane disables them, so the
@@ -2727,7 +2902,7 @@ def _run_scenario(script):
                 evidence = f"failure capture unavailable: {capture_error}"
             if shot and shot.exists():
                 evidence += f"\nscreenshot: {shot.relative_to(ROOT)}"
-            raise ControlError(f"{script.name} failed at step {number} ({step}): {error}\n{evidence}")
+            raise ControlError(f"{script.name} failed at step {number} ({step}): {error}{axe_duo_cause(words[0])}\n{evidence}")
     print(f"PASS {script.name}: {len(steps)} steps in {time.time() - started:.1f}s")
 
 
@@ -2743,7 +2918,7 @@ def dispatch(args):
     if (args.command not in UNLEASED_COMMANDS and not getattr(args, "package_only", False)
             and (DERIVED.exists() or args.command in {'build', 'check-driver'})):
         try:
-            storage = runpy.run_path(str(Path(__file__).with_name('clean-build-artifacts.py')))
+            storage = storage_tools()
             root = storage['main_root'](ROOT)
             storage['artifact_path'](root, DERIVED)
             revision = subprocess.check_output(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True).strip()
@@ -2777,7 +2952,7 @@ def dispatch(args):
 
 
 def dispatch_action(args):
-    if driver_mode() and args.command in {"sidebar", "back", "hold", "swipe", "reveal", "order", "button"}:
+    if driver_mode() and args.command in {"sidebar", "back", "hold", "drag", "swipe", "reveal", "order", "button"}:
         raise ControlError(f"{args.command} needs AXe; use driver off for an explicit accessibility/gesture check")
     if getattr(args, "timeout", None) is not None:
         args.timeout *= TIMEOUT_SCALE
@@ -2788,7 +2963,7 @@ def dispatch_action(args):
 # Add states here with their owning source file and a native readiness selector.
 PREVIEW_DEVICES = ('iphone', 'ipad', 'duo-folded', 'duo-unfolded')
 PREVIEW_BASE = ('subagent-fixture', 'chat-layout', 'chat-layout-unsaved',
-                'project-subagents', 'terminal-available', 'project-files-send', 'open-project-thread', 'rail-fixture')
+                'project-subagents', 'project-files-send', 'open-project-thread', 'rail-fixture')
 PREVIEW_SCREENS = {
     'chats': dict(files=('AppShell.swift', 'SidebarPresenter.swift'), fixtures=('sidebar-open',), ready='sidebar-cupola'),
     'computer': dict(files=('ComputerSessionView.swift', 'ComputerInput.swift', 'CompanionPane.swift'),
@@ -3327,7 +3502,7 @@ def preview_render(args):
         lease_started = time.monotonic()
         build_descriptors = {}
         if getattr(args, 'renderer_session', None):
-            storage = runpy.run_path(str(Path(__file__).with_name('clean-build-artifacts.py')))
+            storage = storage_tools()
             for phase, root in runs:
                 derived = DERIVED if root == ROOT else root / '.local/build/control-sim'
                 build_descriptors[phase] = capture_leases.enter_context(storage['artifact_use'](
@@ -3548,6 +3723,18 @@ def parser():
     c.add_argument("--max-y-offset", type=float, default=40, help="press no lower than this far into tall elements")
     c.add_argument("--x-fraction", type=float, default=0.5,
                    help="press this far across the element, 0 left to 1 right (0.9: a Form row's trailing switch)")
+    c = add("privacy", cmd_privacy, "grant, revoke or reset one of Cupola's system permissions (before launch)")
+    c.add_argument("action", choices=["grant", "revoke", "reset"])
+    c.add_argument("service", choices=["camera", "photos", "microphone"])
+    c = add("drag", cmd_drag, "long-press an element and drag it onto another (native reorder)")
+    c.add_argument("--id", help="accessibility id of the element to lift")
+    c.add_argument("--to-id", help="accessibility id of the element to drop it on")
+    c.add_argument("--before", action="store_true", help="drop in the target's upper edge instead of its lower edge")
+    c.add_argument("--hold", type=float, default=0.52,
+                   help="seconds to press before moving (measured on the iPhone lane, 3 to 5 tries each: 0.38 never lifts a row, 0.40 half the time, 0.44 to 0.6 always, 0.8 opens its menu)")
+    c.add_argument("--seconds", type=float,
+                   help="seconds the move takes (default: by distance; a list loses a row moved faster than about 230 pt/s)")
+    c.add_argument("--timeout", type=float, default=10)
     c = add("type", cmd_type, "type text into the focused field")
     c.add_argument("text")
     c = add("keys", cmd_keys, "simulator-only HID page-7 keys (hex; paired :down/:up modifiers)")
@@ -3609,12 +3796,13 @@ def parser():
     c = add("pair-app", cmd_pair_app, "simulator side of pair-host (used by pair-host)")
     c.add_argument("action", choices=["check", "claim", "saved"])
     c.add_argument("--host-id")
-    c = add("stage-host", None, "with --mini: copy this Mac's signed Cupola.app for the mini's nightly live checks")
-    c.add_argument("--app", default="/Applications/Cupola.app")
     c = add("run", cmd_run, "run a scenario file of wonderctl steps")
     c.add_argument("file")
     c.add_argument("--driver", action="store_true", default=argparse.SUPPRESS)
     c.add_argument("--record", action="store_true", help="retain a simulator video, including on failure")
+    c.add_argument("--record-display", choices=["primary", "primary-1"],
+                   help="Duo: record the cover (primary) or the inner display (primary-1); one display per run "
+                        "(default: inner for duo-unfolded/ scenarios, else the cover)")
     c.add_argument("--input", choices=["axe", "rig"], help="override this scenario's input backend (default AXe except qualified Duo scenarios)")
     c = add("lock", cmd_lock, "show, take or release the one-simulator-at-a-time lease (status, acquire, release)")
     c.add_argument("action", choices=["status", "acquire", "release"])
@@ -3758,15 +3946,6 @@ def main(argv):
     # These run here and reach the simulator Mac themselves.
     if args.command == "pair-host":
         return pair_host(args)
-    if args.command == "stage-host":
-        if not args.mini:
-            print("error: stage-host copies to the mini; pass --mini", file=sys.stderr)
-            return 2
-        try:
-            return stage_host(args)
-        except subprocess.CalledProcessError as error:
-            print(f"error: {error}", file=sys.stderr)
-            return 1
     if args.mini:
         try:
             return mini(args, argv)

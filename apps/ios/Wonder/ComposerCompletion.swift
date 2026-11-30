@@ -21,7 +21,6 @@ import WonderPairing
         let commands: Bool
         let files: Bool
         var threads: Bool = true
-        var inT3Code: Bool = false
     }
     enum Row: Identifiable, Equatable {
         case command(Int, ComposerCommandCatalog.Command)
@@ -52,7 +51,7 @@ import WonderPairing
     private(set) var showsHighlight = false
 
     @ObservationIgnored private(set) var context: Context?
-    @ObservationIgnored private var loadCommands: (@MainActor @Sendable (String, AgentFamily?, Bool) async throws -> ComposerCommandCatalog)?
+    @ObservationIgnored private var loadCommands: (@MainActor @Sendable (String, AgentFamily?) async throws -> ComposerCommandCatalog)?
     @ObservationIgnored private var searchFiles: (@MainActor @Sendable (String, String, AgentFamily?) async throws -> WorkspaceSearchResults)?
     @ObservationIgnored private var searchThreads: (@MainActor @Sendable (String, String) async throws -> ComposerThreadResults)?
     @ObservationIgnored weak var editor: ComposerCompletionEditor?
@@ -69,7 +68,7 @@ import WonderPairing
     private static let searchDelay: Duration = .milliseconds(150)
 
     func configure(_ context: Context?,
-                   loadCommands: @escaping @MainActor @Sendable (String, AgentFamily?, Bool) async throws -> ComposerCommandCatalog,
+                   loadCommands: @escaping @MainActor @Sendable (String, AgentFamily?) async throws -> ComposerCommandCatalog,
                    searchFiles: @escaping @MainActor @Sendable (String, String, AgentFamily?) async throws -> WorkspaceSearchResults,
                    searchThreads: @escaping @MainActor @Sendable (String, String) async throws -> ComposerThreadResults) {
         self.loadCommands = loadCommands
@@ -151,7 +150,7 @@ import WonderPairing
         let conversationID = context.conversationID
         commandTask = Task { [weak self] in
             let result: Result<ComposerCommandCatalog, Error>
-            do { result = .success(try await loadCommands(conversationID, context.family, context.inT3Code)) } catch { result = .failure(error) }
+            do { result = .success(try await loadCommands(conversationID, context.family)) } catch { result = .failure(error) }
             guard let self, !Task.isCancelled, self.context == context else { return }
             self.commandTask = nil
             switch result {
@@ -214,7 +213,7 @@ import WonderPairing
                 self.message = missingFiles && missingThreads ? "References can't be loaded. Check your computer."
                     : missingFiles ? "Files are unavailable." : "Threads are unavailable."
             } else {
-                self.message = self.rows.isEmpty ? "No matching files or threads." : nil
+                self.message = self.rows.isEmpty ? (context.threads ? "No matching files or threads." : "No matching files.") : nil
             }
             self.highlighted = min(self.highlighted, max(0, self.rows.count - 1))
         }
@@ -259,7 +258,7 @@ struct ComposerSuggestionList: View {
             let secondary = theme.isDefault ? Color.secondary : theme.secondaryText
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 6) {
-                    Text(trigger.isCommand ? "Commands" : "Files and threads")
+                    Text(trigger.isCommand ? "Commands" : completion.context?.threads == false ? "Files" : "Files and threads")
                         .font(.caption.weight(.semibold)).foregroundStyle(secondary)
                         .accessibilityAddTraits(.isHeader)
                     if completion.loading && !completion.rows.isEmpty { ProgressView().controlSize(.mini) }
@@ -305,7 +304,7 @@ struct ComposerSuggestionList: View {
                 }
             }
             .accessibilityElement(children: .contain)
-            .accessibilityLabel(trigger.isCommand ? "Commands" : "Files and threads")
+            .accessibilityLabel(trigger.isCommand ? "Commands" : completion.context?.threads == false ? "Files" : "Files and threads")
             .accessibilityIdentifier("composer-suggestions")
         }
     }
@@ -386,40 +385,31 @@ private struct ComposerSuggestionRow: View {
 }
 
 extension ConnectionModel {
-    func loadComposerCommands(_ conversationID: String, family: AgentFamily?, inT3Code: Bool) async throws -> ComposerCommandCatalog {
-        guard var components = URLComponents(string: "/api/v1/conversations/\(Self.escape(conversationID))/commands") else {
-            throw PairingFailure.invalidLink
-        }
-        components.queryItems = (family.map { [URLQueryItem(name: "family", value: $0.rawValue)] } ?? [])
-            + (inT3Code ? [URLQueryItem(name: "inT3Code", value: "true")] : [])
-        guard let path = components.string else { throw PairingFailure.invalidLink }
-        return try await manage(path)
+    // Cupola's own completion routes are retired: T3 lists commands and skills and searches files.
+    func loadComposerCommands(_ conversationID: String, family: AgentFamily?) async throws -> ComposerCommandCatalog {
+        guard t3Active else { throw PairingFailure.response(404) }
+        return t3ComposerCommands(conversationID)
     }
 
+    /// T3 has no thread mentions, so the composer never asks (`threads: false`).
     func searchComposerThreads(_ conversationID: String, query: String) async throws -> ComposerThreadResults {
-        let path = "/api/v1/conversations/\(Self.escape(conversationID))/mentions/threads"
-        var components = URLComponents(string: path)!
-        components.queryItems = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "limit", value: "10")]
-        return try await manage(components.string!)
+        throw PairingFailure.response(404)
     }
 
     /// `family` names a new chat's provider; a conversation uses its own.
     func searchComposerFiles(_ conversationID: String, query: String, family: AgentFamily?) async throws -> WorkspaceSearchResults {
-        guard var components = URLComponents(string: Self.workspaceEndpoint(conversationID: conversationID, operation: "search") ?? "") else {
-            throw PairingFailure.invalidLink
-        }
-        components.queryItems = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "limit", value: "20")]
-            + (family.map { [URLQueryItem(name: "family", value: $0.rawValue)] } ?? [])
-        guard let path = components.string else { throw PairingFailure.invalidLink }
-        return try await manage(path)
+        guard t3Active else { throw PairingFailure.response(404) }
+        return try await t3SearchFiles(conversationID, query: query)
     }
 
     /// What the composer of `chat` completes, from the Mac's capability record.
     func composerCompletionContext(_ chat: ChatSummary) -> ComposerCompletionModel.Context? {
-        guard isProject(chat), let capabilities = capabilities(chat),
-              capabilities.slashCommands || capabilities.fileMentions || capabilities.threadTools else { return nil }
-        return .init(conversationID: chat.id, family: agentFamily(chat),
-                     commands: true, files: capabilities.fileMentions, threads: capabilities.threadTools,
-                     inT3Code: nativeHolders[chat.id]?.t3Code != nil)
+        // T3 lists commands and skills per provider and searches the chat's folder (`T3Composer`).
+        if t3Active {
+            guard isProject(chat), let detail = projects.details[chat.id] else { return nil }
+            return .init(conversationID: chat.id, family: detail.family, commands: true,
+                         files: !detail.workingFolder.isEmpty, threads: false)
+        }
+        return nil
     }
 }

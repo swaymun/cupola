@@ -1,0 +1,24 @@
+{
+  "name": "@cupola/module-computer-screens",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "vp test run"
+  },
+  "dependencies": {
+    "@cupola/module-computer-sessions": "workspace:*",
+    "@cupola/module-rpc-core": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@cupola/store": "workspace:*",
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

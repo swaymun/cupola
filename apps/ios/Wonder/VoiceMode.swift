@@ -2134,19 +2134,9 @@ typealias VoiceAppCommandResult = VoiceCommandResult
         return model
     }
 
+    /// The computer's included Projects, from T3's chat list.
     func projects() async throws -> [VoiceProject] {
-        let response: ProjectsResponse = try await connected().manage("/api/v1/projects")
-        return response.projects.filter(\.isIncluded).map { VoiceProject(id: $0.id, name: $0.name) }
-    }
-
-    /// `GET /api/v1/threads/recent`: the Mac's newest threads across included projects.
-    private struct RecentThreadsPage: Decodable, Sendable {
-        struct Row: Decodable, Sendable {
-            let projectId: String
-            let projectName: String
-            let thread: ProjectThreadSummary
-        }
-        let threads: [Row]
+        try connected().projects.projects.filter(\.isIncluded).map { VoiceProject(id: $0.id, name: $0.name) }
     }
 
     func threads(projectID: String?) async throws -> [VoiceThread] {
@@ -2165,33 +2155,18 @@ typealias VoiceAppCommandResult = VoiceCommandResult
         return result.filter { seen.insert($0.id).inserted }
     }
 
-    /// The Mac's own cross-project list, read fresh rather than from whatever
-    /// the sidebar loaded. A Mac without it gets every project's first page,
-    /// a few at a time, merged by activity.
+    /// The newest threads across included Projects, as T3's chat list holds them.
     private func recentThreads() async throws -> [VoiceThread] {
-        do {
-            let page: RecentThreadsPage = try await connected().manage("/api/v1/threads/recent?limit=\(VoiceContext.recentLimit)")
-            return page.threads.map { Self.thread($0.thread, projectID: $0.projectId, projectName: $0.projectName) }
-        } catch PairingFailure.response(404) {
-            var merged: [VoiceThread] = []
-            let available = try await projects()
-            for start in stride(from: 0, to: available.count, by: 6) {
-                let batch = available[start..<min(start + 6, available.count)]
-                merged += try await withThrowingTaskGroup(of: [VoiceThread].self) { group in
-                    for project in batch { group.addTask { [self] in try await threads(in: project, limit: 15) } }
-                    var pages: [VoiceThread] = []
-                    for try await page in group { pages += page }
-                    return pages
-                }
-            }
-            return Array(merged.sorted { $0.updatedAt > $1.updatedAt }.prefix(VoiceContext.recentLimit))
-        }
+        var merged: [VoiceThread] = []
+        for project in try await projects() { merged += try await threads(in: project, limit: VoiceContext.recentLimit) }
+        return Array(merged.sorted { $0.updatedAt > $1.updatedAt }.prefix(VoiceContext.recentLimit))
     }
 
+    /// A Project's newest threads, from T3's chat list.
     private func threads(in project: VoiceProject, limit: Int) async throws -> [VoiceThread] {
-        let page: ProjectThreadsPage = try await connected().manage(
-            "/api/v1/projects/\(ConnectionModel.escape(project.id))/threads?limit=\(limit)")
-        return page.threads.map { Self.thread($0, projectID: project.id, projectName: project.name) }
+        let rows = try connected().projects.threads[project.id]?.threads ?? []
+        return rows.sorted { $0.updatedAt > $1.updatedAt }.prefix(limit)
+            .map { Self.thread($0, projectID: project.id, projectName: project.name) }
     }
 
     private static func thread(_ summary: ProjectThreadSummary, projectID: String, projectName: String) -> VoiceThread {
@@ -2244,8 +2219,10 @@ typealias VoiceAppCommandResult = VoiceCommandResult
         return try await connected().projects.attach(parts[0], thread: summary)
     }
 
+    /// The thread as T3 last sent it; a thread this device has not opened has none yet.
     private func snapshot(_ conversationID: String) async throws -> ConversationSnapshot {
-        try await connected().manage("/api/v1/conversations/\(ConnectionModel.escape(conversationID))")
+        guard let snapshot = try connected().snapshots[conversationID] else { throw PairingFailure.response(404) }
+        return snapshot
     }
 
     func latestReply(threadID: String) async throws -> VoiceReply? {
@@ -2302,8 +2279,7 @@ typealias VoiceAppCommandResult = VoiceCommandResult
     func startThread(projectID: String, provider: AgentFamily, model spoken: String?, text: String) async throws -> VoiceThread {
         let model = try connected()
         guard let device = model.connection?.credential.deviceId else { throw PairingFailure.response(401) }
-        let options: AgentOptions = try await model.manage("/api/v1/agent-options")
-        let models = options.models.filter { $0.family == provider && !$0.hidden }
+        let models = (model.projects.options?.models ?? []).filter { $0.family == provider && !$0.hidden }
         let choice: AgentOptions.Model
         if let spoken {
             let candidates = models.map { VoiceModelMatch.Candidate(id: $0.id, name: $0.displayName) }
@@ -2324,12 +2300,8 @@ typealias VoiceAppCommandResult = VoiceCommandResult
             }
             choice = option
         }
-        let fields: [String: Any] = ["deviceId": device, "clientMessageId": UUID().uuidString, "family": provider.rawValue,
-                                     "model": choice.id, "accessMode": "workspace", "body": text, "prepareOnly": false]
-        let response: CreateProjectThreadResponse = try await model.manage(
-            "/api/v1/projects/\(ConnectionModel.escape(projectID))/threads", method: "POST",
-            body: JSONSerialization.data(withJSONObject: fields))
-        Task { await model.projects.loadThreads(projectID) }
+        let response = try await model.projects.createThread(projectID: projectID, draft: NewChatDraft(family: provider, model: choice.id),
+                                                             body: text, deviceID: device)
         let thread = response.conversation
         return VoiceThread(id: thread.conversationId ?? thread.reference, title: thread.title.isEmpty ? "New chat" : thread.title,
                            provider: thread.family, isWorking: true)

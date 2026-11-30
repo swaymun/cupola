@@ -1,0 +1,30 @@
+# devices: duo
+# t3-wire-composer on the unfolded Duo (inner display). Run with wonderctl run --driver (semantic taps, #387).
+# t3-wire-composer.wctl asserts `/`, `@` and photos on every device; typing into the editor is
+# not driven here while #387 is open (CONTROL.md), so this captures the chat, a photo staged in
+# the composer and the sent bubble whose photo T3 serves. Scripted T3 server only, no model.
+hinge 180
+orient portrait
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg composer,running-turn
+assert --path t3wire.live --equals true --timeout 20
+# A sidebar tap does not open a thread on the unfolded Duo lane (t3-wire-workspace-unfolded fails the same way).
+open-thread thread:fixture:chat-1 --host diagnostic-host
+driver off
+wait --id message-draft --timeout 15
+wait --contains "Settings now group appearance and notifications." --timeout 15
+signal t3-composer-photo
+wait --id composer-attachments --timeout 20
+driver on
+assert --path composer.attachmentCount --equals 1 --timeout 20
+driver off
+shot t3-wire-composer-unfolded-photo --display primary-1
+driver on
+send
+assert --path t3wire.uploaded --equals '["image/png"]' --timeout 20
+assert --path t3wire.dispatchedAttachments --equals '[["image/png"]]' --timeout 20
+assert --path t3wire.open.thread:fixture:chat-1.pending --equals false --timeout 15
+assert --path t3wire.chatRouteRequests --equals '[]'
+driver off
+wait --id message-draft --timeout 15
+shot t3-wire-composer-unfolded-sent --display primary-1

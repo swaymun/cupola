@@ -1,0 +1,50 @@
+# devices: duo
+# On a computer that serves T3, folding and unfolding the Duo mid-flow loses nothing: a draft typed on the cover is still in the composer of the same chat on the inner display beside Chats, a waiting approval opened there keeps its request card when the Duo folds again, and the draft is back when its chat reopens. Run with --input rig (CONTROL.md, #387). Scripted T3 server only, no model, nothing sent
+hinge 0
+orient portrait
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats,approval,question,running-turn
+assert --path t3wire.live --equals true --timeout 30
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-thread:claude:thread:fixture:chat-1 --timeout 20
+tap --id project-thread:claude:thread:fixture:chat-1
+wait --id message-draft --timeout 15
+tap --id message-draft --type TextArea
+type "Keep this draft"
+driver on
+assert --path composer.text --equals '"Keep this draft"' --timeout 10
+driver off
+check-layout duo-title-room --settle 5
+shot t3-duo-fold-cover-draft
+hinge 180
+orient portrait
+wait --id message-draft --timeout 20
+wait --id chats-sidebar --timeout 15
+driver on
+assert --path composer.text --equals '"Keep this draft"' --timeout 10
+assert --path thread.id --equals '"thread:fixture:chat-1"'
+driver off
+shot t3-duo-fold-inner-draft --display primary-1
+driver on
+open-thread thread:fixture:approval --host diagnostic-host
+assert --path t3wire.pendingRequests --equals '["runtime-request:fixture:approval","runtime-request:fixture:question"]' --timeout 15
+driver off
+wait --label "Approve" --timeout 15
+shot t3-duo-fold-inner-approval --display primary-1
+hinge 0
+orient portrait
+wait --label "Approve" --timeout 20
+driver on
+assert --path thread.id --equals '"thread:fixture:approval"' --timeout 10
+driver off
+shot t3-duo-fold-cover-approval
+driver on
+open-thread thread:fixture:chat-1 --host diagnostic-host
+assert --path composer.text --equals '"Keep this draft"' --timeout 10
+assert --path t3wire.dispatched --equals '[]'
+assert --path t3wire.chatRouteRequests --equals '[]'
+driver off
+wait --id message-draft --timeout 15
+shot t3-duo-fold-cover-draft-back

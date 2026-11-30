@@ -397,7 +397,7 @@
       "put": { "request": { "$ref": "#/$defs/projectSettingsRequest" }, "response": { "$ref": "#/$defs/projectDiscoverySettings" } }
     },
     "/api/v1/projects/candidates": { "get": { "response": { "$ref": "#/$defs/projectCandidatesResponse" } } },
-    "/api/v1/threads/recent": { "get": { "response": { "$ref": "#/$defs/recentThreadsPage" } } },
+    "/api/v1/threads/recent": { "get": { "query": { "type": "object", "properties": { "limit": { "type": "integer", "minimum": 1 }, "settled": { "enum": ["include", "exclude"], "description": "settleVersion 1. exclude leaves settled chats out (they page from /threads/settled); include, the default, keeps them with settledAt. Older hosts refuse the parameter." } }, "additionalProperties": false }, "response": { "$ref": "#/$defs/recentThreadsPage" } } },
     "/api/v1/projects/{projectId}": {
       "patch": {
         "request": { "$ref": "#/$defs/updateProjectRequest" },
@@ -407,7 +407,7 @@
     "/api/v1/projects/{projectId}/skills": { "get": { "response": { "$ref": "#/$defs/codexSkillCatalog" } } },
     "/api/v1/project-conversations/{conversationId}/skills": { "get": { "response": { "$ref": "#/$defs/codexSkillCatalog" } } },
     "/api/v1/projects/{projectId}/threads": {
-      "get": { "response": { "$ref": "#/$defs/projectThreadsPage" } },
+      "get": { "query": { "type": "object", "properties": { "cursor": { "type": "string" }, "limit": { "type": "integer", "minimum": 1 }, "settled": { "enum": ["include", "exclude"], "description": "settleVersion 1. exclude leaves settled chats out (they page from /threads/settled); include, the default, keeps them with settledAt. Older hosts refuse the parameter." } }, "additionalProperties": false }, "response": { "$ref": "#/$defs/projectThreadsPage" } },
       "post": {
         "request": { "$ref": "#/$defs/createProjectThreadRequest" },
         "response": { "$ref": "#/$defs/createProjectThreadResponse" },
@@ -448,6 +448,27 @@
     },
     "/api/v1/projects/{projectId}/threads/archived": {
       "get": { "response": { "$ref": "#/$defs/archivedProjectThreadsPage" } }
+    },
+    "/api/v1/projects/{projectId}/threads/settle": {
+      "post": {
+        "request": { "$ref": "#/$defs/settleProjectThreadsRequest" },
+        "response": { "$ref": "#/$defs/settleProjectThreadsResponse" },
+        "failureStatus": 422
+      }
+    },
+    "/api/v1/projects/{projectId}/threads/settled": {
+      "get": {
+        "query": {
+          "type": "object",
+          "properties": {
+            "before": { "type": "string", "minLength": 1, "description": "next.before from the previous page; sent with beforeId." },
+            "beforeId": { "type": "string", "minLength": 1, "description": "next.beforeId from the previous page; sent with before." },
+            "limit": { "type": "integer", "minimum": 0, "maximum": 50, "description": "Default 25; 0 returns only count." }
+          },
+          "additionalProperties": false
+        },
+        "response": { "$ref": "#/$defs/settledProjectThreadsPage" }
+      }
     },
     "/api/v1/projects/{projectId}/threads/attach": {
       "post": {
@@ -1117,7 +1138,25 @@
         "checkedAtMs": { "type": "integer", "minimum": 0 },
         "additionalUsageAvailable": { "type": ["boolean", "null"] },
         "planType": { "type": ["string", "null"], "maxLength": 40 },
-        "windows": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/accountUsageWindow" } }
+        "windows": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/accountUsageWindow" } },
+        "spend": { "type": "array", "maxItems": 1, "description": "Claude extra usage (overage or an enterprise/team spend limit) for the billing period. Absent when the account reports none; never inside windows, which are percent limits.", "items": { "$ref": "#/$defs/accountSpendWindow" } },
+        "billing": { "enum": ["apiKey"], "description": "Claude signed in with an API key: windows is empty and there are no plan limits. Spending needs an admin key, which Cupola does not ask for." }
+      },
+      "additionalProperties": false
+    },
+    "accountSpendWindow": {
+      "type": "object",
+      "required": ["id", "label", "format", "currency", "usedAmount"],
+      "properties": {
+        "id": { "const": "monthly_spend" },
+        "label": { "type": "string", "maxLength": 32 },
+        "format": { "const": "currency" },
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$", "description": "ISO 4217 code." },
+        "usedAmount": { "type": "number", "minimum": 0, "description": "Spent this period, in major units of currency (dollars, not cents)." },
+        "limitAmount": { "type": "number", "minimum": 0, "description": "The period's spend limit in major units; absent when there is no limit." },
+        "usedPercent": { "type": "number", "minimum": 0, "maximum": 100 },
+        "remainingPercent": { "type": "number", "minimum": 0, "maximum": 100 },
+        "resetsAt": { "type": "integer", "minimum": 1 }
       },
       "additionalProperties": false
     },
@@ -2378,6 +2417,10 @@
       "additionalProperties": false
     },
     "agentFamily": { "enum": ["codex", "claude", "opencode", "cursor"] },
+    "chatFamily": {
+      "description": "A chat's family: one Cupola offers, or, only for a request with X-Wonder-Agent-Families: open, the name T3 Code gives an agent Cupola has no family for.",
+      "anyOf": [{ "$ref": "#/$defs/agentFamily" }, { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$" }]
+    },
     "queuedMessage": {
       "type": "object",
       "required": ["id", "clientMessageId", "body", "revision", "attachmentIds"],
@@ -3087,6 +3130,7 @@
         "skillsVersion": { "const": 1 },
         "modesVersion": { "const": 1 },
         "archiveVersion": { "enum": [1, 2, 3] },
+        "settleVersion": { "const": 1, "description": "The host settles chats: POST /threads/settle, GET /threads/settled, the settled list filter and settledAt on rows. Absent on older hosts, which refuse all three." },
         "deleteVersion": { "const": 1 },
         "createVersion": { "const": 1 },
         "capabilitiesVersion": { "const": 1 },
@@ -3314,7 +3358,7 @@
         "reference": { "type": "string", "minLength": 1 },
         "conversationId": { "type": ["string", "null"] },
         "title": { "type": "string" },
-        "family": { "$ref": "#/$defs/agentFamily" },
+        "family": { "$ref": "#/$defs/chatFamily" },
         "updatedAt": { "type": "integer" },
         "isPinned": { "type": "boolean" },
         "hasUnread": { "type": "boolean" },
@@ -3329,6 +3373,7 @@
         "lastAutomationAt": { "type": "string", "minLength": 1, "description": "When an automation last posted into this thread." },
         "automationRun": { "$ref": "#/$defs/threadAutomationRun" },
         "resumesAt": { "type": "string", "minLength": 1, "description": "A usage limit stopped the thread; Cupola continues it at this time (RFC 3339) unless cancelled. Omitted otherwise." },
+        "settledAt": { "type": "string", "minLength": 1, "description": "When the owner settled this chat (RFC 3339): done for now, listed under Settled. Omitted unless settled; activity in Cupola after it, work seen on the chat, a pin or an unsettle ends it. Informational in the archived list." },
         "closedIn": { "type": "string", "minLength": 1, "description": "Archived list only: the thread's home app closed it, in user language (\"Settled in T3 Code\", \"Archived in the Claude app\"). Omitted for threads archived in Cupola or Codex." },
         "returnsAt": { "type": "string", "minLength": 1, "description": "Archived list only: a thread snoozed in T3 Code returns to Chats at this time (RFC 3339)." },
         "reopensThere": { "const": true, "description": "Archived list only: Restore also reopens the thread in its home app when Cupola is connected there; otherwise it shows in Cupola only. Omitted otherwise." }
@@ -3711,6 +3756,67 @@
             "additionalProperties": false
           }
         }
+      },
+      "additionalProperties": false
+    },
+    "settleProjectThreadsRequest": {
+      "type": "object",
+      "required": ["settled", "threads"],
+      "properties": {
+        "settled": { "type": "boolean", "description": "true settles, false unsettles." },
+        "threads": {
+          "type": "array", "minItems": 1, "maxItems": 50,
+          "items": {
+            "type": "object", "required": ["reference"],
+            "properties": {
+              "reference": { "type": "string", "minLength": 1, "maxLength": 200 },
+              "conversationId": { "type": ["string", "null"] },
+              "seenUpdatedAt": { "type": ["integer", "null"], "description": "The row's updatedAt as last listed: newer activity in Cupola refuses the settle." }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "settleProjectThreadsResponse": {
+      "type": "object", "required": ["results"],
+      "properties": {
+        "results": {
+          "type": "array", "minItems": 1, "maxItems": 50,
+          "items": {
+            "type": "object", "required": ["reference"],
+            "properties": {
+              "reference": { "type": "string" },
+              "conversationId": { "type": "string" },
+              "settledAt": { "type": "string", "minLength": 1, "description": "A settle's time; a chat already settled keeps its first." },
+              "error": { "type": "string" }
+            },
+            "oneOf": [{ "not": { "required": ["error"] } },
+                      { "required": ["error"], "not": { "anyOf": [{ "required": ["conversationId"] }, { "required": ["settledAt"] }] } }],
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "settledProjectThreadsPage": {
+      "type": "object",
+      "required": ["threads", "count", "next", "partial"],
+      "properties": {
+        "threads": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/projectThreadSummary" } },
+        "count": { "type": "integer", "minimum": 0, "description": "Every settled chat in the Project." },
+        "next": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object", "required": ["before", "beforeId"],
+              "properties": { "before": { "type": "string", "minLength": 1 }, "beforeId": { "type": "string", "minLength": 1 } },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "partial": { "$ref": "#/$defs/projectPartialFailures" }
       },
       "additionalProperties": false
     },

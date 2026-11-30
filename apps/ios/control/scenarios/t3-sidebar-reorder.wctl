@@ -1,0 +1,33 @@
+# On a computer that serves T3, a long-press drag reorders the Chats list: a chat moves below its neighbour inside its Project, and a Project moves below another with its chats; the order stays after a relaunch and a moved chat still opens on a tap. The order is the phone's own (no T3 command, no chat route). Scripted T3 server only, no model
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats,running-turn --arg=-diagnostics-sidebar-reorder --arg=-diagnostics-sidebar-reorder-reset
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-row:project:fixture:cupola --timeout 20
+wait --id project-thread:claude:thread:fixture:chat-1 --timeout 10
+order --ids project-row:project:fixture:cupola,project-thread:claude:thread:fixture:running,project-thread:claude:thread:fixture:chat-2,project-thread:claude:thread:fixture:chat-1,project-row:project:fixture:notes
+shot t3-sidebar-reorder-before
+drag --id project-thread:claude:thread:fixture:chat-2 --to-id project-thread:claude:thread:fixture:chat-1
+order --ids project-thread:claude:thread:fixture:running,project-thread:claude:thread:fixture:chat-1,project-thread:claude:thread:fixture:chat-2 --timeout 10
+shot t3-sidebar-reorder-chat-moved
+drag --id project-row:project:fixture:cupola --to-id project-row:project:fixture:notes
+order --ids project-row:project:fixture:notes,project-row:project:fixture:cupola,project-thread:claude:thread:fixture:running,project-thread:claude:thread:fixture:chat-1,project-thread:claude:thread:fixture:chat-2 --timeout 10
+shot t3-sidebar-reorder-project-moved
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats,running-turn --arg=-diagnostics-sidebar-reorder
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-row:project:fixture:cupola --timeout 20
+wait --id project-thread:claude:thread:fixture:chat-1 --timeout 10
+order --ids project-row:project:fixture:notes,project-row:project:fixture:cupola,project-thread:claude:thread:fixture:running,project-thread:claude:thread:fixture:chat-1,project-thread:claude:thread:fixture:chat-2 --timeout 10
+shot t3-sidebar-reorder-relaunched
+tap --id project-thread:claude:thread:fixture:chat-2
+wait --id message-draft --timeout 15
+wait --contains "The warning comes from an unused import; it is removed." --timeout 15
+driver on
+assert --path t3wire.threadActions --equals '[]'
+assert --path t3wire.chatRouteRequests --equals '[]'
+driver off
+shot t3-sidebar-reorder-opened

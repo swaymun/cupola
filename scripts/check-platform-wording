@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Audit paired-computer and device copy. Use --list to include reviewed exceptions.
 
-Scans production Swift/Rust string literals and embedded HTML pairing-page copy,
-including multiline/raw strings. A normal full audit also runs check-brand-name
+Scans production Swift string literals, including multiline/raw strings; check-brand-name
+reuses this lexer for Swift and Rust source. A normal full audit also runs check-brand-name
 through this existing scripts/land entry point; focused/list/JSON audits stay platform-only.
-Comments, test modules/files, diagnostic fixtures, protocol user-agents and logs are excluded.
+Comments, test modules/files, diagnostic fixtures, protocol user-agents and logs are excluded, and so is
+imported third-party source (THIRD_PARTY: clients/chrome/upstream/ and clients/t3/upstream/, T3 Code, MIT), here and in the brand and
+project-language checks; a later unit renames what of it users see.
 Other literals are conservatively reviewed rather than guessing from UI call names:
 errors and prepared model values reach the UI too. Exceptions match a path and
 the complete literal, never a line number or a broad platform keyword.
@@ -20,7 +22,6 @@ import re
 import sys
 import subprocess
 from pathlib import Path
-from html.parser import HTMLParser
 
 ROOT = Path(__file__).resolve().parent.parent
 ALLOWLIST = ROOT / "scripts/platform-wording-allowlist.json"
@@ -28,6 +29,9 @@ PLATFORM = re.compile(r"\b(?:Mac|Macs|macOS)\b")
 DEVICE = re.compile(r"\b(?:iPhones?|[Pp]hones?)\b")
 DEVICE_SUPPORT = re.compile(r"\biPhones? (?:or|and) iPads?\b")
 STRING_START = re.compile(r'r(?P<rust>\#*)"|(?P<swift>\#+)?(?P<quote>"""|")')
+# Imported third-party source keeps its own product names and platform words; scripts/check-brand-name and
+# scripts/check-project-language import this rule too.
+THIRD_PARTY = re.compile(r"^clients/(?:chrome|t3)/upstream/")
 CHARACTER = re.compile(r"'(?:\\(?:u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|.)|[^'\\\n])'")
 
 
@@ -150,33 +154,8 @@ def source_paths():
         if "Tests" not in directory.name:
             paths.extend(directory.rglob("*.swift"))
     paths.extend((ROOT / "apps/native/Sources").rglob("*.swift"))
-    paths.extend((ROOT / "crates/wonderd/src").rglob("*.rs"))
-    paths.extend((ROOT / "crates/wonderd/src").rglob("*.html"))
     return sorted(p for p in paths if not re.search(
         r"(?:^|/)(?:Diagnostic[^/]*|test_support|[^/]*Tests?|[^/]*_tests)\.(?:swift|rs)$", p.as_posix()))
-
-
-class HTMLCopy(HTMLParser):
-    """Visible document text and accessible control labels, excluding markup/code."""
-    def __init__(self):
-        super().__init__()
-        self.hidden = 0
-        self.copy = []
-
-    def handle_starttag(self, tag, attrs):
-        if tag in {"script", "style"}:
-            self.hidden += 1
-        if not self.hidden:
-            self.copy.extend((self.getpos()[0], value) for key, value in attrs
-                             if key in {"alt", "title", "aria-label", "placeholder"} and value)
-
-    def handle_endtag(self, tag):
-        if tag in {"script", "style"}:
-            self.hidden = max(0, self.hidden - 1)
-
-    def handle_data(self, data):
-        if not self.hidden and data.strip():
-            self.copy.append((self.getpos()[0], data.strip()))
 
 
 def self_test():
@@ -225,11 +204,12 @@ def self_test():
         excluded = excluded_ranges(code)
         count = sum(names_one_device(s) and not any(a <= off < b for a, b in excluded) for off, s in strings)
         assert count == expected, (source, expected, count)
-    html = HTMLCopy()
-    html.feed('<h1>Connect to your Mac</h1><!-- Mac --><script>"Mac"</script>'
-              '<style>/* Mac */</style><button aria-label="Use your Mac">Continue</button>')
-    assert [text for _, text in html.copy if PLATFORM.search(text)] == [
-        "Connect to your Mac", "Use your Mac"]
+    # Imported T3 Code source keeps its own names; the same file in Cupola's own extension code is still checked.
+    imported = 'const title = "T3 Code for your Mac";\n'
+    assert audit_source("clients/chrome/upstream/apps/web/src/title.ts", imported) == []
+    assert len(audit_source("clients/chrome/extension/src/title.ts", imported)) == 1
+    assert audit_source("clients/t3/upstream/apps/server/src/title.ts", imported) == []
+    assert len(audit_source("clients/t3/cupola/server/src/title.ts", imported)) == 1
     print(f"Platform wording scanner: {len(cases) + len(device_cases) + 1} cases passed.")
 
 
@@ -237,6 +217,11 @@ def names_one_device(literal):
     """True for app copy that names the iPhone (or a phone) where an iPad also shows it."""
     body = re.sub(r'^r?#*"+|"+#*$', "", literal)
     return not re.fullmatch(r"\S*", body) and bool(DEVICE.search(DEVICE_SUPPORT.sub("", body)))
+
+
+def third_party(path):
+    """True for a repository-relative path inside imported third-party source."""
+    return bool(THIRD_PARTY.match(Path(path).as_posix()))
 
 
 def is_protocol_metadata(source, offset, literal):
@@ -248,28 +233,29 @@ def is_protocol_metadata(source, offset, literal):
 def audit(paths):
     hits = []
     for path in paths:
-        source = path.read_text()
-        if path.suffix == ".html":
-            html = HTMLCopy()
-            html.feed(source)
-            hits.extend({"path": path.relative_to(ROOT).as_posix(), "line": line, "literal": value}
-                        for line, value in html.copy if PLATFORM.search(value))
+        hits.extend(audit_source(path.relative_to(ROOT).as_posix(), path.read_text()))
+    return hits
+
+
+def audit_source(relative, source):
+    """Hits in one file's text; `relative` is its repository path."""
+    if third_party(relative):
+        return []
+    hits = []
+    try:
+        strings, code = literals(source)
+    except ValueError as error:
+        sys.exit(f"{relative}: {error}")
+    excluded = excluded_ranges(code)
+    for offset, literal in strings:
+        if any(a <= offset < b for a, b in excluded):
             continue
-        try:
-            strings, code = literals(source)
-        except ValueError as error:
-            sys.exit(f"{path}: {error}")
-        excluded = excluded_ranges(code)
-        for offset, literal in strings:
-            if any(a <= offset < b for a, b in excluded):
-                continue
-            hit = {"path": path.relative_to(ROOT).as_posix(),
-                   "line": source.count("\n", 0, offset) + 1, "literal": literal}
-            if PLATFORM.search(literal) and not is_protocol_metadata(source, offset, literal):
-                hits.append(hit)
-            # Host (Rust) copy is read on the computer itself; app copy shows on iPad too.
-            elif path.suffix == ".swift" and names_one_device(literal):
-                hits.append({**hit, "device": True})
+        hit = {"path": relative, "line": source.count("\n", 0, offset) + 1, "literal": literal}
+        if PLATFORM.search(literal) and not is_protocol_metadata(source, offset, literal):
+            hits.append(hit)
+        # App copy shows on iPad too.
+        elif relative.endswith(".swift") and names_one_device(literal):
+            hits.append({**hit, "device": True})
     return hits
 
 

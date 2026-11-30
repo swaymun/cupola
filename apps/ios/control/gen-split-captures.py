@@ -4,7 +4,7 @@ from pathlib import Path
 
 BASE = ("--fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved "
         "--fixture project-files-send --fixture project-pull-requests --fixture project-subagents "
-        "--fixture terminal-available --fixture open-project-thread --fixture rail-fixture")
+        "--fixture open-project-thread --fixture rail-fixture")
 THEMES = ["cupola-light", "cupola-dark", "nord", "misty-forest"]
 # Tools opened at launch (Diagnostics flags in ConversationView).
 TOOLS = [("files", "-diagnostics-companion-files"), ("terminal", "-diagnostics-companion-terminal"),

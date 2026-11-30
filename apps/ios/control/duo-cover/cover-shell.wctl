@@ -4,7 +4,7 @@
 hinge 0
 orient portrait
 driver on
-launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-subagents --fixture terminal-available --fixture project-claude-tasks --fixture current-step --fixture current-step-finished --fixture project-files-send --fixture sidebar-status --fixture several-computers --fixture open-project-thread --arg=-composerPills --arg=computer,files,terminal,preview,attention,goal,agentTasks,git --arg=-wonder.sidebar.hidden --arg=NO
+launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-subagents --fixture current-step --fixture current-step-finished --fixture project-files-send --fixture sidebar-status --fixture several-computers --fixture open-project-thread --arg=-composerPills --arg=computer,files,terminal,preview,attention,goal,agentTasks,git --arg=-wonder.sidebar.hidden --arg=NO
 driver off
 wait --id open-sidebar --timeout 30
 wait --id project-subagent-status-pill --contains "2 agent tasks running" --timeout 10
@@ -40,7 +40,9 @@ hinge 180
 # These rig orientations are physical-device orientation; inspect primary-1
 # rather than inferring the inner framebuffer's aspect from their names.
 orient portrait
-wait --id composer-pill-row --timeout 10
+# The unfolded Duo keeps its pills in the vertical rail (pillsInBar), not in a composer row.
+wait --id duo-rail-tools --timeout 10
+wait --id project-subagent-status-pill --timeout 10
 wait --id sidebar-cupola --timeout 10
 shot duo-cover-layout-after-inner-landscape-sidebar
 tree --json

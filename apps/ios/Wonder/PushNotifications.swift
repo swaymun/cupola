@@ -148,6 +148,9 @@ private enum PushActionFailure: LocalizedError, Equatable {
 private struct PushReceipt: Codable, Equatable {
     let registrationId: String
     let routeId: String
+    /// The approval or question the notification was about, read from its
+    /// encrypted preview: opening the chat shows that request, not just the first.
+    var requestId: String? = nil
 }
 private enum PushReceiptIntent {
     case open(PushReceipt), dismiss
@@ -1291,13 +1294,17 @@ enum PushFailure: LocalizedError, Hashable {
         case .unconfirmed: throw PushActionFailure.unconfirmed
         }
     }
-    func receiveTap(registration: String, route: String) {
+    func receiveTap(registration: String, route: String, payload: [String: String]? = nil) {
         guard UUID(uuidString: registration) != nil, UUID(uuidString: route) != nil else { return }
         guard loadSavedState() else {
             receiptIntent = .open(PushReceipt(registrationId: registration, routeId: route))
             return
         }
-        pendingReceipt = PushReceipt(registrationId: registration, routeId: route)
+        // Only a preview this phone can decrypt names a request; an unreadable one opens the chat.
+        let request = payload.flatMap { payload in
+            (try? previewKey(registration)).flatMap { $0 }.flatMap { try? PushPreview.decrypt(payload, key: $0) }?.action?.approvalId
+        }
+        pendingReceipt = PushReceipt(registrationId: registration, routeId: route, requestId: request)
         do { try persistReceipt() } catch { routingError = error.localizedDescription }
         resolveReceipt()
     }
@@ -1357,6 +1364,11 @@ enum PushFailure: LocalizedError, Hashable {
                 // A chat that waits for the owner on the computer opens its
                 // screen there; the chat decides, from whether it still waits.
                 model.requestComputer(for: route.conversationId)
+                if let request = receipt.requestId {
+                    // The chat shows this request when it is pending there (T3 lists it once the chat's stream arrives).
+                    model.attentionRequestFocus = request
+                    model.attentionFocus = route.conversationId
+                }
                 destination = PushDestination(host: host, conversation: route.conversationId, receipt: receipt.routeId)
                 pendingReceipt = nil; try persistReceipt(); routingError = nil
             } catch {
@@ -1595,7 +1607,7 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
             await PushNotifications.shared.receiveAction(value, decision: "respond", message: response.userText)
         case UNNotificationDefaultActionIdentifier:
             if !(await PushNotifications.shared.receiveForwardedSelection(value)) {
-                await MainActor.run { PushNotifications.shared.receiveTap(registration: registration, route: route) }
+                await MainActor.run { PushNotifications.shared.receiveTap(registration: registration, route: route, payload: value) }
             }
         default:
             if let index = PushPreview.optionIndex(response.actionIdentifier) {

@@ -1,0 +1,36 @@
+{
+  "group": "simulators",
+  "ported": true,
+  "owns": "iOS simulators on this Mac: list, boot, shutdown, settings, appearance, content size, language, apps, permissions, URLs, screenshots, hinge, orientation",
+  "rpcMethods": [],
+  "httpRoutes": [
+    "GET /api/v1/simulators",
+    "GET /api/v1/simulators/{udid}/settings",
+    "POST /api/v1/simulators/{udid}/appearance",
+    "POST /api/v1/simulators/{udid}/content-size",
+    "POST /api/v1/simulators/{udid}/language",
+    "GET /api/v1/simulators/{udid}/apps",
+    "POST /api/v1/simulators/{udid}/permissions/reset",
+    "POST /api/v1/simulators/{udid}/open-url",
+    "GET /api/v1/simulators/{udid}/screenshot",
+    "POST /api/v1/simulators/{udid}/boot",
+    "POST /api/v1/simulators/{udid}/shutdown",
+    "POST /api/v1/simulators/{udid}/hinge",
+    "POST /api/v1/simulators/{udid}/orientation"
+  ],
+  "rust": [
+    {
+      "path": "crates/wonderd/src/simulators.rs",
+      "count": 1466
+    },
+    {
+      "path": "crates/wonderd/src/simulators_tests.rs",
+      "note": "tests",
+      "count": 1099
+    }
+  ],
+  "rustLines": 2565,
+  "oracle": "tests/oracle/simulators",
+  "existingOracles": [],
+  "docs": []
+}

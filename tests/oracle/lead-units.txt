@@ -1,0 +1,25 @@
+# Units that may change tests/oracle/** (scripts/check-port-hygiene, rule oracle-change). One exact unit id per
+# line (the branch after `agent/`); a shell pattern also works, but the lead names each unit. The list is read at
+# the base commit, so a branch cannot add itself: the lead adds a unit here before dispatching it.
+# Every other unit may only raise test-count-baseline.json.
+W0-ORACLE-REC      # the recorder and the scenarios it recorded
+W0-ORACLE-CRYPTO   # the crypto vectors
+W0-DIFF            # the replay harness, known-differences/ and this gate
+ORACLE-DRIVERS     # the oracle drivers in tests/oracle/tools
+GATES-T3           # the gate fixes: module path, selectors, executed-test floor
+PORT-COMPUTER-SCREENS  # one known difference: runtime capabilities until host-status reads T3 providers
+ORACLE-CHAT-SETUP  # chat setup through T3 for the TypeScript target
+MAC-GROUPS         # simulators and mac-dialogs recordings
+CLEANUP-CORE       # carries the combined land of ORACLE-CHAT-SETUP and MAC-GROUPS recordings (lead, 2026-11-17)
+REMOVE-AGENT-CU    # removes the computer-use oracle scenarios (owner 2026-11-17: no Cupola-managed agent computer use)
+FS-HOST-REDUNDANT  # removes oracle scenarios of retired modules (owner 2026-11-17)
+MAC-DIALOGS-SIMPLE # trims the mac-dialogs oracle with the dialog zoom (owner 2026-11-17)
+FS-SKILLS-HOST     # re-records settings/reads-and-writes without the skills routes (owner 2026-11-17)
+FS-RETIRE-RUST     # drops the Rust replay target (owner: Rust host retires)
+W18-SERDE-SCHEMA   # re-records oracle refusals after serde.ts moves to Effect Schema (lead 2026-11-22; Rust host retired)
+W18-SERDE-2        # re-records oracle refusals after serde.ts moves to Effect Schema (lead 2026-11-22)
+W18-PURGE-DEAD     # retires dead computer-sessions/admission/resume routes the oracle recorded (lead 2026-11-22)
+W18-COMPUTER-VIEW-OFF  # computer-use-off records the new viewing-off reason (cupola setup --computer)
+W18-FIX-RELAY-RESUME  # relay off keeps the address, relay on restarts a labelled relay (lead 2026-11-27)
+W18-PAIR-SIX-DIGITS  # the oracle normalizer hides six-digit pairing codes (lead 2026-11-28)
+W18-WORDING-HONEST  # host refusals point at Cupola Settings instead of CLI commands (lead 2026-11-29)

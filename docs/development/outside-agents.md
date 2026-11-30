@@ -185,14 +185,7 @@ synthetic provider, with no live model work. The opt-in interoperability check
 runs the installed CLIs with temporary config directories and `--no-browser`
 (Claude uses a private pseudoterminal; Codex accepts a piped callback). Codex
 configuration models a starting daemon
-to defer its automatic browser login; explicit login uses the real OAuth routes:
-
-```sh
-CARGO_BUILD_JOBS=4 cargo test -p wonderd --lib mcp
-CARGO_BUILD_JOBS=4 cargo test -p wonderd --lib thread_tools
-CARGO_BUILD_JOBS=4 cargo test -p wonder-store
-CARGO_BUILD_JOBS=4 cargo test -p wonderd --lib mcp_cli_oauth_login_against_loopback_fixture -- --ignored --nocapture
-```
+to defer its automatic browser login; explicit login uses the real OAuth routes.
 
 The browser page's rendered appearance, Settings approval/revocation controls,
 and hosted ChatGPT connectivity need their own acceptance evidence. The HTTP

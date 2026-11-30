@@ -90,8 +90,10 @@ public struct MessageSearchPage: Codable, Sendable {
     public var nextCursor: String?
     /// Some history on the Mac could not be searched completely.
     public var partial: Bool?
-    public init(results: [MessageSearchResult] = [], nextCursor: String? = nil, partial: Bool? = nil) {
-        self.results = results; self.nextCursor = nextCursor; self.partial = partial
+    /// The host answered with its best matches only (T3 has no later page).
+    public var limitReached: Bool?
+    public init(results: [MessageSearchResult] = [], nextCursor: String? = nil, partial: Bool? = nil, limitReached: Bool? = nil) {
+        self.results = results; self.nextCursor = nextCursor; self.partial = partial; self.limitReached = limitReached
     }
     /// Adds a later page, keeping one row per result identity.
     public mutating func append(_ page: Self) {

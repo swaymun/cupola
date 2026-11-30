@@ -1,45 +1,53 @@
 # devices: duo
-# Native input, offline owned host. Unfolded Settings is one full-width page: a row pushes its page over the
-# list (no detail pane on the other display), and Back unwinds each level, then returns to the chat.
-# A submitted tap is not the success condition. The page covers the shell and spans the hinge, so the fold
-# division is not part of its state: each pose is asserted by the open Settings route and its own controls.
+# Native input, offline owned host. Unfolded Settings has two columns (PS-PAD-DUO): the list on the leading display
+# and the selected page on the trailing one. A row shows its page beside the list, which stays; the page's own
+# pushes stay in its column and Back unwinds them; another row starts its page afresh. Turned so the hinge lies
+# across, Settings is one column again, and turned back it returns to the page chosen before. The root's Back
+# returns to the chat. A submitted tap is not the success condition: each pose is asserted by its resulting state.
+# The computer serves T3 (`t3-providers`): Providers and Keep working show T3's providers and settings.
 hinge 180
 orient portrait
 driver on
-launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-files-send --fixture open-project-thread --fixture rail-fixture --arg=-diagnostics-settings-open
+launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-files-send --fixture open-project-thread --fixture rail-fixture --fixture t3-providers --arg=-diagnostics-settings-open
 driver off
 wait --id settings-root-list --timeout 30
+wait --id settings-split-page --timeout 10
 wait --id settings-back-to-chats --timeout 10
 tree --json
 check-layout settings-column
-tap --id settings-default-models
-wait --id provider-default-model:codex --timeout 10
-wait --id settings-search-field --gone --timeout 10
+shot hinge-native-settings-two-columns --display primary-1
+tap --id settings-agents-providers
+wait --id settings-provider:codex --timeout 10
+# The list stays beside the page.
+wait --id settings-search-field --timeout 10
+wait --id settings-agents-providers --timeout 10
 shot hinge-native-settings-selection --display primary-1
 orient landscape-right
 driver on
 assert --path settingsOpen --equals true --timeout 15
 driver off
-# Stacked, the shell has no vertical bar, so the pushed page keeps the system Back instead of the inline row.
-wait --id provider-default-model:codex --timeout 10
-wait --id BackButton --timeout 10
+# Stacked, there is no room for two columns: the list alone, as on the folded Duo.
+wait --id settings-split-page --gone --timeout 10
+wait --id settings-search-field --timeout 10
 shot hinge-native-settings-stacked --display primary-1
 orient portrait
 driver on
 assert --path settingsOpen --equals true --timeout 15
 driver off
-wait --id provider-default-model:codex --timeout 10
-tap --id provider-default-model:codex
-wait --id provider-default-model:codex --gone --timeout 10
+wait --id settings-split-page --timeout 10
+wait --id settings-provider:codex --timeout 10
+tap --id settings-provider:codex
+wait --id settings-provider:codex --gone --timeout 10
+wait --id settings-search-field --timeout 10
 tree --json
 shot hinge-native-settings-nested --display primary-1
-# The whole title row is the Back target, so the title sits inside Back's frame rather than beside it.
-wait --id settings-subsection-title --timeout 10
-tap --id settings-subsection-back
-wait --id provider-default-model:codex --timeout 10
-tap --id settings-subsection-back
-wait --id settings-back-to-chats --timeout 10
-shot hinge-native-settings-nested-back --display primary-1
+back
+wait --id settings-provider:codex --timeout 10
+# Another row replaces the page, without the previous page's pushes.
+tap --id settings-keep-working
+wait --id continue-after-limit --timeout 10
+wait --id settings-provider:codex --gone --timeout 10
+shot hinge-native-settings-another-row --display primary-1
 tap --id settings-back-to-chats
 wait --id settings-root-list --gone --timeout 10
 wait --id message-draft --timeout 10

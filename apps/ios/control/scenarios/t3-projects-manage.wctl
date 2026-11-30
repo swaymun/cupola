@@ -1,0 +1,59 @@
+# On a computer that serves T3, Add Project › Existing folder browses the computer's folders with filesystem.browse (hidden ones left out) and adds one with projects.mutate; New folder makes a folder beside the newest Project and a Project for it; Manage Projects renames a Project and deletes one with its chats; the sidebar follows T3's chat list; scripted T3 server only
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-row:project:fixture:cupola --timeout 20
+tap --id sidebar-add-project
+tap --id add-project-existing-folder
+wait --label "Code" --timeout 15
+wait --label ".config" --never 2
+tap --label "Code"
+wait --label "garden" --timeout 10
+shot t3-projects-browse
+tap --label "garden"
+wait --label "Up one folder" --timeout 10
+tap --label "Choose this folder"
+wait --id project-name --contains "garden" --timeout 10
+tap --id project-save
+driver on
+assert --path t3wire.projects --equals '["Cupola","Notes","garden"]' --timeout 15
+driver off
+sidebar open
+tap --id sidebar-add-project
+tap --id add-project-new-folder
+tap --id new-folder-name
+type "Recipes"
+tap --id new-folder-create
+driver on
+assert --path t3wire.projects --equals '["Cupola","Notes","garden","Recipes"]' --timeout 15
+driver off
+sidebar open
+hold --id project-row:project:fixture:cupola
+wait --id sidebar-manage-projects --timeout 5
+tap --id sidebar-manage-projects
+wait --id project-include:diagnostic-host:project:fixture:notes --timeout 15
+tap --label "Recipes"
+wait --id project-name --contains "Recipes" --timeout 10
+wait --id project-change-folder --timeout 5
+wait --id project-add-folder --never 2
+shot t3-projects-edit
+tap --id project-name
+type " box"
+tap --id project-save
+driver on
+assert --path t3wire.projects --equals '["Cupola","Notes","garden","Recipes box"]' --timeout 15
+driver off
+wait --id project-include:diagnostic-host:project:fixture:notes --timeout 10
+swipe left --from project-include:diagnostic-host:project:fixture:notes
+tap --id project-delete:project:fixture:notes
+tap --id project-delete-confirm
+wait --id project-include:diagnostic-host:project:fixture:notes --gone --timeout 15
+driver on
+assert --path t3wire.projects --equals '["Cupola","garden","Recipes box"]' --timeout 15
+assert --path t3wire.threads --equals 2
+assert --path t3wire.projectsFailure --equals null
+assert --path t3wire.chatRouteRequests --equals '[]'
+driver off
+shot t3-projects-manage

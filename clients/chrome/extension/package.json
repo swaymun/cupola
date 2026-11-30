@@ -1,0 +1,27 @@
+{
+  "name": "@cupola/chrome-extension",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit -p tsconfig.json && effect-tsgo tsrs --noEmit -p tsconfig.test.json && effect-tsgo tsrs --noEmit -p tsconfig.web.json",
+    "build": "node build/build.ts"
+  },
+  "dependencies": {
+    "@cupola/link": "workspace:*",
+    "class-variance-authority": "^0.7.1",
+    "effect": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "tailwind-merge": "^3.4.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.0.0",
+    "@tanstack/router-plugin": "^1.161.0",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "@vitejs/plugin-react": "^6.1.2",
+    "oxc-transform-react": "~0.152.0",
+    "tailwindcss": "^4.0.0",
+    "vite": "catalog:"
+  }
+}

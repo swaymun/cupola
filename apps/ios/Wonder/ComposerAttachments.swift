@@ -33,7 +33,22 @@ struct ComposerAttachment: Identifiable, Sendable {
         return "paperclip"
     }
 
+    /// A file's kind and size for its chip: "PDF · 48 KB".
+    var typeAndSize: String? {
+        guard !isAnnotation, !isVideo, !showsImage, let byteSize else { return nil }
+        let fileExtension = (name as NSString).pathExtension
+        let kind = !fileExtension.isEmpty && fileExtension.count <= 5 ? fileExtension.uppercased()
+            : UTType(mimeType: mimeType)?.localizedDescription ?? "File"
+        return kind + " · " + ByteCountFormatter.string(fromByteCount: Int64(byteSize), countStyle: .file)
+    }
+
     static let fallbackName = "Saved attachment"
+}
+
+/// Why one staged file did not reach the computer, said on its chip.
+struct ComposerAttachmentFailure: Equatable {
+    let fileID: String
+    let sentence: String
 }
 
 struct ComposerAttachmentStrip: View {
@@ -47,6 +62,9 @@ struct ComposerAttachmentStrip: View {
     let openPhoto: (ComposerAttachment) -> Void
     let remove: (String) -> Void
     var editAnnotation: ((ComposerAttachment) -> Void)? = nil
+    /// The file the last send could not upload, with the reason and Retry on its chip.
+    var failure: ComposerAttachmentFailure? = nil
+    var retry: (() -> Void)? = nil
 
     private var containsImage: Bool { attachments.contains { $0.showsImage } }
 
@@ -64,7 +82,9 @@ struct ComposerAttachmentStrip: View {
                         loadRemoteData: loadRemoteData,
                         openPhoto: openPhoto,
                         remove: remove,
-                        editAnnotation: editAnnotation
+                        editAnnotation: editAnnotation,
+                        failure: failure?.fileID == attachment.id ? failure?.sentence : nil,
+                        retry: retry
                     )
                 }
             }
@@ -91,6 +111,8 @@ private struct ComposerAttachmentItem: View {
     let openPhoto: (ComposerAttachment) -> Void
     let remove: (String) -> Void
     let editAnnotation: ((ComposerAttachment) -> Void)?
+    let failure: String?
+    let retry: (() -> Void)?
     @State private var thumbnail: UIImage?
     @State private var failed = false
     @State private var videoDuration: String?
@@ -116,7 +138,13 @@ private struct ComposerAttachmentItem: View {
     var body: some View {
         Group {
             if attachment.showsImage {
-                imageTile
+                if let failure {
+                    // The picture keeps its preview; the reason and Retry sit beside it.
+                    HStack(alignment: .center, spacing: 2) {
+                        imageTile
+                        failureNote(failure).padding(.top, 8)
+                    }
+                } else { imageTile }
             } else {
                 fileChip
             }
@@ -181,6 +209,30 @@ private struct ComposerAttachmentItem: View {
         .accessibilityValue(thumbnail != nil ? "Loaded" : failed ? "Unavailable" : "Loading")
     }
 
+    /// Why this file was not sent, and Retry.
+    private func failureNote(_ sentence: String) -> some View {
+        HStack(alignment: .center, spacing: 4) {
+            Label {
+                Text(sentence).foregroundStyle(.primary)
+            } icon: {
+                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red)
+            }
+            .font(.caption)
+            .labelStyle(AttachmentFailureLabelStyle())
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(width: typeSize.isAccessibilitySize ? 220 : 190, alignment: .leading)
+            .accessibilityIdentifier("composer-attachment-failure:\(attachment.id)")
+            if let retry {
+                Button("Retry", action: retry)
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minWidth: 44, minHeight: 44)
+                    .disabled(removalDisabled)
+                    .accessibilityLabel("Retry sending \(attachment.name)")
+                    .accessibilityIdentifier("composer-attachment-retry:\(attachment.id)")
+            }
+        }
+    }
+
     private var fileChip: some View {
         ZStack(alignment: .topTrailing) {
             let label = HStack(spacing: 6) {
@@ -197,28 +249,40 @@ private struct ComposerAttachmentItem: View {
                     }.font(.caption).foregroundStyle(.secondary)
                 }
                 if isStale { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
-                Text(attachment.isAnnotation ? "\(isStale ? "File changed · " : "Comment · ")\(attachment.name.replacingOccurrences(of: ".annotation.json", with: ""))" : attachment.name)
-                    .font(.subheadline)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: typeSize.isAccessibilitySize ? (horizontalSizeClass == .compact ? 180 : 320) : attachment.isVideo ? 160 : nil,
-                           alignment: .leading)
-                    .accessibilityLabel(attachment.name)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(attachment.isAnnotation ? "\(isStale ? "File changed · " : "Comment · ")\(attachment.name.replacingOccurrences(of: ".annotation.json", with: ""))" : attachment.name)
+                        .font(.subheadline)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .accessibilityLabel(attachment.name)
+                    if let detail = attachment.typeAndSize {
+                        Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            .accessibilityIdentifier("composer-attachment-detail:\(attachment.id)")
+                    }
+                }
+                .frame(maxWidth: typeSize.isAccessibilitySize ? (horizontalSizeClass == .compact ? 180 : 320) : attachment.isVideo ? 160 : 220,
+                       alignment: .leading)
+                .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: false)
+            }
+            // A refusal sits under the file it is about, so both fit a phone's width.
+            VStack(alignment: .leading, spacing: 0) {
+                if attachment.isAnnotation, let editAnnotation {
+                    Button { editAnnotation(attachment) } label: { label }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(isStale ? "File changed. Update comment" : "Edit comment") on \(attachment.name)")
+                        .accessibilityIdentifier("composer-annotation-edit")
+                } else { label }
+                if let failure { failureNote(failure) }
             }
             .padding(.leading, 10)
-            .padding(.trailing, 24)
+            .padding(.trailing, 30)
+            .padding(.vertical, attachment.typeAndSize == nil && failure == nil ? 0 : 4)
             .frame(minHeight: typeSize.isAccessibilitySize ? 64 : 44)
             .background(theme.chip, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
             }
-            if attachment.isAnnotation, let editAnnotation {
-                Button { editAnnotation(attachment) } label: { label }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("\(isStale ? "File changed. Update comment" : "Edit comment") on \(attachment.name)")
-                    .accessibilityIdentifier("composer-annotation-edit")
-            } else { label }
             removeButton
                 .offset(x: 8, y: -8)
         }
@@ -264,6 +328,16 @@ private struct ComposerAttachmentItem: View {
         } catch {
             guard !Task.isCancelled, request == thumbnailRequest else { return }
             failed = true
+        }
+    }
+}
+
+/// The failure's mark beside its sentence, top-aligned so a wrapped sentence reads from the mark.
+private struct AttachmentFailureLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            configuration.icon
+            configuration.title
         }
     }
 }

@@ -1,0 +1,26 @@
+{
+  "name": "@cupola/module-live-activity",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "vp test run"
+  },
+  "dependencies": {
+    "@cupola/module-push": "workspace:*",
+    "@cupola/module-relay": "workspace:*",
+    "@cupola/module-rpc-core": "workspace:*",
+    "@cupola/store": "workspace:*",
+    "effect": "catalog:",
+    "t3": "workspace:*"
+  },
+  "devDependencies": {
+    "@cupola/api": "workspace:*",
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

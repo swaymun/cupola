@@ -1,0 +1,28 @@
+{"error":"missing field `token` at line 1 column 16","input":"{\"kind\":\"start\"}","status":422}
+{"error":"kind: invalid type: integer `5`, expected a string at line 1 column 20","input":"{\"token\":\"\",\"kind\":5}","status":422}
+{"error":"unknown field `extra` at line 1 column 37","input":"{\"kind\":\"start\",\"token\":\"\",\"extra\":1}","status":422}
+{"error":"invalid type: string \"x\", expected u64 at line 1 column 44","input":"{\"kind\":\"start\",\"token\":\"\",\"issuedAtMs\":\"x\"}","status":422}
+{"error":"invalid type: sequence, expected struct Registration at line 1 column 0","input":"[\"start\",\"\"]","status":422}
+{"error":"EOF while parsing an object at line 1 column 26","input":"{\"kind\":\"start\",\"token\":\"\"","status":400}
+{"input":"{\"kind\":\"start\",\"token\":\"\",\"actionNonce\":\"n\",\"issuedAtMs\":null}","ok":{"actionNonce":"n","issuedAtMs":null,"kind":"start","signature":null,"token":""}}
+{"error":"invalid value: integer `-1`, expected u64 at line 1 column 43","input":"{\"kind\":\"start\",\"token\":\"\",\"issuedAtMs\":-1}","status":422}
+{"error":"invalid type: floating point `1.5`, expected u64 at line 1 column 44","input":"{\"kind\":\"start\",\"token\":\"\",\"issuedAtMs\":1.5}","status":422}
+{"error":"invalid type: integer `5`, expected a string at line 1 column 43","input":"{\"kind\":\"start\",\"token\":\"\",\"actionNonce\":5}","status":422}
+{"error":"duplicate field `kind` at line 1 column 18","input":"{\"kind\":\"a\",\"kind\":\"b\",\"token\":\"\"}","status":422}
+{"error":"duplicate field `signature` at line 1 column 55","input":"{\"kind\":\"a\",\"token\":\"\",\"signature\":\"x\",\"signature\":\"y\"}","status":422}
+{"input":"{\"kind\":\"start\",\"token\":\"\",\"issuedAtMs\":18446744073709551615}","ok":{"actionNonce":null,"issuedAtMs":"18446744073709551615","kind":"start","signature":null,"token":""}}
+{"error":"invalid type: floating point `1.8446744073709552e+19`, expected u64 at line 1 column 61","input":"{\"kind\":\"start\",\"token\":\"\",\"issuedAtMs\":18446744073709551616}","status":422}
+{"error":"trailing characters at line 1 column 29","input":"{\"kind\":\"start\",\"token\":\"\"} x","status":400}
+{"error":"invalid type: null, expected struct Registration at line 1 column 4","input":"null","status":422}
+{"error":"missing field `kind` at line 1 column 2","input":"{}","status":422}
+{"error":"missing field `kind` at line 1 column 12","input":"{\"token\":\"\"}","status":422}
+{"error":"invalid type: string \"x\", expected u64 at line 1 column 50","input":"{\"kind\":\"a\",\"token\":\"\",\"extra\":1,\"issuedAtMs\":\"x\"}","status":422}
+{"error":"unknown field `x` at line 1 column 46","input":"{\"kind\":\"a\",\"token\":\"\", \"x\":[1,{\"y\":2}],\"z\":3}","status":422}
+{"input":"{\"kind\":\"a\",\"token\":\"\",\"actionNonce\":null,\"signature\":\"s\",\"issuedAtMs\":7}","ok":{"actionNonce":null,"issuedAtMs":"7","kind":"a","signature":"s","token":""}}
+{"error":"duplicate field `actionNonce` at line 1 column 59","input":"{\"kind\":\"a\",\"token\":\"\",\"actionNonce\":\"n\",\"actionNonce\":\"m\"}","status":422}
+{"error":"invalid type: map, expected u64 at line 1 column 44","input":"{\"kind\":\"a\",\"token\":\"\",\"issuedAtMs\":{\"a\":1}}","status":422}
+{"error":"invalid type: boolean `true`, expected u64 at line 1 column 41","input":"{\"kind\":\"a\",\"token\":\"\",\"issuedAtMs\":true}","status":422}
+{"error":"invalid type: sequence, expected u64 at line 1 column 40","input":"{\"kind\":\"a\",\"token\":\"\",\"issuedAtMs\":[1]}","status":422}
+{"input":"{\"kind\":\"ü\",\"token\":\"é\\n\"}","ok":{"actionNonce":null,"issuedAtMs":null,"kind":"ü","signature":null,"token":"é\n"}}
+{"error":"invalid type: floating point `1000.0`, expected u64 at line 1 column 40","input":"{\"kind\":\"a\",\"token\":\"\",\"issuedAtMs\":1e3}","status":422}
+{"error":"invalid type: floating point `-0.0`, expected u64 at line 1 column 39","input":"{\"kind\":\"a\",\"token\":\"\",\"issuedAtMs\":-0}","status":422}

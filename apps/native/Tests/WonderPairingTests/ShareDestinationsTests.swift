@@ -31,20 +31,24 @@ final class ShareDestinationsTests: XCTestCase {
         let models = try JSONDecoder().decode([AgentOptions.Model].self, from: Data(json.utf8))
         let claude = ShareComposition.models(models, family: .claude)
         XCTAssertEqual(claude.map(\.id), ["m-best", "m-fast"], "the host's default leads; hidden and other providers are left out")
-        let body = try ShareComposition.newThreadBody(project: wonder, family: .claude, capabilities: .published(.claude), model: claude[0], supportsModes: true,
-                                                      deviceID: "d", requestID: "r", body: "hi")
-        let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
-        XCTAssertEqual(fields["prepareOnly"] as? Bool, true)
-        XCTAssertEqual(fields["clientMessageId"] as? String, "r")
-        XCTAssertEqual(fields["model"] as? String, "m-best")
-        XCTAssertEqual(fields["effort"] as? String, "medium")
-        XCTAssertEqual(fields["claudeApproval"] as? String, ClaudeApproval.standard.rawValue, "Claude asks before acting, as New Chat starts it")
-        XCTAssertEqual(fields["accessMode"] as? String, "workspace")
-        XCTAssertEqual(fields["folderId"] as? String, "f1")
-        XCTAssertEqual(fields["rootsRevision"] as? Int, 7)
-        let codex = try ShareComposition.newThreadBody(project: site, family: .codex, capabilities: .published(.codex), model: models[2], supportsModes: true,
-                                                       deviceID: "d", requestID: "r", body: "hi")
-        let codexFields = try XCTUnwrap(JSONSerialization.jsonObject(with: codex) as? [String: Any])
-        XCTAssertNil(codexFields["claudeApproval"]); XCTAssertNil(codexFields["effort"]); XCTAssertNil(codexFields["folderId"])
+        // On a T3 computer the share starts its chat with T3's `thread.create`, as New chat does.
+        let provider = T3ProviderCatalog([T3ServerProvider(auth: .init(status: .authenticated), checkedAt: "", driver: "claudeAgent",
+                                                           enabled: true, installed: true, instanceId: "claudeAgent",
+                                                           models: [T3ServerProviderModel(isCustom: false, name: "Haiku", slug: "claude-haiku-5-5")],
+                                                           status: .ready)], computer: "Studio").providers[0]
+        let haiku = try XCTUnwrap(provider.models.first)
+        let command = ShareComposition.createThread(project: wonder, provider: provider, model: haiku, runtimeMode: .approvalRequired,
+                                                    requestID: "R-1", body: "Look at this\n\nhttps://a.example")
+        guard case .threadCreate(let create) = command else { return XCTFail("expected thread.create, got \(command)") }
+        XCTAssertEqual(create.threadId, "thread:cupola:r-1", "named from the share, so a retry creates the same chat")
+        XCTAssertEqual(create.commandId, "cupola:create:r-1")
+        XCTAssertEqual(create.projectId, "p1")
+        XCTAssertEqual(create.modelSelection, T3ModelSelection(instanceId: .string("claudeAgent"), model: .string("claude-haiku-5-5")))
+        XCTAssertEqual(create.runtimeMode, .approvalRequired, "the computer's permission mode for new chats")
+        XCTAssertEqual(create.interactionMode, .default)
+        XCTAssertEqual(create.creationSource, .mobile)
+        XCTAssertEqual(create.title, "Look at this", "the message's first line until T3 names the chat")
+        XCTAssertEqual(try JSONDecoder().decode(T3Command.self, from: JSONEncoder().encode(command)), command,
+                       "the journal keeps the command and sends it again unchanged")
     }
 }

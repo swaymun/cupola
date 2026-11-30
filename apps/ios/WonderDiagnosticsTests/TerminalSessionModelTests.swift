@@ -26,33 +26,6 @@ import WonderPairing
         func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
     }
 
-    func testSharedGridAttachPreservesProofAndOptsIn() throws {
-        let attach = TerminalAttach(deviceId: "device", csrfToken: "csrf", challengeId: "challenge",
-                                    signature: "signature", sequence: 42, cols: 80, rows: 24)
-        let data = try JSONEncoder().encode(SharedGridAttach(attach: attach))
-        let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        XCTAssertEqual(fields["grid"] as? Bool, true)
-        XCTAssertEqual(fields["deviceId"] as? String, "device")
-        XCTAssertEqual(fields["csrfToken"] as? String, "csrf")
-        XCTAssertEqual(fields["challengeId"] as? String, "challenge")
-        XCTAssertEqual(fields["signature"] as? String, "signature")
-        XCTAssertEqual(fields["sequence"] as? Int, 42)
-        XCTAssertEqual(fields["cols"] as? Int, 80)
-        XCTAssertEqual(fields["rows"] as? Int, 24)
-    }
-
-    func testHostGridFramesValidateDimensionsAndLeaveLegacyMessagesAlone() throws {
-        XCTAssertEqual(try TerminalHostGrid.read(#"{"type":"grid","cols":120,"rows":40}"#),
-                       TerminalHostGrid(cols: 120, rows: 40))
-        XCTAssertNil(try TerminalHostGrid.read(#"{"type":"closed"}"#))
-        for frame in [#"{"type":"grid","cols":0,"rows":24}"#,
-                      #"{"type":"grid","cols":501,"rows":24}"#,
-                      #"{"type":"grid","cols":80,"rows":301}"#,
-                      #"{"type":"grid","cols":80}"#] {
-            XCTAssertThrowsError(try TerminalHostGrid.read(frame), frame)
-        }
-    }
-
     func testHostGridIsAppliedBeforeOutputAndNeverEchoedAsAResize() async {
         let mac = ScriptedMac()
         let socket = ScriptedConnection([Self.ready])

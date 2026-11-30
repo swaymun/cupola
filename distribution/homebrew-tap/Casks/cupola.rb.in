@@ -16,9 +16,9 @@ cask "cupola" do
 
   caveats do
     <<~EOS
-      Set up with `cupola init`, then `cupola service install` (starts Cupola now and at every login) and `cupola pair`.
+      Set up with `cupola setup --autostart` (starts Cupola now and at every login), then `cupola pair`.
       Use `brew upgrade --cask cupola` to update a Homebrew installation,
-      then `cupola service restart` if you installed the login service.
+      then `cupola stop && cupola start` if you installed the login service.
       Conversations, pairing and provider sign-ins are kept on uninstall.
     EOS
   end

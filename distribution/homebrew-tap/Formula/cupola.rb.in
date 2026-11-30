@@ -19,13 +19,13 @@ class Cupola < Formula
 
   def caveats
     <<~EOS
-      Set up with `cupola init`, then `cupola service install` (starts Cupola now and at every login) and `cupola pair`.
+      Set up with `cupola setup --autostart` (starts Cupola now and at every login), then `cupola pair`.
       Use `brew upgrade cupola` to update a Homebrew installation.
       For computer viewing, see the private Xvfb setup in the install guide.
     EOS
   end
 
   test do
-    assert_match version.to_s, shell_output("#{bin}/cupola version --json")
+    assert_match version.to_s, shell_output("#{bin}/cupola --version --json")
   end
 end

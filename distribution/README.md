@@ -13,8 +13,7 @@ Download `install.sh` from the approved distribution location and run:
 sh install.sh --feed https://YOUR-PRIVATE-FEED --channel stable
 # Or: --channel nightly, or --version 1.2.3
 export PATH="$HOME/.local/bin:$PATH"
-cupola init
-cupola service install   # starts the host now and at every login
+cupola setup --autostart   # sets up, starts the host now and at every login
 cupola pair
 ```
 
@@ -24,7 +23,7 @@ model, signs in to nothing, changes no shell profile and registers no service.
 The current macOS verifier also needs `xcrun stapler` from installed Apple developer
 tools. The installer does not install Python, Node or those tools; this is a
 one-command application install with prerequisites, not a bare-OS bootstrap.
-`cupola service install` is the one start command (`cupola start` runs the host only until you log out). No installer uses
+`cupola setup --autostart` is the one start command (`cupola start` runs the host only until you log out). No installer uses
 sudo or an administrator service. Linux starts at boot only if systemd lingering
 is already enabled (enabling it may require the owner's administrator).
 
@@ -81,7 +80,7 @@ executables are unsigned, so Defender and SmartScreen may warn.
 Remove the service and stop the host before removing an installation:
 
 ```sh
-cupola service uninstall
+cupola stop --uninstall
 cupola stop
 ~/.local/share/cupola/uninstall.sh
 ```
@@ -124,21 +123,12 @@ brew install swaymun/tap/cupola
 ```
 
 For the manually installed Mac CLI bundle, retain the old signed bundle as a
-rollback copy, install the complete notarized release at
-`/Applications/Cupola.app`, then run:
+rollback copy and install the complete notarized release at
+`/Applications/Cupola.app`. Retire the old bundle at its original location after
+retaining its rollback copy; never rewrite its signature or change its bundle ID.
 
-```sh
-scripts/link-cli-macos.sh /Applications/Cupola.app "$HOME/.local/bin" "/Applications/Wonder CLI.app"
-```
-
-The optional final argument removes only a symlink to that exact old bundle's
-CLI and replaces only a `cupola` symlink into it; pass
-`"/Applications/Cupola CLI.app"` to move from that earlier name. A regular file or a link to another installation is preserved and fails the
-operation. Retire the old bundle at its original location after retaining its
-rollback copy; never rewrite its signature or change its bundle ID.
-
-For each route, run `cupola service install` to register the new executable path,
-then `cupola status --json`, `cupola devices --json` and `cupola doctor`.
+For each route, run `cupola setup --autostart` to register the new executable path,
+then `cupola status --check --json` (it lists the paired devices too).
 Compare saved devices and existing chats with the backup. macOS permissions keep
 the same signed bundle identity; verify the actual grants after installation.
 To roll back, stop/unregister the new host, remove only its installer-owned files
@@ -188,16 +178,16 @@ restart does not establish successful task continuation.
 Computer view shares an **X11** screen; it does not capture a Wayland desktop and
 says "Computer view needs an X11 session" there. Either set
 `WONDER_COMPUTER_DISPLAY=:0` (the X11 desktop already running; set it before
-`cupola service install` so the service keeps it), or let Cupola start its private
+`cupola setup --autostart` so the service keeps it), or let Cupola start its private
 Xvfb display, which needs `sudo apt-get install xvfb openbox`. xdotool and xclip
-add control and copy and paste; `cupola doctor` names only what the chosen setup lacks. Linux archives with a native helper use it by default,
+add control and copy and paste; `cupola status --check` names only what the chosen setup lacks. Linux archives with a native helper use it by default,
 without Python setup. Archives without a native SDK retain Python sharing (the Linux x86_64 preview archives are
 of this kind): Debian and Ubuntu refuse `pip install` into the system Python, so
 create the environment Cupola looks for,
 `sudo apt-get install -y python3-venv && python3 -m venv ~/.local/share/cupola/computer-venv && ~/.local/share/cupola/computer-venv/bin/pip install -r ~/.local/share/cupola/versions/*/computer-linux/requirements.txt`
-(`cupola doctor` prints the exact commands for your paths). Cupola uses
+(`cupola status --check` prints the exact commands for your paths). Cupola uses
 `<install>/computer-venv` automatically; `WONDER_COMPUTER_PYTHON` overrides it. The archive's
-`computer-backends.json` and `cupola doctor` describe its available backend.
+`computer-backends.json` and `cupola status --check` describe its available backend.
 
 On Wayland, native desktop capture through Cua Driver depends on the desktop's
 xdg-desktop-portal ScreenCast/RemoteDesktop implementation. The logged-in user may
@@ -210,29 +200,33 @@ and [RemoteDesktop interface](https://flatpak.github.io/xdg-desktop-portal/docs/
 
 ## Build artifacts locally
 
-Use a clean committed checkout on each native platform:
-Build/packaging tools include Rust, npm and Python 3.11+ (Windows: `py -3`).
+Use a clean committed checkout:
 
 ```sh
-scripts/release-cli-linux.sh 1.2.3          # Linux VM
-scripts/release-cli-macos.sh 1.2.3          # Mac; existing ASC upload config
+scripts/release-t3-linux.sh 1.2.3 --arch x64                                  # Debian or Ubuntu (see arm64 below)
+WONDER_BUILD_VERSION=1.2.3 scripts/package-t3-mac.sh .local/release/t3-mac/Cupola.app   # Mac
+pwsh scripts/release-t3-windows.ps1 -Version 1.2.3                            # PowerShell 7, Linux or Windows
 ```
 
-Windows: `powershell -File scripts/release-cli-windows.ps1 -Version 1.2.3`.
-Set `LK_CUSTOM_WEBRTC` and `WONDER_COMPUTER_BUILD` for Linux and Windows x64 to
-include native screen sharing ([computer-helper/README.md](../crates/wonderd/computer-helper/README.md));
-without them the archive keeps Python sharing as its default.
-These scripts build native binaries, package locked production runtime dependencies,
-retain the source commit and logs, and emit an archive, SHA256 file and platform
-JSON fragment under `.local/release/`. They never publish or install artifacts.
-The Mac script submits its archive privately to Apple's notarization service.
-macOS notarization uses `WONDER_ASC_CONFIG` or
-`~/.config/wonder/app-store-connect/upload.json` (`privateKeyPath`, `keyId`,
-`issuerId`), like the TestFlight lane. An existing notarytool Keychain profile
-may instead be supplied as the second argument. It creates no credentials and
-never prints private key contents. Its signature,
-staple and Gatekeeper checks must all pass before a fragment is emitted.
+[PACKAGING.md](../clients/t3/cupola/cli/PACKAGING.md) describes the Linux archive,
+[macos/app/README.md](macos/app/README.md) the Mac app and
+[PACKAGE.md](../scripts/windows/PACKAGE.md) the Windows package. The Windows
+script takes a built computer helper with `-ComputerHelper` and
+`-ComputerHelperBuild` to include native screen sharing
+([computer-helper/README.md](../crates/wonderd/computer-helper/README.md));
+without them the package keeps Python sharing as its default.
+These scripts write an archive and its SHA256 file under `.local/release/`. They
+never publish, notarize or install artifacts.
 
+Linux arm64 has no archive since T3 Code v0.1.12: the Cursor SDK it bundles ships an
+arm64 sandbox program that needs glibc 2.39, and the release's native-code gate
+(glibc 2.35, Ubuntu 22.04) refuses it. Without `--arch x64` the script stops there.
+
+A feed fragment is a JSON file beside its archive, in the channel-file shape
+above with the archive's basename as `url`. For the Mac app,
+`distribution/macos/app/feed-fragment.sh APP OUT --release` writes both and
+fails when the app is not something an installed Cupola (1.0.x or 2.x) takes as
+an update, notarization and stapling included ([macos/app/README.md](macos/app/README.md), "Updates").
 Copy each same-version fragment and archive into a local staging folder and run:
 
 ```sh

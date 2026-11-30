@@ -1,0 +1,21 @@
+{
+  "group": "lan",
+  "ported": true,
+  "owns": "the home-network route: a TLS listener on each private address, certificate self-signed by the host key, pinned by SPKI",
+  "rpcMethods": [],
+  "httpRoutes": [],
+  "rust": [
+    {
+      "path": "crates/wonderd/src/lan.rs",
+      "count": 2133
+    }
+  ],
+  "rustLines": 2133,
+  "oracle": "tests/oracle/lan",
+  "existingOracles": [
+    "tests/oracle/crypto/host-proof.json"
+  ],
+  "docs": [
+    "docs/protocol/RPC.md#transports"
+  ]
+}

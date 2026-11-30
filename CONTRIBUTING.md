@@ -1,6 +1,6 @@
 # Contributing to Cupola
 
-Thanks for helping. Cupola is a native messenger for agent conversations: a Rust host
+Thanks for helping. Cupola is a native messenger for agent conversations: a TypeScript host
 on your computer and a SwiftUI app on your phone. Please read
 [AGENTS.md](AGENTS.md) first; it states what the product should feel like and what
 counts as done.
@@ -19,10 +19,9 @@ counts as done.
 [DEVELOPMENT.md](DEVELOPMENT.md) has the setup. In short:
 
 ```sh
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace                       # the host
-swift test --package-path apps/native        # shared Swift code (macOS)
+clients/t3/check.sh                               # the host
+python3 crates/wonderd/computer-helper/check.py   # the Linux/Windows computer helper
+swift test --package-path apps/native             # shared Swift code (macOS)
 ```
 
 For app changes, build the **Diagnostics** scheme for a simulator and run the
@@ -44,16 +43,16 @@ Say in the pull request what you ran and on what; label anything you could not r
 - Do not commit secrets, local state, real conversations or build output. Run
   `gitleaks dir .` before you push if you have it; the repository ships a
   `.gitleaks.toml`.
-- Database migrations in `crates/wonder-store/migrations` are append-only once released;
-  add a new one rather than editing an old one.
+- Database migrations are append-only once released; add a new one rather than
+  editing an old one.
 
 ## Licensing
 
 Cupola is MIT licensed ([LICENSE](LICENSE)). By submitting a change you agree it can be
 distributed under that license. Do not paste code from sources whose license is
 incompatible, and add any new third-party dependency or asset to
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (Rust crates are collected by
-`scripts/collect-dependency-notices.py`).
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (the computer helper's notices are
+collected by `crates/wonderd/computer-helper/collect-app-notices.py`).
 
 ## Maintainer tooling
 

@@ -73,23 +73,63 @@ public struct MacProvidersResponse: Decodable, Sendable {
     }
 }
 
-/// Cupola itself on the Mac (`host` in the providers response).
+/// Cupola itself on the computer: `GET /api/v1/host/update` on a T3-era Cupola, `host` in the
+/// providers response of an earlier one. `version` is Cupola's own release version.
 public struct MacHostCupola: Decodable, Equatable, Sendable {
     public let version: String
     public let latestVersion: String?
+    /// An update is offered only when `latestVersion` is a later release than `version`, by this
+    /// app's own comparison as well as the computer's word: an older or equal release offers nothing.
     public let available: Bool
     /// What the owner runs on the Mac to update Cupola.
     public let command: String?
+    /// The computer runs Cupola from its source code: no release version, and no update applies.
+    public let development: Bool
 
-    public init(version: String, latestVersion: String? = nil, available: Bool = false, command: String? = nil) {
-        self.version = version; self.latestVersion = latestVersion; self.available = available; self.command = command
+    public init(version: String, latestVersion: String? = nil, available: Bool = false, command: String? = nil, development: Bool = false) {
+        self.version = version; self.latestVersion = latestVersion; self.command = command; self.development = development
+        self.available = !development && available && latestVersion.map { Self.newer($0, than: version) } == true
+    }
+
+    private enum CodingKeys: String, CodingKey { case version, latestVersion, available, command, development }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(version: try values.decode(String.self, forKey: .version),
+                  latestVersion: try values.decodeIfPresent(String.self, forKey: .latestVersion),
+                  available: try values.decodeIfPresent(Bool.self, forKey: .available) ?? false,
+                  command: try values.decodeIfPresent(String.self, forKey: .command),
+                  development: try values.decodeIfPresent(Bool.self, forKey: .development) ?? false)
+    }
+
+    /// The computer's own order of releases (its `newer`): `1.2.10` after `1.2.9`, a release after
+    /// its pre-releases, build metadata ignored.
+    public static func newer(_ candidate: String, than current: String) -> Bool {
+        func key(_ text: String) -> (numbers: [Int], pre: String) {
+            let core = text.split(separator: "+", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? text
+            let parts = core.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            let numbers = (parts.first ?? "").split(separator: ".", omittingEmptySubsequences: false).map { part in
+                part.allSatisfy(\.isASCII) && part.allSatisfy(\.isNumber) ? Int(part) ?? 0 : 0
+            }
+            return (numbers, parts.count > 1 ? parts[1] : "")
+        }
+        let a = key(candidate), b = key(current)
+        for index in 0..<max(a.numbers.count, b.numbers.count) {
+            guard index < a.numbers.count else { return false }
+            guard index < b.numbers.count else { return true }
+            if a.numbers[index] != b.numbers[index] { return a.numbers[index] > b.numbers[index] }
+        }
+        if a.pre.isEmpty != b.pre.isEmpty { return a.pre.isEmpty }
+        return a.pre > b.pre
     }
 
     /// The Homebrew command for a Mac that does not report one.
     public static let defaultCommand = "brew upgrade --cask cupola"
 
-    /// "Cupola 1.0.256 · Latest 1.0.300", or "· Up to date" when it is the newest.
+    /// "Cupola 1.0.256 · Latest 1.0.300", or "· Up to date" when it is the newest; a computer running
+    /// Cupola from source has no release version to show.
     public var versions: String {
+        if development { return "Cupola development build" }
         var text = "Cupola \(version)"
         if let latestVersion, available { text += " · Latest \(latestVersion)" }
         else if latestVersion != nil { text += " · Up to date" }
@@ -182,7 +222,7 @@ public struct MacProviderRow: Equatable, Sendable {
             detail = "To use Cursor in Projects, install Cursor Agent on \(macName): in Terminal, run curl https://cursor.com/install -fsS | bash, then agent login."
         case "signedOut":
             status = "Not signed in"
-            detail = "Sign in to \(name) on \(macName) with cupola providers login \(provider.id)."
+            detail = "Sign in to \(name) on \(macName) in Cupola’s Settings → Providers."
             action = .checkAgain
         case "needsSubscription":
             status = "Needs a Claude subscription"
@@ -198,7 +238,7 @@ public struct MacProviderRow: Equatable, Sendable {
             detail = "Install the latest Cupola on \(macName)."
         case "notInstalled" where codex:
             status = "Not installed"
-            detail = "Codex is not installed on \(macName). Run cupola doctor on that computer for installation steps."
+            detail = "Codex is not installed on \(macName). Check Settings → Connections → This computer in Cupola on that computer for installation steps."
         case "notInstalled":
             status = "Not installed"
             detail = "Cupola’s Claude runtime is missing. Reinstall Cupola on \(macName)."
@@ -273,7 +313,6 @@ public struct MacProviderRow: Equatable, Sendable {
 /// Cupola never opens or stops the Claude app; a chat open there waits until
 /// it's closed there or the owner takes over with Send.
 public struct ClaudeAppSettings: Codable, Equatable, Sendable {
-    public static let path = "/api/v1/settings/claude-app"
     public var enabled: Bool
     /// The Claude app is installed on the Mac; without it the setting does nothing.
     public var appInstalled: Bool

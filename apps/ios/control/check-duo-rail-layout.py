@@ -14,6 +14,15 @@ composer above it; `no-keyboard`: it is not. `open` / `closed`: the button's lab
 Show Chats (the sidebar's state). `covered`: the sidebar fills the screen over the chat (folded, open),
 so the composer and keyboard are not asserted. `toggled`: the label differs from the label at the last
 passing check (a tap on the button changed the sidebar: it was hit); the label is kept in a temp file.
+
+Rail presence (RAIL-REPRO): `full` expects the whole unfolded rail (Chats, the context ring, Computer,
+Simulators, Files, Terminal, agent tasks); `ids=A+B` names the buttons expected instead (a folded tool:
+`ids=open-sidebar+conversation-files-pill`). Each must be present in its front-most copy (a covered
+chat keeps its rail in the tree behind a tool), have a non-zero frame inside the rail column, be enabled
+and hittable: no later control or identified cover contains its centre, it is not under the keyboard, and
+a rail tool sits inside the visible part of the rail's scroll area. `scrollable` lets a tool scrolled out
+of a keyboard-shortened rail count when it is in the rail. An empty rail fails naming every missing id.
+With `ids=` or `full`, the Chats-button checks above apply only when open-sidebar is expected.
 """
 import json
 import sys
@@ -40,7 +49,28 @@ def nodes(value):
         yield from nodes(value.get("children", []))
 
 
+FULL_RAIL = ("open-sidebar", "context-usage-ring", "computer-status-pill", "conversation-simulators-pill",
+             "conversation-files-pill", "conversation-terminal-pill", "project-subagent-status-pill")
+expected = list(FULL_RAIL) if "full" in expect else []
+for token in expect:
+    if token.startswith("ids="):
+        expected += [i for i in token[4:].split("+") if i and i not in expected]
+
 frames, enabled, labels, window = {}, {}, {}, None
+order, parents = [], {}
+
+
+def index(value, parent=None):
+    if isinstance(value, list):
+        for child in value:
+            index(child, parent)
+    elif isinstance(value, dict):
+        parents[id(value)] = parent
+        order.append(value)
+        index(value.get("children", []), value)
+
+
+index(tree)
 for node in nodes(tree):
     frame = node.get("frame")
     if not frame:
@@ -62,12 +92,92 @@ def right(f): return f["x"] + f["width"]
 def bottom(f): return f["y"] + f["height"]
 
 
+def contains(f, x, y): return f["x"] <= x <= f["x"] + f["width"] and f["y"] <= y <= f["y"] + f["height"]
+
+
+def ancestors(node):
+    while (node := parents.get(id(node))) is not None:
+        yield node
+
+
+CONTROLS = {"Button", "PopUpButton", "TextField", "TextArea", "Switch", "Link"}
+
+
+def occluder(node):
+    """The first later node that would take a touch at this node's centre: a control (not one scrolled out of
+    its own scroll area) or an identified group covering the whole window (a folded tool over the chat; a
+    pane's content group can extend under the bar without covering it). AXe cannot hit-test the unfolded
+    Duo, so this reads the tree's front-to-back order instead (checked against `axe describe-ui --point` folded)."""
+    f = node["frame"]
+    cx, cy = f["x"] + f["width"] / 2, f["y"] + f["height"] / 2
+    lineage = {id(a) for a in ancestors(node)}
+    own = {id(n) for n in nodes(node)}
+    for other in order[order.index(node) + 1:]:
+        if id(other) in lineage or id(other) in own:
+            continue
+        frame = other.get("frame")
+        if not frame or frame["width"] < 1 or frame["height"] < 1 or not contains(frame, cx, cy):
+            continue
+        if any(a.get("type") == "ScrollArea" and a.get("frame") and not contains(a["frame"], cx, cy) for a in ancestors(other)):
+            continue
+        ident = other.get("AXUniqueId")
+        if other.get("type") in CONTROLS and (ident or other.get("AXLabel")):
+            return other
+        if ident and ident != "Toolbar" and other.get("type") == "Group" and other.get("AXLabel") != "Toolbar" \
+                and screen and frame["width"] >= screen["width"] - 1 and frame["height"] >= screen["height"] - 1:
+            return other
+    return None
+
+
+# The whole screen: a tool pane's own navigation bar reports a Toolbar group of its own, narrower.
+screen = max((n["frame"] for n in order if n.get("frame") and (n.get("AXLabel") == "Toolbar" or n.get("type") == "Application")),
+             key=lambda f: f["width"] * f["height"], default=window)
 errors = []
-button = frames.get("open-sidebar")
 keyboard = next((f for k, f in frames.items() if k.startswith("UIKeyboardLayoutStar")), None)
+if expected:
+    copies = {}
+    for node in order:
+        if node.get("AXUniqueId") in expected and node.get("frame"):
+            copies.setdefault(node["AXUniqueId"], []).append(node)
+    rails = [n for n in order if n.get("AXUniqueId") == "duo-rail-tools" and n.get("frame")]
+    missing, problems = [], []
+    for ident in expected:
+        found = copies.get(ident)
+        if not found:
+            missing.append(ident)
+            continue
+        node = found[-1]
+        f = node["frame"]
+        rail_area = next((r for r in reversed(rails) if any(a is r for a in ancestors(node))), None)
+        why = None
+        if f["width"] < 1 or f["height"] < 1:
+            why = f"{f['width']}x{f['height']} frame"
+        elif screen and min(f["x"] + f["width"] / 2 - screen["x"], right(screen) - f["x"] - f["width"] / 2) > 90:
+            why = f"outside the rail column (x={f['x']})"
+        elif not node.get("enabled", True):
+            why = "disabled"
+        elif rail_area and not (rail_area["frame"]["y"] - 0.5 <= f["y"] + f["height"] / 2 <= bottom(rail_area["frame"]) + 0.5):
+            if "scrollable" not in expect:
+                why = f"scrolled out of the rail (y={f['y']}, rail y={rail_area['frame']['y']}..{bottom(rail_area['frame'])})"
+        elif keyboard and bottom(f) > keyboard["y"] and right(f) > keyboard["x"] and f["x"] < right(keyboard):
+            why = f"under the keyboard at y={keyboard['y']}"
+        elif (cover := occluder(node)) is not None:
+            why = f"covered by {cover.get('AXUniqueId') or cover.get('AXLabel')!r}"
+        if why:
+            missing.append(ident)
+            problems.append(f"{ident} {why}")
+    if missing:
+        overflow = " (the bar moved items to its overflow button)" if any(
+            n.get("AXUniqueId") == "BottomOverflowBarButtonItem" for n in order) else ""
+        errors.append(f"rail missing {len(missing)} of {len(expected)}: {', '.join(missing)}"
+                      + (f" [{'; '.join(problems)}]" if problems else "") + overflow)
+needs_chats = not expected or "open-sidebar" in expected
+button = frames.get("open-sidebar") if needs_chats else None
 rail = "rail" in expect
 if window is None:
     errors.append("no Application frame")
+elif not needs_chats:
+    pass
 elif button is None:
     errors.append("the sidebar button (open-sidebar) is missing")
 else:
@@ -121,4 +231,8 @@ if errors:
     sys.exit("duo rail: " + "; ".join(errors))
 state.write_text(str(labels.get("open-sidebar")))
 kb = "keyboard" if keyboard else "no keyboard"
-print(f"duo {'rail' if rail else 'bar'} ok ({kb}): open-sidebar '{labels.get('open-sidebar')}' {button['x']},{button['y']} {button['width']}x{button['height']}")
+present = f", rail has all {len(expected)} expected" if expected else ""
+if button is None:
+    print(f"duo {'rail' if rail else 'bar'} ok ({kb}){present}")
+else:
+    print(f"duo {'rail' if rail else 'bar'} ok ({kb}): open-sidebar '{labels.get('open-sidebar')}' {button['x']},{button['y']} {button['width']}x{button['height']}{present}")

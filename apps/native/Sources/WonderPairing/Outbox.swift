@@ -82,7 +82,7 @@ public enum Outbox {
 
     static func reason(_ code: Int) -> String {
         switch code {
-        case 403: "Your computer no longer accepts messages from this device. Check this device with cupola devices on your computer."
+        case 403: "Your computer no longer accepts messages from this device. Check this device in Cupola’s Settings → Connections on your computer."
         case 404, 410: "This thread is no longer on your computer."
         case 409: "Your computer couldn’t take this message. The thread may be archived; check it on your computer."
         case 412: "This thread’s model settings changed. Check the model."
@@ -153,9 +153,11 @@ public extension ComposerIntent {
     mutating func promoteOutbox(device: String) throws -> PendingSend {
         guard let next = nextOutboxMessage(device: device) else { throw Outbox.Failure.notFound }
         guard (next.stagedFiles ?? []).allSatisfy({ $0.uploaded != nil }) else { throw FileFailure.notUploaded }
-        let attachments = (next.stagedFiles ?? []).compactMap { $0.uploaded?.id } + (next.remoteAttachmentIds ?? [])
+        let uploaded = (next.stagedFiles ?? []).compactMap(\.uploaded)
+        let attachments = uploaded.map(\.id) + (next.remoteAttachmentIds ?? [])
         let promoted = PendingSend(request: SendRequest(deviceId: device, clientMessageId: next.id, body: next.body,
-            attachmentIds: attachments, codexSkills: next.codexSkills, expectedTurnId: nil, projectModel: next.projectModel),
+            attachmentIds: attachments, codexSkills: next.codexSkills, expectedTurnId: nil, projectModel: next.projectModel,
+            attachmentFiles: uploaded.isEmpty ? nil : uploaded),
             createdAt: next.createdAt, fromOutbox: true)
         outbox?.removeAll { $0.id == next.id }
         if outbox?.isEmpty == true { outbox = nil }

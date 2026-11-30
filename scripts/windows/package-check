@@ -1,0 +1,294 @@
+#!/usr/bin/env python3
+"""Everything about Cupola's Windows package that Linux can check (a Boat box), in one run.
+
+  scripts/windows/package-check [--version V] [--zip FILE] [--psscriptanalyzer PSD1] [--out DIR]
+
+Builds the package (scripts/windows/t3-package.ts, unless --zip names one) and a Linux verification stage of
+the same bundle (--platform linux-x64), then:
+
+  contents   cupola-package.json lists every file with its SHA-256; node.exe is a PE file; node-pty's only
+             prebuild is win32-x64 (conpty.node); no native module of another platform; no links
+  bundle     app/*.mjs of the zip and of the Linux stage are the same bytes, apart from the stamped version
+  size       zip and unpacked bytes, by top-level folder
+  cold-start the packaged server, started 5 times on a fresh data folder: milliseconds to GET /healthz
+  oracle     clients/t3/cupola/oracle-replay --target ts --gate against the packaged host (--ts-host), so the
+             packaged JS replays the oracle as the source tree does; `cupola` beside it is the packaged CLI
+  upgrade    scripts/windows/package-upgrade-check.ts: the phone paired with the Rust host whose data folder is
+             recorded in tests/fixtures/rust-host still gets into the packaged host started on that folder
+  install    scripts/windows/install-package.test.ps1 under PowerShell 7 against the unzipped zip
+  lint       PSScriptAnalyzer over the PowerShell this package ships or runs (--psscriptanalyzer, when given)
+
+What Linux cannot show, and scripts/windows/vm-t3-proof runs on the Windows VM: node.exe itself, ConPTY,
+Task Scheduler, the user PATH, Windows PowerShell 5.1 and the upgrade over the installed Rust release there.
+
+Writes DIR/package-check.json (default .local/evidence/PACK-WIN/package-check) and exits 1 if any step failed.
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import socket
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+PWSH = shutil.which('pwsh') or str(Path.home() / '.local/toolchains/pwsh/pwsh')
+# The version the server reports (rpc-core State.RELEASE_VERSION); the Linux stage's CLI is stamped with it too,
+# so its bundle compares with the zip's.
+ORACLE_VERSION = '0.1.0'
+# Rules that do not apply to these scripts: ShouldProcess (-WhatIf) on helper functions of a one-shot installer,
+# and an unused-parameter warning for $Python, which a function reads from the script scope.
+LINT_EXCLUDE = ['PSUseShouldProcessForStateChangingFunctions', 'PSReviewUnusedParameter']
+LINTED = ['scripts/windows/install-host.ps1', 'scripts/windows/install-package.test.ps1', 'scripts/release-t3-windows.ps1']
+results = []
+
+
+def step(name, ok, detail, seconds):
+    results.append(dict(step=name, ok=bool(ok), seconds=round(seconds, 1), detail=detail))
+    print(f'[package-check] {"ok  " if ok else "FAIL"} {name} ({seconds:.1f} s): {json.dumps(detail)[:600]}', flush=True)
+
+
+def timed(name, work):
+    begun = time.monotonic()
+    try:
+        ok, detail = work()
+    except Exception as error:  # a step that crashed is a failed step, with its reason
+        ok, detail = False, f'{type(error).__name__}: {error}'
+    step(name, ok, detail, time.monotonic() - begun)
+
+
+def toolchain_env():
+    """The pinned Node and pnpm on PATH (clients/t3/scripts/toolchain.sh downloads and checks them)."""
+    printed = subprocess.run(['bash', '-c', 'cd clients/t3 && source scripts/toolchain.sh && t3_use_toolchain toolchain.json >/dev/null && '
+                              'pnpm install --frozen-lockfile >/dev/null && echo "$PATH"'],
+                             cwd=ROOT, check=True, text=True, capture_output=True).stdout.strip().splitlines()[-1]
+    return dict(os.environ, PATH=printed)
+
+
+def package(env, version, out, platform):
+    subprocess.run(['node', 'scripts/windows/t3-package.ts', '--version', version, '--out', str(out), '--platform', platform],
+                   cwd=ROOT, env=env, check=True, stdout=subprocess.DEVNULL)
+
+
+def check_contents(unpacked):
+    manifest = json.loads((unpacked / 'cupola-package.json').read_text())
+    listed = manifest['files']
+    on_disk = {p.relative_to(unpacked).as_posix() for p in unpacked.rglob('*') if p.is_file()} - {'cupola-package.json'}
+    problems = []
+    if set(listed) != on_disk:
+        problems.append(dict(unlisted=sorted(on_disk - set(listed))[:5], missing=sorted(set(listed) - on_disk)[:5]))
+    for name, digest in listed.items():
+        if hashlib.sha256((unpacked / name).read_bytes()).hexdigest() != digest:
+            problems.append(f'{name} does not match its SHA-256')
+    links = [str(p) for p in unpacked.rglob('*') if p.is_symlink()]
+    if links:
+        problems.append(dict(links=links[:5]))
+    if (unpacked / 'node/node.exe').read_bytes()[:2] != b'MZ':
+        problems.append('node/node.exe is not a Windows executable')
+    prebuilds = sorted(p.name for p in (unpacked / 'app/node_modules/node-pty/prebuilds').iterdir())
+    if prebuilds != ['win32-x64'] or not (unpacked / 'app/node_modules/node-pty/prebuilds/win32-x64/conpty.node').is_file():
+        problems.append(dict(nodePtyPrebuilds=prebuilds))
+    native = sorted(p.relative_to(unpacked).as_posix() for p in unpacked.rglob('*.node'))
+    foreign = [n for n in native if any(word in n for word in ('linux', 'darwin', 'android', 'freebsd', 'openbsd', 'arm64'))
+               and not n.startswith('app/node_modules/koffi/')]
+    if foreign:
+        problems.append(dict(foreignNativeModules=foreign[:10]))
+    for required in ('install.ps1', 'uninstall.ps1', 'README.md', 'LICENSE', 'LICENSE-T3-CODE', 'bin/cupola.cmd', 'app/cli.mjs',
+                     'app/server.mjs', 'app/bin.mjs', 'share/wonder/computer-backends.json',
+                     'share/wonder/computer-windows/wonder_computer_windows.py', 'share/wonder/computer-windows/requirements.txt'):
+        if not (unpacked / required).is_file():
+            problems.append(f'{required} is missing')
+    launcher = (unpacked / 'bin/cupola.cmd').read_bytes()
+    if b'\n' in launcher.replace(b'\r\n', b''):
+        problems.append('bin/cupola.cmd is not CRLF')
+    detail = dict(files=len(listed), nativeModules=len(native), signed=manifest['signed'], node=manifest['node'],
+                  nativeComputerHelper=manifest['nativeComputerHelper'], problems=problems)
+    return not problems, detail
+
+
+def check_bundle(windows, linux, version):
+    """The same bundle in both: equal bytes once the stamped version and the content hashes in chunk names
+    (which the stamp changes, `server-C9MkcOGw.mjs`) are set aside."""
+    # The build defines __CUPOLA_RELEASE_VERSION__ (clients/t3/cupola/cli/src/layout.ts): the version's string literal.
+    stamp = json.dumps(version).encode()
+    oracle = json.dumps(ORACLE_VERSION).encode()
+    chunk = re.compile(rb'-[A-Za-z0-9_-]{8}\.mjs')
+
+    def normalized(folder, swap):
+        out, stamped = {}, []
+        for path in sorted((folder / 'app').glob('*.mjs')):
+            data = path.read_bytes()
+            if swap and stamp in data:
+                stamped.append(chunk.sub(b'-HASH.mjs', path.name.encode()).decode())
+                data = data.replace(stamp, oracle)
+            key = chunk.sub(b'-HASH.mjs', path.name.encode()).decode()
+            out.setdefault(key, []).append(hashlib.sha256(chunk.sub(b'-HASH.mjs', data)).hexdigest())
+        return {key: sorted(value) for key, value in out.items()}, stamped
+
+    left, stamped = normalized(windows, True)
+    right, _ = normalized(linux, False)
+    differing = sorted(key for key in set(left) | set(right) if left.get(key) != right.get(key))
+    ok = not differing and (len(stamped) == 1 or version == ORACLE_VERSION)
+    return ok, dict(bundles=sum(len(v) for v in left.values()), differing=differing, versionStampedIn=stamped)
+
+
+def check_size(zip_path, unpacked):
+    folders = {}
+    for path in unpacked.rglob('*'):
+        if path.is_file():
+            top = path.relative_to(unpacked).parts[0]
+            folders[top] = folders.get(top, 0) + path.stat().st_size
+    largest = {}
+    for path in (unpacked / 'app/node_modules').iterdir():
+        largest[path.name] = sum(p.stat().st_size for p in path.rglob('*') if p.is_file())
+    top = dict(sorted(largest.items(), key=lambda item: -item[1])[:6])
+    return True, dict(zipBytes=zip_path.stat().st_size, unpackedBytes=sum(folders.values()),
+                      byFolder=dict(sorted(folders.items(), key=lambda item: -item[1])), largestNodeModules=top)
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(('127.0.0.1', 0))
+        return s.getsockname()[1]
+
+
+def check_cold_start(stage, runs=5):
+    node, server = stage / 'node/bin/node', stage / 'app/server.mjs'
+    times = []
+    for _ in range(runs):
+        data = Path(tempfile.mkdtemp(prefix='cupola-cold-'))
+        port = free_port()
+        env = dict(os.environ, HOME=str(data), WONDER_DATA_DIR=str(data), WONDER_LISTEN_ADDR=f'127.0.0.1:{port}',
+                   WONDER_LOOPBACK_CAPABILITY='cold-start-check', T3CODE_TELEMETRY_ENABLED='false', T3CODE_OTEL_SDK_DISABLED='true')
+        begun = time.monotonic()
+        child = subprocess.Popen([str(node), str(server), '--base-dir', str(data / 't3')], env=env,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            deadline = begun + 60
+            while time.monotonic() < deadline:
+                try:
+                    with urllib.request.urlopen(f'http://127.0.0.1:{port}/healthz', timeout=2) as answer:
+                        if answer.status == 200:
+                            times.append(round((time.monotonic() - begun) * 1000))
+                            break
+                except OSError:
+                    time.sleep(0.05)
+            else:
+                return False, dict(error='no /healthz within 60 s', times=times)
+        finally:
+            child.terminate()
+            child.wait(timeout=30)
+            shutil.rmtree(data, ignore_errors=True)
+    return True, dict(platform='linux-x64 (Boat box; the Windows figure comes from vm-t3-proof)', runs=times,
+                      medianMs=statistics.median(times))
+
+
+def shims(stage, folder):
+    """A launcher the oracle driver starts as its host, and the packaged CLI as `cupola` beside it."""
+    folder.mkdir(parents=True, exist_ok=True)
+    host = folder / 'packaged-host'
+    host.write_text('#!/bin/sh\nset -eu\n'
+                    f'exec "{stage}/node/bin/node" "{stage}/app/server.mjs" --base-dir "$WONDER_DATA_DIR/t3"\n')
+    host.chmod(0o755)
+    cli = folder / 'cupola'
+    cli.unlink(missing_ok=True)
+    cli.symlink_to(stage / 'bin/cupola')
+    return host
+
+
+def check_oracle(env, host, out):
+    log = out / 'oracle-replay.log'
+    with open(log, 'w') as fh:
+        code = subprocess.run(['clients/t3/cupola/oracle-replay/oracle-replay', '--target', 'ts', '--gate', '--ts-host', str(host),
+                               '--diff-lines', '5', '--work', str(out / 'oracle-replay')], cwd=ROOT, env=env, stdout=fh,
+                              stderr=subprocess.STDOUT, timeout=3600).returncode
+    lines = log.read_text().splitlines()
+    summary = [line for line in lines if line.startswith('oracle replay')]
+    return code == 0, dict(exit=code, summary=summary, log=str(log.relative_to(ROOT)) if log.is_relative_to(ROOT) else str(log))
+
+
+def check_upgrade(env, host, out):
+    report = out / 'upgrade-check.json'
+    run = subprocess.run(['bun', 'scripts/windows/package-upgrade-check.ts', '--packaged', str(host), '--out', str(report)],
+                         cwd=ROOT, env=env, text=True, capture_output=True, timeout=600)
+    (out / 'upgrade-check.log').write_text(run.stdout + run.stderr)
+    checks = json.loads(report.read_text())['report'] if report.is_file() else []
+    return run.returncode == 0, dict(exit=run.returncode, checks=[f'{"ok" if c["ok"] else "FAIL"} {c["check"]}' for c in checks])
+
+
+def check_install(unpacked, out):
+    run = subprocess.run([PWSH, '-NoProfile', '-File', str(ROOT / 'scripts/windows/install-package.test.ps1'), '-Package', str(unpacked)],
+                         text=True, capture_output=True, timeout=1800)
+    (out / 'install-package.log').write_text(run.stdout + run.stderr)
+    lines = run.stdout.splitlines()
+    return run.returncode == 0, dict(exit=run.returncode, passed=sum(l.startswith('ok ') for l in lines),
+                                     failed=[l for l in lines if l.startswith('FAIL')], last=lines[-1] if lines else run.stderr[-300:])
+
+
+def check_lint(module):
+    script = (f'Import-Module {json.dumps(str(module))}; $all = @(); '
+              f'foreach ($f in {", ".join(json.dumps(str(ROOT / p)) for p in LINTED)}) {{ '
+              f'$all += Invoke-ScriptAnalyzer -Path $f -Severity Warning,Error -ExcludeRule {",".join(LINT_EXCLUDE)} }}; '
+              '$all | ForEach-Object { "{0}:{1} {2} {3}" -f $_.ScriptName,$_.Line,$_.RuleName,$_.Message }; '
+              '$parsed = foreach ($f in ' + ', '.join(json.dumps(str(ROOT / p)) for p in LINTED) + ') { $e = $null; '
+              '[void][Management.Automation.Language.Parser]::ParseFile($f, [ref]$null, [ref]$e); $e }; '
+              '$parsed | ForEach-Object { "parse: $_" }; exit ($all.Count + @($parsed).Count)')
+    run = subprocess.run([PWSH, '-NoProfile', '-Command', script], text=True, capture_output=True, timeout=600)
+    return run.returncode == 0, dict(files=LINTED, excluded=LINT_EXCLUDE, findings=run.stdout.splitlines()[:20], exit=run.returncode)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--version', default='0.0.0-check')
+    parser.add_argument('--zip', type=Path, help='check this cupola-<version>-win-x64.zip instead of building one')
+    parser.add_argument('--psscriptanalyzer', type=Path, help='PSScriptAnalyzer.psd1 (Save-Module PSScriptAnalyzer); lint is skipped without it')
+    parser.add_argument('--out', type=Path, default=ROOT / '.local/evidence/PACK-WIN/package-check')
+    args = parser.parse_args()
+    out = args.out.resolve()
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    work = Path(tempfile.mkdtemp(prefix='cupola-package-check-'))
+    try:
+        env = toolchain_env()
+        zip_path = args.zip
+        if zip_path is None:
+            timed('build win-x64', lambda: (package(env, args.version, work / 'windows', 'win-x64'), (True, args.version))[1])
+            zip_path = work / 'windows' / f'cupola-{args.version}-win-x64.zip'
+        else:
+            args.version = json.loads(zipfile.ZipFile(zip_path).read(f'{zip_path.stem}/cupola-package.json'))['version']
+        timed('build linux-x64 verification stage', lambda: (package(env, ORACLE_VERSION, work / 'linux', 'linux-x64'), (True, ORACLE_VERSION))[1])
+        unzipped = work / 'unzipped'
+        with zipfile.ZipFile(zip_path) as archive:
+            archive.extractall(unzipped)
+        unpacked = unzipped / zip_path.stem
+        stage = work / 'linux' / f'cupola-{ORACLE_VERSION}-linux-x64'
+        host = shims(stage, work / 'shims')
+        timed('contents', lambda: check_contents(unpacked))
+        timed('bundle', lambda: check_bundle(unpacked, stage, args.version))
+        timed('size', lambda: check_size(zip_path, unpacked))
+        timed('cold-start', lambda: check_cold_start(stage))
+        timed('oracle', lambda: check_oracle(env, host, out))
+        timed('upgrade', lambda: check_upgrade(env, host, out))
+        timed('install', lambda: check_install(unpacked, out))
+        if args.psscriptanalyzer:
+            timed('lint', lambda: check_lint(args.psscriptanalyzer.resolve()))
+        else:
+            step('lint', True, 'skipped: no --psscriptanalyzer given (the PowerShell parser still ran in install)', 0)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+        (out / 'package-check.json').write_text(json.dumps(dict(version=args.version, results=results), indent=2) + '\n')
+    failed = [r['step'] for r in results if not r['ok']]
+    print(f'[package-check] {"FAILED: " + ", ".join(failed) if failed else "passed"}; report {out / "package-check.json"}')
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

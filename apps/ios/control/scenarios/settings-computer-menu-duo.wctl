@@ -1,0 +1,34 @@
+# Several computers: an Agents page's title is the computer menu and switches computers, folded (one column) and unfolded (beside two-column Settings' list, whose Studio row is the first match, so the menu's item is the second). Fixture computers only, no model.
+# devices: duo
+# Source: AgentsComputerPage (SettingsPages.swift), SettingsSplitOverlay.
+hinge 0
+orient portrait
+launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture several-computers
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id sidebar-settings --timeout 10
+tap --id sidebar-settings
+wait --id settings-keep-working --timeout 10
+tap --id settings-keep-working
+wait --id settings-computer-menu --contains "Synthetic fixture" --timeout 10
+shot settings-root-keep-working-folded
+tap --id settings-computer-menu
+tap --label Studio --type Button
+wait --id settings-computer-menu --contains "Studio" --timeout 10
+shot settings-root-computer-menu-folded
+hinge 180
+orient portrait
+launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture several-computers
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id sidebar-settings --timeout 10
+tap --id sidebar-settings
+wait --id settings-keep-working --timeout 10
+tap --id settings-keep-working
+wait --id settings-computer-menu --contains "Synthetic fixture" --timeout 10
+shot settings-root-keep-working-unfolded --display primary-1
+tap --id settings-computer-menu
+# The list beside the page also has a Studio row (first match); the menu's item is the second.
+tap --label Studio --type Button --nth 1
+wait --id settings-computer-menu --contains "Studio" --timeout 10
+shot settings-root-computer-menu-unfolded --display primary-1

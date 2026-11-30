@@ -1,0 +1,58 @@
+# devices: duo
+# host-down-recover.wctl on the folded Duo (the cover), with no taps (Duo taps are gated,
+# #387): the driver opens the chat and a launch flag opens Chats. `signal mac-gone` stops
+# Cupola on the scripted T3 computer and `signal mac-back` starts it again; the app says
+# why in one sentence and recovers by its own checks. Nothing is sent. Three launches: the
+# composer line, Chats, and a chat opened with nothing saved while nothing answers.
+hinge 0
+orient portrait
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats --fixture mac-offline
+assert --path t3wire.live --equals true --timeout 30
+open-thread thread:fixture:chat-1 --host diagnostic-host
+driver off
+wait --id message-draft --timeout 20
+shot host-down-duo-connected
+signal mac-gone
+wait --id composer-mac-unreachable --timeout 40
+wait --contains "Cupola isn’t running on Synthetic fixture: open Cupola on that computer." --timeout 10
+wait --id composer-reconnect --timeout 10
+shot host-down-duo-stopped
+signal mac-back
+wait --id composer-mac-unreachable --gone --timeout 40
+driver on
+assert --path t3wire.live --equals true --timeout 20
+driver off
+wait --id message-draft --timeout 10
+pause 2
+shot host-down-duo-recovered
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats --fixture mac-offline --fixture mac-silent --fixture sidebar-open
+assert --path t3wire.live --equals true --timeout 30
+driver off
+wait --id project-thread:claude:thread:fixture:chat-1 --timeout 30
+signal mac-gone
+wait --contains "Synthetic fixture isn’t answering: check that it’s on and awake, with Cupola open." --timeout 40
+shot host-down-duo-chats
+signal mac-back
+wait --contains "Synthetic fixture isn’t answering" --gone --timeout 40
+shot host-down-duo-chats-recovered
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats --fixture mac-offline --fixture mac-silent
+assert --path t3wire.live --equals true --timeout 30
+driver off
+signal mac-gone
+driver on
+assert --path t3wire.live --equals false --timeout 40
+open-thread thread:fixture:chat-1 --host diagnostic-host
+driver off
+wait --id chat-offline --timeout 40
+wait --id chat-offline-try-again --timeout 10
+shot host-down-duo-silent-chat
+signal mac-back
+wait --id message-draft --timeout 40
+wait --id chat-offline --gone --timeout 10
+driver on
+assert --path t3wire.live --equals true --timeout 20
+driver off
+shot host-down-duo-silent-recovered

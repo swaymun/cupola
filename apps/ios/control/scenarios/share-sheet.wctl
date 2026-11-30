@@ -1,9 +1,10 @@
 # nightly-ipad: the iPad's form sheet shows fewer rows and puts Try again below its edge
-# The share sheet previews text, a link and a photo, lists the Mac's Project
-# threads (recent first, grouped by Project, searchable), sends into a thread
-# whose reply is running as a queued message, and retries a refused upload
-# without sending twice. The fixture Mac refuses the first upload and holds
-# the retry until the scenario has seen its progress.
+# The share sheet previews text, a link and a photo, lists the computer's Project
+# threads from its T3 (recent first, grouped by Project, searchable), sends into
+# a thread whose reply is running as a queued message (message.dispatch with the
+# photo T3 holds), and retries a failed upload without sending twice. The
+# fixture computer's T3 doesn't answer the first upload and holds the retry
+# until the scenario has seen its progress.
 launch --fixture share-sheet --fixture share-text --fixture share-url --fixture share-image --fixture share-upload-fails
 wait --id share-note --timeout 30
 wait --id share-text-preview --timeout 10
@@ -16,14 +17,14 @@ shot share-sheet-preview
 # hides it); drag the list as a person would, which also puts the keyboard away.
 swipe up
 tap --id share-destination --type Button
-wait --id share-target:thread:codex:share --timeout 15
-order --ids share-new-thread,share-target:thread:codex:share,share-target:thread:claude:landing
-# The iPad's form sheet shows fewer rows; scroll the list to the older thread.
-swipe up --in share-destination-list
-wait --id share-target:thread:codex:pairing --timeout 10
+wait --id share-target:thread:claude:thread:fixture:running --timeout 15
+order --ids share-new-thread,share-target:thread:claude:thread:fixture:running,share-target:thread:claude:thread:fixture:chat-3
+# The iPad's form sheet shows fewer rows: bring the oldest thread into view (a
+# swipe down on a list this short would dismiss the sheet), then the running one.
+reveal up --id share-target:thread:claude:thread:fixture:chat-1 --in share-destination-list
 shot share-sheet-destinations
-swipe down --in share-destination-list
-tap --id share-target:thread:codex:share
+reveal down --id share-target:thread:claude:thread:fixture:running --in share-destination-list
+tap --id share-target:thread:claude:thread:fixture:running
 wait --contains "your message will wait its turn" --timeout 10
 tap --id share-send --type Button
 wait --id share-error --timeout 15
@@ -37,3 +38,6 @@ shot share-sheet-uploading
 signal share-upload
 wait --id share-queued --timeout 15
 shot share-sheet-queued
+# T3 got one message, queued behind the running reply, with the photo's bytes checked once.
+wait --id share-fixture-result --contains "Queued in thread:fixture:running with Mockup.png image/png" --timeout 30
+wait --id share-fixture-result --contains "Uploads verified: 1 of 2 started" --timeout 10

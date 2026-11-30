@@ -390,11 +390,3 @@ struct LicenseTextView: View {
         return chunks.isEmpty ? [text] : chunks
     }
 }
-
-extension WonderTypography {
-    /// The reader's fonts for native reply components and converted pages.
-    var nativeUI: NativeUIFonts {
-        NativeUIFonts(body: font(.body), heading: font(.headline), caption: font(.footnote),
-                      title: font(.title2), section: font(.title3), table: font(.subheadline))
-    }
-}

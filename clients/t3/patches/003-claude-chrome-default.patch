@@ -1,0 +1,60 @@
+diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
+index a7b110e85..2d7862d1e 100644
+--- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
++++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
+@@ -375,6 +375,22 @@ describe("ClaudeAdapterV2 native resume history", () => {
+ });
+ 
+ describe("ClaudeAdapterV2 runtime query policy", () => {
++  it.each([
++    ["", { chrome: null }],
++    ["--chrome --foo", { chrome: null, foo: null }],
++    ["--no-chrome", { "no-chrome": null }],
++  ])("Claude in Chrome is on unless opted out: %j", (launchArgs, expected) => {
++    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
++      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
++      nativeThreadId: "chrome-thread",
++      resume: false,
++      cwd: "/workspace",
++      settings: { ...DEFAULT_CLAUDE_SETTINGS, launchArgs },
++    });
++    const { "thinking-display": _thinking, ...rest } = options.extraArgs ?? {};
++    assert.deepEqual(rest, expected);
++  });
++
+   it.each([
+     "-- --thinking-display omitted",
+     "--thinking-display summarized -- --thinking-display omitted",
+diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
+index 208406702..a701fb8e9 100644
+--- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
++++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
+@@ -2582,6 +2582,11 @@ export function makeClaudeQueryOptions(input: {
+   if (requestThinkingSummaries && extraArgs["thinking-display"] === undefined) {
+     extraArgs["thinking-display"] = "summarized";
+   }
++  // Cupola: Claude in Chrome is on unless the launch arguments name --chrome or --no-chrome.
++  // Setup-token and API-key sign-in turn it off inside Claude Code, so the flag is always safe.
++  if (extraArgs["chrome"] === undefined && extraArgs["no-chrome"] === undefined) {
++    extraArgs["chrome"] = null;
++  }
+   const pluginDirectories =
+     input.settings === undefined ? [] : claudeLaunchArgPluginDirectories(input.settings.launchArgs);
+   // A bare --plugin-dir still reaches Claude, which reports the missing path.
+diff --git a/packages/contracts/src/settings.ts b/packages/contracts/src/settings.ts
+index 4922cceed..2a4a01a43 100644
+--- a/packages/contracts/src/settings.ts
++++ b/packages/contracts/src/settings.ts
+@@ -830,9 +830,10 @@ export const ClaudeSettings = makeProviderSettingsSchema(
+       Schema.withDecodingDefault(Effect.succeed("")),
+       Schema.annotateKey({
+         title: "Launch arguments",
+-        description: "Additional CLI arguments passed on session start.",
++        description:
++          "Additional CLI arguments passed on session start. Claude in Chrome is on by default; add --no-chrome to turn it off.",
+         providerSettingsForm: {
+-          placeholder: "e.g. --chrome",
++          placeholder: "e.g. --no-chrome",
+           clearWhenEmpty: "omit",
+         },
+       }),

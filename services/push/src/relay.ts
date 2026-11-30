@@ -24,7 +24,7 @@ async function proof(env:Env,key:string,action:string,target:string,data:Record<
 }
 function requireRelayAccount(env:Env,accountID:string) {
  // Relay traffic is sealed end to end and the tunnel forwards only the sealed
- // path (crates/wonderd/RELAY.md). "*" lets any signed-in account use it; a
+ // path (docs/protocol/RELAY.md). "*" lets any signed-in account use it; a
  // comma-separated list limits it to those IDs. Missing or empty fails closed.
  const allowed=env.RELAY_ALLOWED_ACCOUNT_IDS?.split(",").map(id=>id.trim()).filter(Boolean)??[];
  if(!allowed.includes("*") && !allowed.includes(accountID))throw new Failure(403,"relay_not_available");

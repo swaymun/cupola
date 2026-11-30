@@ -1,7 +1,7 @@
 import Foundation
 
-/// One owner terminal on the Mac: a login shell on a host PTY in a Project
-/// conversation's working folder (`crates/wonderd/src/terminal.rs`).
+/// One terminal on the computer: a shell in a chat's working folder, kept by
+/// the computer's T3 server (`T3Terminal`).
 public struct TerminalSession: Codable, Sendable, Identifiable, Equatable {
     public let id: String
     public let conversationId: String
@@ -25,43 +25,13 @@ public struct TerminalSession: Codable, Sendable, Identifiable, Equatable {
     }
 }
 
-public struct TerminalList: Codable, Sendable {
-    public let terminals: [TerminalSession]
-}
-
-public struct OpenTerminalRequest: Codable, Sendable, Equatable {
-    public let cols: Int
-    public let rows: Int
-    public init(cols: Int, rows: Int) {
-        self.cols = min(max(cols, TerminalGrid.columns.lowerBound), TerminalGrid.columns.upperBound)
-        self.rows = min(max(rows, TerminalGrid.rows.lowerBound), TerminalGrid.rows.upperBound)
-    }
-}
-
 /// The sizes the host accepts.
 public enum TerminalGrid {
     public static let columns = 2...500
     public static let rows = 1...300
 }
 
-/// The first frame on `/api/v1/terminals/{id}/socket`: the same fresh signed
-/// challenge the events stream uses, plus the stream offset this view holds.
-public struct TerminalAttach: Encodable, Sendable {
-    public let deviceId: String
-    public let csrfToken: String
-    public let challengeId: String
-    public let signature: String
-    public let sequence: UInt64?
-    public let cols: Int
-    public let rows: Int
-    public init(deviceId: String, csrfToken: String, challengeId: String, signature: String,
-                sequence: UInt64?, cols: Int, rows: Int) {
-        self.deviceId = deviceId; self.csrfToken = csrfToken; self.challengeId = challengeId
-        self.signature = signature; self.sequence = sequence; self.cols = cols; self.rows = rows
-    }
-}
-
-/// What the host sends on a terminal socket.
+/// What a terminal's stream says, as the sheet draws it (`T3Terminal.Reader`).
 public enum TerminalServerMessage: Equatable, Sendable {
     case ready(sequence: UInt64, reset: Bool, cols: Int, rows: Int, exited: Bool, exitCode: Int?)
     /// Output bytes starting at stream offset `sequence`.
@@ -70,40 +40,6 @@ public enum TerminalServerMessage: Equatable, Sendable {
     case reset(sequence: UInt64)
     case exit(code: Int?)
     case closed
-
-    public struct Malformed: Error { public init() {} }
-
-    /// A binary frame: an 8-byte big-endian offset, then output bytes.
-    public static func binary(_ data: Data) throws -> TerminalServerMessage {
-        guard data.count >= 8 else { throw Malformed() }
-        let sequence = data.prefix(8).reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
-        return .output(sequence: sequence, bytes: Array(data.dropFirst(8)))
-    }
-
-    public static func text(_ string: String) throws -> TerminalServerMessage {
-        struct Control: Decodable {
-            let type: String
-            let sequence: UInt64?
-            let reset: Bool?
-            let cols: Int?
-            let rows: Int?
-            let exited: Bool?
-            let exitCode: Int?
-        }
-        let control = try JSONDecoder().decode(Control.self, from: Data(string.utf8))
-        switch control.type {
-        case "ready":
-            guard let sequence = control.sequence else { throw Malformed() }
-            return .ready(sequence: sequence, reset: control.reset ?? true, cols: control.cols ?? 80,
-                          rows: control.rows ?? 24, exited: control.exited ?? false, exitCode: control.exitCode)
-        case "reset":
-            guard let sequence = control.sequence else { throw Malformed() }
-            return .reset(sequence: sequence)
-        case "exit": return .exit(code: control.exitCode)
-        case "closed": return .closed
-        default: throw Malformed()
-        }
-    }
 }
 
 /// What the view does with one host message.

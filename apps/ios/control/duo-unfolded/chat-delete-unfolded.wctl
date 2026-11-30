@@ -40,6 +40,6 @@ tap --id delete-conversation
 wait --id delete-conversation-confirm --timeout 10
 tap --id delete-conversation-confirm
 wait --id sidebar-cupola --timeout 15
-assert --id pinned-thread:codex:read-fixture --gone
+assert --id pinned-thread:codex:fixture-parent-conversation --gone
 assert --id conversation-title-menu --gone
 shot chat-deleted-unfolded

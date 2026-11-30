@@ -1,0 +1,23 @@
+# On a computer that serves T3, a search that fills T3's 50-match limit ends with a plain row telling the person to narrow it; scripted T3 server only
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-row:project:fixture:cupola --timeout 20
+tap --id sidebar-search
+type "bulk60"
+wait --id sidebar-message-results --timeout 15
+swipe up
+swipe up
+swipe up
+swipe up
+swipe up
+swipe up
+swipe up
+swipe up
+swipe up
+swipe up
+wait --id sidebar-message-search-limit --timeout 15
+wait --contains "Showing the 50 best matches. Add words to narrow the search." --timeout 10
+shot t3-search-limit-row

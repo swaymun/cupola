@@ -3,7 +3,8 @@
 
 Run without arguments for the owned surfaces, or pass files for a focused check.
 Project threads own conversations; provider agent tasks own child transcripts.
-Historical documentation is deliberately outside this source/fixture guard.
+Historical documentation is deliberately outside this source/fixture guard, and so is imported
+third-party source (check-platform-wording's THIRD_PARTY: clients/chrome/upstream/).
 
 The app calls a conversation a "chat" (owner decision OC1, 2026-10-25). In the
 files listed in CHAT_NOUN_FILES, user-facing copy (view labels, accessibility
@@ -12,10 +13,12 @@ text, alerts, Shortcuts titles, error messages) must not say "thread" or
 checked; "thread" stays the noun of the CLI, docs and agent tool descriptions.
 """
 import re
+import runpy
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+third_party = runpy.run_path(str(ROOT / "scripts/check-platform-wording"))["third_party"]
 SURFACES = (
     "apps/ios/Wonder", "apps/ios/WonderShare", "apps/ios/WonderWidget",
     "apps/ios/WonderNotificationService", "apps/ios/WonderDiagnosticsTests",
@@ -77,24 +80,44 @@ def chat_noun_copy(text):
     return False
 
 
+def findings(label, text):
+    """Failure messages for one file; `label` is its repository path when it has one."""
+    if third_party(label):
+        return []
+    path, found = Path(label), []
+    for line, source in enumerate(text.splitlines(), 1):
+        if RETIRED.search(source):
+            found.append(f"{label}:{line}: retired conversation model; use a Project thread and provider identity. "
+                         "Remove obsolete routes/fixtures; preserve agent tasks through the Project owner.")
+        if path.suffix == ".swift" and path.name in CHAT_NOUN_FILES and chat_noun_copy(source):
+            found.append(f"{label}:{line}: user-facing copy calls a conversation a chat, not a thread or conversation. "
+                         "Keep provider-native IDs (add them to CHAT_NOUN_ALLOWED), API paths and accessibility IDs.")
+    return found
+
+
+def self_test():
+    # Imported T3 Code source keeps its own words; the same file in Cupola's own extension code is still checked.
+    imported = 'const label = "T3 Code group chats";\n'
+    assert findings("clients/chrome/upstream/apps/web/src/label.ts", imported) == []
+    assert len(findings("clients/chrome/extension/src/label.ts", imported)) == 1
+    assert len(findings("apps/ios/Wonder/AppShell.swift", 'Text("Open the thread")')) == 1
+    print("Project language self-test: 3 cases passed.")
+
+
 def main():
-    paths = [Path(p) for p in sys.argv[1:]] if len(sys.argv) > 1 else sorted(
+    if sys.argv[1:] == ["--self-test"]:
+        self_test()
+        return 0
+    paths = [Path(p).resolve() for p in sys.argv[1:]] if len(sys.argv) > 1 else sorted(
         path for surface in SURFACES for path in (ROOT / surface).rglob("*")
         if path.is_file() and path.suffix in EXTENSIONS
     )
     failures = 0
     for path in paths:
-        for line, text in enumerate(path.read_text().splitlines(), 1):
-            if RETIRED.search(text):
-                label = path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
-                print(f"{label}:{line}: retired conversation model; use a Project thread and provider identity. "
-                      "Remove obsolete routes/fixtures; preserve agent tasks through the Project owner.")
-                failures += 1
-            if path.suffix == ".swift" and path.name in CHAT_NOUN_FILES and chat_noun_copy(text):
-                label = path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
-                print(f"{label}:{line}: user-facing copy calls a conversation a chat, not a thread or conversation. "
-                      "Keep provider-native IDs (add them to CHAT_NOUN_ALLOWED), API paths and accessibility IDs.")
-                failures += 1
+        label = path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else str(path)
+        for message in findings(label, path.read_text()):
+            print(message)
+            failures += 1
     if failures:
         print(f"{failures} project language failure(s).", file=sys.stderr)
         return 1

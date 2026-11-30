@@ -61,37 +61,3 @@ public struct CustomInstructionSettings: Decodable, Equatable, Sendable {
         return (try? JSONEncoder().encode(Body(enabled: enabled, text: text))) ?? Data()
     }
 }
-
-/// One computer's Cupola thread tools per provider (`GET
-/// /api/v1/settings/thread-tools`, `PUT .../{family}` `{"enabled": bool}`):
-/// whether the agent may list, read and message the owner's other chats and
-/// hand work to another agent. On by default; the host lists only providers
-/// that can take them.
-public struct ThreadToolSettings: Decodable, Equatable, Sendable {
-    public struct Provider: Decodable, Equatable, Sendable {
-        public let family: AgentFamily
-        public let enabled: Bool
-        public init(family: AgentFamily, enabled: Bool) { self.family = family; self.enabled = enabled }
-    }
-    public let providers: [Provider]
-    public init(providers: [Provider]) { self.providers = providers }
-
-    public static let path = "/api/v1/settings/thread-tools"
-    public static func path(_ family: AgentFamily) -> String { path + "/" + family.rawValue }
-
-    public init(from decoder: Decoder) throws {
-        struct Loose: Decodable { let family: String; let enabled: Bool }
-        enum Keys: String, CodingKey { case providers }
-        let container = try decoder.container(keyedBy: Keys.self)
-        providers = try container.decode([Loose].self, forKey: .providers).compactMap { row in
-            AgentFamily(rawValue: row.family).map { Provider(family: $0, enabled: row.enabled) }
-        }
-    }
-
-    /// nil when this computer doesn't offer the thread tools to `family`.
-    public func enabled(_ family: AgentFamily) -> Bool? { providers.first { $0.family == family }?.enabled }
-
-    public static func request(enabled: Bool) -> Data {
-        (try? JSONEncoder().encode(["enabled": enabled])) ?? Data()
-    }
-}

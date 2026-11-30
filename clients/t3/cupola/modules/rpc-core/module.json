@@ -1,0 +1,45 @@
+{
+  "group": "rpc-core",
+  "ported": true,
+  "owns": "the Cupola RPC socket: the JSON envelope, `initialize`, authentication per transport, the method allowlist and the error codes",
+  "rpcMethods": [
+    "initialize",
+    "auth.challenge"
+  ],
+  "httpRoutes": [
+    "GET /api/v1/rpc"
+  ],
+  "rust": [
+    {
+      "path": "crates/wonderd/src/rpc/mod.rs",
+      "note": "includes http.request's params and allowlist (http-bridge)",
+      "count": 2162
+    },
+    {
+      "path": "crates/wonderd/src/rpc/server.rs",
+      "note": "includes dispatch_http (http-bridge)",
+      "count": 1890
+    },
+    {
+      "path": "crates/wonderd/src/rpc/client.rs",
+      "count": 327
+    },
+    {
+      "path": "crates/wonderd/src/rpc/tests.rs",
+      "note": "tests",
+      "count": 2615
+    }
+  ],
+  "rustLines": 6994,
+  "oracle": "tests/oracle/rpc-core",
+  "existingOracles": [
+    "tests/contracts/rpc/wonder-rpc-v1.schema.json",
+    "clients/chrome/tests/browser/e2e-host.spec.ts"
+  ],
+  "docs": [
+    "docs/protocol/RPC.md#messages",
+    "docs/protocol/RPC.md#sessions-initialize",
+    "docs/protocol/RPC.md#errors",
+    "docs/protocol/RPC.md#methods"
+  ]
+}

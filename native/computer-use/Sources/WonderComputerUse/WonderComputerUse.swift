@@ -323,8 +323,13 @@ struct WonderComputerUse {
         completion: @escaping @Sendable ([String: Any]) -> Void
     ) {
         let capture = ScreenCaptureSession.captureCapability
+        // The same control answer `capabilities` gives a session, so a client
+        // without one (Cupola for Chrome) can say why control is off.
+        let accessibilityGranted = AXIsProcessTrusted(), controlAllowed = controlPreferenceEnabled()
+        let control = MacControlSourcePolicy.capability(
+            accessibilityGranted: accessibilityGranted, controlAllowed: controlAllowed)
         guard capture.available else {
-            completion(["available": false, "sources": [], "capture": capture.json])
+            completion(["available": false, "sources": [], "capture": capture.json, "control": control])
             return
         }
         var tabAnswer: (String?, [BrowserTabWindow.ScriptWindow]?) = (nil, nil)
@@ -334,7 +339,11 @@ struct WonderComputerUse {
         let (tabStatus, script) = tabAnswer
         ScreenCaptureSession.windowSources(appIDs: apps, allWindows: allWindows, browserTab: script) { sources, match, failed in
             guard !failed, let sources else { completion(["error": "source_discovery_failed"]); return }
-            var result: [String: Any] = ["available": true, "sources": sources, "capture": capture.json]
+            var result: [String: Any] = [
+                "available": true, "sources": sources, "capture": capture.json,
+                "control": MacControlSourcePolicy.capability(
+                    accessibilityGranted: accessibilityGranted, controlAllowed: controlAllowed),
+            ]
             if let match {
                 result["browserTab"] = match.status
                 if case let .exact(window) = match {

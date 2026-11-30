@@ -1,0 +1,32 @@
+# While the computer moves the previous host's chats, the Chats list shows "Moving your chats… n of m" from the computer's host_upgrade events and stays usable: a moved chat appears, another chat opens, and the line goes once every chat has moved; scripted T3 server and host events only
+driver on
+launch --fixture t3-wire --fixture t3-upgrade --fixture t3-scripted --arg projects,chats
+driver off
+wait --id open-sidebar --timeout 30
+driver on
+assert --path t3wire.active --equals true --timeout 20
+assert --path t3wire.upgrade.line --equals '"Moving your chats… 4 of 12"' --timeout 20
+assert --path t3wire.upgradeSubscriptions --equals 1
+driver off
+sidebar open
+wait --id chats-upgrade-progress --contains "4 of 12" --timeout 10
+wait --id project-thread:claude:thread:fixture:chat-3 --timeout 20
+shot t3-upgrade-moving
+signal t3-upgrade-step
+wait --id chats-upgrade-progress --contains "5 of 12" --timeout 10
+wait --id project-thread:claude:thread:fixture:moved --timeout 10
+# The list stays usable while chats move: a chat opens with its history.
+tap --id project-thread:claude:thread:fixture:chat-3
+wait --id message-draft --timeout 15
+wait --contains "Three themes: travel plans, the garden, and a reading list." --timeout 15
+sidebar open
+wait --id chats-upgrade-progress --contains "5 of 12" --timeout 10
+signal t3-upgrade-finish
+wait --id chats-upgrade-progress --gone --timeout 10
+driver on
+assert --path t3wire.upgrade.state --equals '"finished"' --timeout 10
+assert --path t3wire.upgrade.done --equals 12
+assert --path t3wire.chatRouteRequests --equals '[]'
+driver off
+wait --id project-thread:claude:thread:fixture:moved
+shot t3-upgrade-finished

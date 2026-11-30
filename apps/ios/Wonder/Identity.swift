@@ -169,6 +169,21 @@ import WonderPairing
         } catch { self.error = SavedComputersFailure(error).message }
     }
 
+    /// The computer in use, which Settings opens on: the one whose chat is
+    /// open, else the one New chat last went to, else the first paired.
+    var activeComputer: SavedConnection? {
+        paired.first { models[$0.credential.hostInstallationId]?.visibleChat != nil }
+            ?? NewChatDraftStore.lastHost.flatMap { host in paired.first { $0.credential.hostInstallationId == host } }
+            ?? paired.first
+    }
+
+    /// A saved computer's model by the computer's ID, without copying its saved
+    /// record when the model already exists (the Chats list asks per row).
+    func model(host: String) -> ConnectionModel? {
+        guard let index = saved.connections.firstIndex(where: { $0.credential.hostInstallationId == host }) else { return nil }
+        return models[host] ?? model(for: saved.connections[index])
+    }
+
     func model(for connection: SavedConnection) -> ConnectionModel {
         let host = connection.credential.hostInstallationId
         if let existing = models[host] { return existing }

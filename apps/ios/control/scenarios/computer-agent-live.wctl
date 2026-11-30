@@ -13,7 +13,7 @@ tap --id computer-status-pill
 wait --id computer-session-close
 wait --id computer-session-more --timeout 15
 wait --id computer-session-live-status --contains "Live"
-wait --id computer-session-window-view-only --gone
+wait --id computer-session-view-only --gone
 shot computer-agent-whole-screen
 driver on
 assert --path computer.sourceKind --equals '"display"' --timeout 15

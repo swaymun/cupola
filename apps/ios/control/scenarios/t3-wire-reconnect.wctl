@@ -1,0 +1,33 @@
+# On a computer that serves T3, a connection that drops while a reply types out comes back by itself: the chat list subscribes again, the open thread resumes from its last sequence, and the reply ends complete with no repeated message; scripted T3 server only
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats,running-turn
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-thread:claude:thread:fixture:chat-1 --timeout 20
+tap --id project-thread:claude:thread:fixture:chat-1
+wait --id message-draft --timeout 15
+tap --id message-draft --type TextArea
+type "Keep going after a drop"
+wait --id send-message --timeout 15
+tap --id send-message
+driver on
+assert --path t3wire.open.thread:fixture:chat-1.replyState --equals '"streaming"' --timeout 15
+assert --path t3wire.shellSubscriptions --equals 1
+assert --path t3wire.threadResumes --equals 0
+driver off
+signal t3-drop
+driver on
+assert --path t3wire.drops --equals 1 --timeout 10
+assert --path t3wire.shellSubscriptions --equals 2 --timeout 20
+assert --path t3wire.threadResumes --equals 1 --timeout 20
+assert --path t3wire.live --equals true --timeout 20
+assert --path t3wire.open.thread:fixture:chat-1.turnStatus --equals '"completed"' --timeout 40
+assert --path t3wire.open.thread:fixture:chat-1.status --equals '"live"' --timeout 10
+assert --path t3wire.open.thread:fixture:chat-1.turns --equals 2
+assert --path t3wire.open.thread:fixture:chat-1.userMessages --equals 2
+assert --path t3wire.dispatched --equals '["Keep going after a drop"]'
+assert --path t3wire.chatRouteRequests --equals '[]'
+driver off
+wait --contains "it follows the system setting until you choose Light or Dark." --timeout 10
+shot t3-wire-reconnect-finished

@@ -1,7 +1,6 @@
 import Foundation
 
-/// A Project thread the share sheet can send to, including a native provider
-/// thread that needs attaching before its first Wonder message.
+/// A Project thread the share sheet can send to.
 public struct ShareTarget: Identifiable, Hashable, Sendable {
     public let id: String
     public let projectID: String
@@ -18,7 +17,9 @@ public struct ShareTarget: Identifiable, Hashable, Sendable {
         id = "thread:" + thread.reference
         projectID = project.id; reference = thread.reference
         title = thread.title; conversationID = thread.conversationId; family = thread.family
-        projectName = project.name; updatedAt = Date(timeIntervalSince1970: TimeInterval(thread.updatedAt))
+        projectName = project.name
+        // Milliseconds since 1970, as the app's Chats list reads it (`SidebarAge`).
+        updatedAt = Date(timeIntervalSince1970: TimeInterval(thread.updatedAt) / 1000)
         isWorking = thread.isWorking; isPinned = thread.isPinned
     }
 
@@ -105,19 +106,19 @@ public enum ShareComposition {
             .filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 
-    /// The request that creates a Project thread for the first message, as New
-    /// Chat sends it: prepare only, in the Project's primary folder. The same
-    /// `requestID` retries the same creation instead of starting another.
-    public static func newThreadBody(project: ProjectSummary, family: AgentFamily, capabilities: ProviderCapabilities,
-                                     model: AgentOptions.Model, supportsModes: Bool, deviceID: String, requestID: String,
-                                     body: String) throws -> Data {
-        var fields: [String: Any] = ["deviceId": deviceID, "clientMessageId": requestID, "family": family.rawValue,
-                                     "model": model.id, "accessMode": ProjectAccessMode.workspace.rawValue, "body": body,
-                                     "prepareOnly": true, "rootsRevision": project.rootsRevision]
-        if let effort = ModelDefaults.effort(for: model) { fields["effort"] = effort }
-        if supportsModes, capabilities.allowsApprovalChoice { fields["claudeApproval"] = ClaudeApproval.standard.rawValue }
-        if let folder = project.primaryFolder?.id { fields["folderId"] = folder }
-        return try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])
+    /// The `thread.create` that starts a Project's new chat for the share, as
+    /// New chat sends it on a T3 computer (`T3Outgoing.createThread`): the
+    /// provider instance, the model with its default effort and speed, and the
+    /// computer's permission mode for new chats. The thread and command are
+    /// named from `requestID`, so a retry creates the same chat; the message
+    /// follows as the chat's own `message.dispatch`.
+    public static func createThread(project: ProjectSummary, provider: T3ProviderCatalog.Provider, model: AgentOptions.Model,
+                                    runtimeMode: T3RuntimeMode, requestID: String, body: String) -> T3Command {
+        let options = provider.settingsModels.first { $0.id == model.id }?
+            .options(effort: model.defaultReasoningEffort, speed: model.defaultServiceTier) ?? []
+        return T3Outgoing.createThread(threadId: T3Outgoing.newThreadId(requestID: requestID), projectId: project.id, body: body,
+                                       instanceId: provider.instanceId, model: model.id, options: options,
+                                       runtimeMode: runtimeMode, plan: false, requestID: requestID)
     }
 
     /// The models a new thread can use for `family`, default first.

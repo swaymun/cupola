@@ -1,0 +1,30 @@
+# On a computer that serves T3, a chat deleted from its title menu leaves the Chats list's message search results at once: the results on screen are a saved answer, so the phone drops the chat's rows itself without asking again. Scripted T3 server only, no model
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-row:project:fixture:cupola --timeout 20
+tap --id sidebar-search
+type "garden"
+wait --id sidebar-message-results --timeout 15
+wait --contains "travel plans, the garden" --timeout 10
+shot t3-search-deleted-before
+tap --contains "travel plans, the garden"
+wait --id message-draft --timeout 15
+wait --contains "Three themes: travel plans, the garden, and a reading list." --timeout 15
+tap --id conversation-title-menu
+wait --id delete-conversation --timeout 5
+tap --id delete-conversation
+wait --id delete-conversation-confirm --timeout 5
+tap --id delete-conversation-confirm
+wait --id delete-conversation-confirm --gone --timeout 10
+sidebar open
+wait --id sidebar-search --contains "garden" --timeout 10
+wait --contains "travel plans, the garden" --gone --timeout 10
+driver on
+assert --path t3wire.threadActions --equals '["thread.delete thread:fixture:chat-3"]' --timeout 10
+assert --path t3wire.searches --equals '["garden"]'
+assert --path t3wire.chatRouteRequests --equals '[]'
+driver off
+shot t3-search-deleted

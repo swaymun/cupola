@@ -1,0 +1,11 @@
+{
+  "about": "Client-side vectors clients/chrome/link does not match, with the exact failure check-link.ts prints. check-link.ts fails on any other failure, and on an entry here that passes or fails differently, so this list cannot go stale. Each entry is a real difference between Rust and TypeScript clients, not a skipped test.",
+  "differences": [
+    {
+      "id": "welcome.extraField",
+      "observed": "finish: expected SealedError(handshake), but it was accepted",
+      "reason": "The vector is what production Rust does: crates/wonderd/src/rpc/sealed.rs Welcome is deny_unknown_fields, so Initiator::finish (used by crates/wonderd/src/rpc/client.rs) refuses a welcome with an unknown field. clients/chrome/link/src/sealed.ts parseWelcome ignores unknown fields, as the phone does (apps/native/Sources/WonderPairing/SealedChannel.swift decodes with JSONDecoder). Consequence for the port: a TypeScript host must not add welcome fields while the Rust client is in use. Whether clients should be strict is an owner decision; the link is outside this unit's scope.",
+      "since": "W0-ORACLE-CRYPTO, 2026-11-16"
+    }
+  ]
+}

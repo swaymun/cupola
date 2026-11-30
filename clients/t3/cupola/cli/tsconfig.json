@@ -1,0 +1,9 @@
+{
+  "extends": "../../upstream/tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "lib": ["ESNext", "esnext.disposable"]
+  },
+  "include": ["src", "test", "pack", "vite.config.ts"],
+  "exclude": ["pack/acceptance"]
+}

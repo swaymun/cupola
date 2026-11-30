@@ -1,0 +1,143 @@
+# On a computer that serves T3, Settings › Agents › Providers lists T3's providers with one status word (Ready, Sign in, Not installed) and Add an agent…; a provider's page signs in with a device code (provider.auth.start, then provider.auth.subscribe until T3 lists it signed in), installs a missing provider with progress (provider.install.start/subscribe), turns a provider T3 ships off (Antigravity) on and off again (server.updateSettings providerInstanceMutation upsert), sets New chat's model and reasoning effort (T3's defaultModelSelection, server.updateSettings), hides a model from New chat (server.updateSettings setModelsHidden) and signs out (provider.auth.logout); scripted T3 server only, no model, no account
+# devices: iphone ipad duo
+# Source: T3ProvidersSection, T3ProviderPage, T3ProviderEnabledSection, T3ProviderAccountSection, T3ProviderDefaultsSection, T3ModelsShownView (ProviderAccountViews.swift), T3ProviderSetup; driver state t3wire.setupCalls / providerStatus / allProviderStatus / instanceCalls / defaultModel / hiddenModelCalls / newChatModels.
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats,providers
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id sidebar-settings --timeout 15
+tap --id sidebar-settings
+wait --id settings-agents-providers --contains "Claude" --timeout 15
+tap --id settings-agents-providers
+# One row per provider T3 reports, in T3's order, with its status word; then Add an agent….
+wait --id settings-provider:claudeAgent --contains "Ready" --timeout 15
+wait --id settings-provider:acp_gemini --contains "Gemini CLI" --timeout 10
+wait --id settings-provider:cursor --contains "Sign in" --timeout 10
+wait --id settings-provider:opencode --contains "Not installed" --timeout 10
+wait --id settings-acp-agents --contains "Add an agent" --timeout 10
+# A provider that is turned off is still listed, as Off.
+wait --id settings-provider:antigravity --contains "Off" --timeout 10
+order --axis y --ids settings-provider:claudeAgent,settings-provider:codex,settings-provider:acp_gemini,settings-provider:cursor,settings-provider:opencode,settings-provider:antigravity,settings-acp-agents
+shot t3-providers-list
+# Antigravity is off: its page has only the switch. On, T3 lists it ready and New chat offers it; off again, it leaves.
+reveal up --id settings-provider:antigravity
+tap --id settings-provider:antigravity
+wait --id provider-enabled:antigravity --contains "0" --timeout 15
+assert --id provider-status:antigravity --gone
+shot t3-provider-off
+hold --id provider-enabled:antigravity --x-fraction 0.87 --seconds 0.15
+wait --id provider-status:antigravity --contains "Ready" --timeout 15
+# On, the switch sits below the provider's own sections.
+wait --id provider-enabled:antigravity --contains "1" --timeout 10
+shot t3-provider-on
+# A provider Cupola has no settings of its own for still has T3's default model: choosing one saves it.
+tap --id provider-default-model:antigravity
+wait --label "Deep" --timeout 10
+tap --label "Deep" --type Button
+wait --id provider-default-model:antigravity --contains "Deep" --timeout 10
+wait --id provider-default-note:antigravity --contains "The default for new chats" --timeout 10
+shot t3-provider-default-other
+driver on
+assert --path t3wire.defaultModel --equals '"antigravity=deep/-/-"' --timeout 10
+assert --path t3wire.instanceCalls --equals '["upsert antigravity"]' --timeout 10
+assert --path t3wire.allProviderStatus --equals '["claudeAgent=Ready","codex=Ready","acp_gemini=Ready","cursor=Sign in","opencode=Not installed","kiro=Off","antigravity=Ready"]' --timeout 10
+driver off
+hold --id provider-enabled:antigravity --x-fraction 0.87 --seconds 0.15
+wait --id provider-status:antigravity --gone --timeout 15
+driver on
+assert --path t3wire.instanceCalls --equals '["upsert antigravity","upsert antigravity"]' --timeout 10
+assert --path t3wire.allProviderStatus --equals '["claudeAgent=Ready","codex=Ready","acp_gemini=Ready","cursor=Sign in","opencode=Not installed","kiro=Off","antigravity=Off"]' --timeout 10
+driver off
+back
+wait --id settings-provider:antigravity --contains "Off" --timeout 10
+reveal down --id settings-provider:cursor
+# Sign in to Cursor: a device code to enter on its page; the computer finishes and T3 lists it signed in.
+tap --id settings-provider:cursor
+wait --id provider-status:cursor --contains "Sign in" --timeout 15
+tap --id provider-sign-in:cursor
+wait --id provider-device-code:cursor --contains "QXRT-7KPM" --timeout 15
+wait --id provider-sign-in-open:cursor --timeout 5
+shot t3-provider-device-code
+signal t3-provider-signed-in
+wait --id provider-status:cursor --contains "Ready" --timeout 15
+wait --id provider-status:cursor --contains "owner@example.net" --timeout 10
+wait --id provider-device-code:cursor --gone --timeout 5
+shot t3-provider-signed-in
+back
+wait --id settings-provider:cursor --contains "Ready" --timeout 10
+# Install OpenCode: progress on the computer, then ready with its version.
+tap --id settings-provider:opencode
+wait --id provider-install:opencode --timeout 15
+tap --id provider-install:opencode
+wait --id provider-install-progress:opencode --contains "14 MB of 42 MB" --timeout 10
+shot t3-provider-installing
+signal t3-provider-install-continue
+wait --id provider-status:opencode --contains "Ready" --timeout 20
+wait --id provider-version:opencode --contains "1.4.0" --timeout 10
+shot t3-provider-installed
+back
+wait --id settings-provider:opencode --contains "Ready" --timeout 10
+# Claude: account, New chat's model and effort, and which models New chat shows.
+tap --id settings-provider:claudeAgent
+wait --id provider-status:claudeAgent --contains "owner@example.com" --timeout 15
+wait --id provider-default-model:claudeAgent --contains "Claude Opus 5.5" --timeout 15
+shot t3-provider-page
+# The folded Duo shows New chats below its first screen.
+reveal up --id provider-default-effort:claudeAgent
+wait --id provider-default-effort:claudeAgent --contains "High" --timeout 5
+shot t3-provider-defaults
+tap --id provider-default-model:claudeAgent
+tap --label "Claude Sonnet 5.5" --type Button
+wait --id provider-default-model:claudeAgent --contains "Claude Sonnet 5.5" --timeout 10
+tap --id provider-default-effort:claudeAgent
+tap --label "High" --type Button
+wait --id provider-default-effort:claudeAgent --contains "High" --timeout 10
+# Saved as T3's own default for new chats (no Cupola route), and the page says so.
+driver on
+assert --path t3wire.defaultModel --equals '"claudeAgent=claude-sonnet-5-5/high/-"' --timeout 10
+assert --path t3wire.defaultModels --equals '[]'
+driver off
+reveal up --id provider-default-note:claudeAgent
+wait --id provider-default-note:claudeAgent --contains "The default for new chats" --timeout 10
+shot t3-provider-default-saved
+reveal up --id provider-models-shown:claudeAgent
+wait --id provider-models-shown:claudeAgent --contains "3 of 3" --timeout 10
+tap --id provider-models-shown:claudeAgent
+wait --id provider-model-shown:claude-haiku-5-5 --timeout 10
+hold --id provider-model-shown:claude-haiku-5-5 --x-fraction 0.87 --seconds 0.15
+driver on
+assert --path t3wire.hiddenModelCalls --equals '["claude-haiku-5-5=1"]' --timeout 10
+# New chat leaves the hidden model out.
+assert --path t3wire.newChatModels --equals '["claude:claude-opus-5-5","claude:claude-sonnet-5-5","codex:gpt-6-astra","codex:gpt-6-luna","acp_gemini:default","acp_gemini:gemini-3-pro","cursor:auto","cursor:composer-2","opencode:big-pickle"]' --timeout 10
+driver off
+shot t3-provider-models-shown
+back
+reveal up --id provider-models-shown:claudeAgent
+wait --id provider-models-shown:claudeAgent --contains "2 of 3" --timeout 10
+# Runtime: how the computer starts Claude, saved on T3's provider instance (no Cupola route).
+reveal up --id provider-runtime:claude
+wait --id provider-runtime-summary:claude --contains "Default" --timeout 10
+shot t3-provider-runtime-row
+tap --id provider-runtime:claude
+wait --id provider-runtime-program:claude --timeout 10
+tap --id provider-runtime-program:claude
+type "/opt/claude/bin/claude"
+shot t3-provider-runtime-editor
+tap --id provider-runtime-save:claude
+# Back on the provider's page; the folded Duo shows Advanced below its first screen.
+wait --id provider-default-model:claudeAgent --timeout 10
+reveal up --id provider-runtime:claude
+wait --id provider-runtime-summary:claude --contains "Own program" --timeout 10
+shot t3-provider-runtime-saved
+# Sign out of Claude; T3 lists it signed out.
+reveal down --id provider-sign-out:claudeAgent
+tap --id provider-sign-out:claudeAgent
+tap --id provider-sign-out-confirm:claudeAgent
+wait --id provider-status:claudeAgent --contains "Sign in" --timeout 15
+wait --id provider-sign-in:claudeAgent --timeout 10
+shot t3-provider-signed-out
+driver on
+assert --path t3wire.setupCalls --equals '["provider.auth.start cursor","provider.install.start opencode","provider.auth.logout claudeAgent"]' --timeout 10
+assert --path t3wire.chatRouteRequests --equals '[]'
+driver off

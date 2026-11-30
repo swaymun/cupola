@@ -1,0 +1,64 @@
+{
+  "group": "pairing",
+  "ported": true,
+  "owns": "pairing offers, codes and claims, pending enrollments, device sessions and their renewal",
+  "rpcMethods": [
+    "pairing.offer",
+    "pairing.cancel",
+    "pairing.pending",
+    "pairing.confirm",
+    "pairing.reject"
+  ],
+  "httpRoutes": [
+    "POST /api/v1/pairing/offers",
+    "POST /api/v1/pairing/offers/{offerId}/cancel",
+    "GET /api/v1/pairing/pending",
+    "POST /api/v1/pairing/pending/{deviceId}/confirm",
+    "POST /api/v1/pairing/pending/{deviceId}/reject",
+    "POST /api/v1/pairing/code",
+    "POST /api/v1/pairing/claim",
+    "POST /api/v1/pairing/local",
+    "POST /api/v1/pairing/local/allow",
+    "POST /api/v1/pairing/session/refresh-challenge",
+    "POST /api/v1/pairing/session",
+    "GET /pair"
+  ],
+  "rust": [
+    {
+      "path": "crates/wonder-api/src/pairing_protocol.rs",
+      "count": 2024
+    },
+    {
+      "path": "crates/wonder-api/src/pairing.rs",
+      "count": 148
+    },
+    {
+      "path": "crates/wonderd/src/lib.rs",
+      "lines": "7860-8031",
+      "note": "pending, confirm, reject handlers",
+      "count": 172
+    },
+    {
+      "path": "crates/wonderd/src/lib.rs",
+      "lines": "8089-8417",
+      "note": "offer, cancel, claim, code, session handlers",
+      "count": 329
+    },
+    {
+      "path": "crates/wonderd/src/lib.rs",
+      "lines": "4261-4263",
+      "note": "pairing_link_opened_in_browser",
+      "count": 3
+    }
+  ],
+  "rustLines": 2676,
+  "oracle": "tests/oracle/pairing",
+  "existingOracles": [
+    "tests/oracle/crypto/pairing.json",
+    "clients/chrome/link",
+    "clients/chrome/tests/browser/e2e-host.spec.ts"
+  ],
+  "docs": [
+    "docs/protocol/RPC.md#methods"
+  ]
+}

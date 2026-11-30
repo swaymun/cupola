@@ -1,0 +1,25 @@
+{
+  "group": "sealed",
+  "ported": true,
+  "owns": "the `wonder-sealed-v1` channel: X25519 hello/welcome, HKDF key schedule, ChaCha20-Poly1305 frames, renewal",
+  "rpcMethods": [],
+  "httpRoutes": [
+    "GET /api/v1/rpc/sealed"
+  ],
+  "rust": [
+    {
+      "path": "crates/wonderd/src/rpc/sealed.rs",
+      "count": 636
+    }
+  ],
+  "rustLines": 636,
+  "oracle": "tests/oracle/sealed",
+  "existingOracles": [
+    "tests/oracle/crypto/sealed.json",
+    "tests/contracts/native/sealed-v1.json",
+    "clients/chrome/link"
+  ],
+  "docs": [
+    "docs/protocol/RPC.md#sealed-transport"
+  ]
+}

@@ -1,8 +1,11 @@
 # Settings > computer on a computer whose Cupola is older than this app
 # needs (it sends no Cupola version): the page says "Update Cupola on <Mac>:
-# brew upgrade --cask cupola" and the providers list still shows.
-# Host response fixture only: nothing is installed and nothing is sent.
-launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture host-older
+# brew upgrade --cask cupola" and the providers list still shows: its agents
+# come from the computer's T3 (`t3-providers`), Codex's page with its account.
+# A computer too old to serve T3 at all shows the Update Cupola screen
+# instead (host-update-screen.wctl).
+# Host response and scripted T3 fixtures only: nothing is installed and nothing is sent.
+launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture host-older --fixture t3-providers
 wait --id open-sidebar --timeout 30
 sidebar open
 wait --id sidebar-settings --timeout 10
@@ -13,7 +16,10 @@ wait --id connection-rename --timeout 10
 wait --id host-update-note --contains "Update Cupola on" --timeout 15
 wait --id host-update-note --contains "brew upgrade --cask cupola" --timeout 5
 shot host-older-computer
-reveal up --id settings-provider:codex --in connection-settings
+back
+tap --id settings-agents-providers
+wait --id settings-provider:codex --contains "Ready" --timeout 15
 tap --id settings-provider:codex
-wait --id provider:codex --timeout 5
+wait --id provider-status:codex --contains "owner@example.org" --timeout 15
+wait --id provider-version:codex --contains "0.163.0" --timeout 5
 shot host-older

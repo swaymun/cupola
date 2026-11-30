@@ -1,0 +1,23 @@
+# On a computer that serves T3, a long chat reopens where the reader left it: after scrolling up into the history and opening another chat, coming back shows that part of the history again (the return-to-bottom arrow, not the newest reply); scripted T3 server only, no model
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats,running-turn,long-history
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-thread:claude:thread:fixture:long-history --timeout 20
+tap --id project-thread:claude:thread:fixture:long-history
+wait --id message-draft --timeout 15
+wait --contains "All twelve scripts are ported; the last one needed a new flag." --timeout 20
+swipe down --in conversation-scroll
+swipe down --in conversation-scroll
+wait --id scroll-to-bottom --timeout 10
+wait --contains "All twelve scripts are ported; the last one needed a new flag." --gone --timeout 5
+shot t3-reading-position-left
+sidebar open
+tap --id project-thread:claude:thread:fixture:chat-1
+wait --contains "Settings now group appearance and notifications." --timeout 15
+sidebar open
+tap --id project-thread:claude:thread:fixture:long-history
+wait --id scroll-to-bottom --timeout 15
+wait --contains "All twelve scripts are ported; the last one needed a new flag." --never 3
+shot t3-reading-position-returned

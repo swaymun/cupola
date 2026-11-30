@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[4]
 CTL = ROOT / "scripts/wonderctl"
 SIMCTL = "/Library/Developer/PrivateFrameworks/CoreSimulator.framework/Versions/A/Resources/bin/simctl"
 BASE = ["subagent-fixture", "chat-layout", "chat-layout-unsaved", "project-subagents",
-        "terminal-available", "project-files-send", "open-project-thread", "rail-fixture"]
+        "project-files-send", "open-project-thread", "rail-fixture"]
 PROFILE = "duo"
 STATES = [
     ("folded", 0, []),

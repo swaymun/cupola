@@ -1,0 +1,37 @@
+{
+  "recordedAtMs": 1795031094249,
+  "phone": {
+    "label": "Fixture iPhone",
+    "privateJwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "jvO5Uc3CX-ggfe0FmXUhQQK4JAXzbK-EIhO8p8rU5nY",
+      "y": "wtb0x_vfjPE63s3Fy7eOgu0cr0TBKTqJ7Q2lDsSX46k",
+      "d": "vkY44WuMI8HEysPc7wOhQjLeD9qCr_3mZTWhUiPG6gA"
+    },
+    "deviceId": "184c5032-4a56-443f-b155-f7c3a9c46716",
+    "sessionToken": "mdOVz44VfmjgtUP13tXZbDT-3KjCkSD6pRkOnKyrwe8",
+    "csrfToken": "SurwpyGC3fK-gV5zFb0tD3jXLP3ogYdG1Q1f_7fhbEo",
+    "pin": "27YAGZ2IWm-zTgkPyuv01TV40SKhG6lDgzIGjYRrfcA",
+    "hostInstallationId": "9e7c3c4d-d51e-462e-bd05-8723a5832a68"
+  },
+  "chrome": {
+    "label": "Chrome",
+    "privateJwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "fSZmhEBnWevqF676Bt5EDMgeMxdizE7YcW5OY6sf2cg",
+      "y": "rs79ud8IrjfaMBnc6-q7cQ3zmPGcjoORZfnRE9ybEYs",
+      "d": "tqH8Rw0xMgvMbr6qdxuNtCbWgF09IlNL_9W71Etkm0U"
+    },
+    "deviceId": "7391db77-6c8c-41a5-b3d8-394fd1b3bef6",
+    "sessionToken": "a0oAtlj7_X7bZNVD2WwP4Ka7R3dYPEPClA0GetJ-LGQ",
+    "csrfToken": "7Yu8F5m-3Nd0hmS_ll9mc-DUExJbhG8KtdIRjkLRzDc",
+    "pin": "27YAGZ2IWm-zTgkPyuv01TV40SKhG6lDgzIGjYRrfcA",
+    "hostInstallationId": "9e7c3c4d-d51e-462e-bd05-8723a5832a68"
+  },
+  "deviceList": [
+    "Chrome (browser) 7391db77-6c8c-41a5-b3d8-394fd1b3bef6",
+    "Fixture iPhone (phone) 184c5032-4a56-443f-b155-f7c3a9c46716"
+  ]
+}

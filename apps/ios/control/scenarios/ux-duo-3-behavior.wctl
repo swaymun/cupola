@@ -36,6 +36,7 @@ wait --id codex-usage-section --contains "•••@example.org" --timeout 10
 shot ux-duo-3-behavior-usage-masked-again
 
 launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture settings-open --fixture account-fixture --fixture account-signed-in --fixture theme --arg cupola-light
+tap --id settings-notifications-row
 wait --id account-provider --timeout 30
 reveal down --id account-provider
 wait --id account-provider --contains "Signed in" --timeout 10

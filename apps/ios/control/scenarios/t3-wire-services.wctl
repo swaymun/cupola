@@ -1,0 +1,40 @@
+# On a computer that serves T3, an agent's request_secret card is the phone's secret card and Cancel answers it with T3's secrets.answerRequest (decline), after which the chat's line says Declined; the Usage page shows each agent's limits from T3's provider snapshot (usageLimits); and the phone reads none of Cupola's secrets, usage or connected-apps routes. Save needs Face ID or a passcode, which simulators lack: its payload is T3WireTests' contract. Scripted T3 server only, no model
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,notices,providers
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-thread:claude:thread:fixture:notices --timeout 20
+tap --id project-thread:claude:thread:fixture:notices
+wait --id secret-label --contains "Staging API key" --timeout 15
+wait --contains "To deploy the preview to staging."
+wait --contains "Kept on your computer for this request only."
+wait --id secret-save
+driver on
+# T3's chat list flags only runtime requests, so the card is known once its chat is subscribed.
+assert --path t3wire.pendingRequests --equals '["item:thread:fixture:notices:secret"]' --timeout 10
+driver off
+shot t3-secret-card
+tap --id secret-cancel
+driver on
+assert --path t3wire.secretAnswers --equals '[{"turnItemId":"item:thread:fixture:notices:secret","type":"decline","length":0}]' --timeout 10
+assert --path t3wire.pendingRequests --equals '[]' --timeout 10
+driver off
+wait --id secret-field --gone --timeout 15
+wait --id "thread-notice:run:thread:fixture:notices:1/item:thread:fixture:notices:secret" --contains "Staging API key · Declined" --timeout 15
+shot t3-secret-declined
+
+# Usage: Claude's and Codex's limits as T3 read them.
+sidebar open
+wait --id sidebar-usage --timeout 15
+tap --id sidebar-usage
+wait --id usage-page --timeout 15
+wait --id claude-usage-window:five_hour --contains "86% left" --timeout 15
+wait --id claude-usage-window:seven_day_fable --contains "78% left"
+wait --id codex-usage-window:primary --contains "73% left"
+wait --id codex-usage-window:secondary --contains "59% left"
+wait --id claude-usage-section --contains "o•••@example.com"
+shot t3-usage
+driver on
+assert --path t3wire.serviceRouteRequests --equals '[]'
+assert --path t3wire.chatRouteRequests --equals '[]'

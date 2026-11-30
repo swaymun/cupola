@@ -1,0 +1,30 @@
+# On a computer that serves T3, a chat's menu forks it with thread.fork (the fork opens with the chat's history), and Edit from here on the owner's message rolls it back with checkpoint.rollback to the restore point before that message: the reply leaves the chat and the message returns to the draft; scripted T3 server only
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+tap --id project-thread:claude:thread:fixture:chat-3
+wait --id message-draft --timeout 15
+wait --contains "Three themes: travel plans, the garden, and a reading list." --timeout 15
+tap --id conversation-title-menu
+tap --label "Fork"
+driver on
+assert --path t3wire.threadActions --equals '["thread.fork thread:fixture:chat-3"]' --timeout 10
+driver off
+wait --contains "Three themes: travel plans, the garden, and a reading list." --timeout 15
+shot t3-thread-forked
+sidebar open
+tap --id project-thread:claude:thread:fixture:chat-3
+wait --id message-draft --timeout 15
+wait --id message:user-message:thread:fixture:chat-3:question-1 --timeout 15
+hold --id message:user-message:thread:fixture:chat-3:question-1
+tap --id edit-from-here
+tap --id rewind-conversation
+wait --contains "Three themes: travel plans, the garden, and a reading list." --gone --timeout 15
+wait --id message-draft --contains "Summarize this week's notes" --timeout 10
+driver on
+assert --path t3wire.threadActions --equals '["thread.fork thread:fixture:chat-3","checkpoint.rollback thread:fixture:chat-3 checkpoint:thread:fixture:chat-3:0"]' --timeout 10
+assert --path t3wire.chatRouteRequests --equals '[]'
+driver off
+shot t3-thread-rewound

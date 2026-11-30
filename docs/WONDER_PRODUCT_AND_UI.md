@@ -121,8 +121,8 @@ committed fixtures must not contain real session text or personal data.
 | Conversation presentation | the conversation views under `apps/ios/Wonder/` |
 | Native protocol models | `apps/native/Sources/WonderPairing/` |
 | Themes and fonts | `WonderTheme.swift`, `WonderTypography.swift`, shared `WonderThemeCatalog.swift` |
-| Host commands and settings | `crates/wonderd/src/headless/cli.rs`, `main.rs` |
-| Project execution | `crates/wonderd/src/projects.rs`, provider runtimes |
+| Host commands and settings | `clients/t3/cupola/cli/src/commands.ts`; settings are T3's (`server.updateSettings` through `t3.socket`) |
+| Project execution | T3 Code's server (`clients/t3`), provider runtimes |
 | Scenario coverage | `apps/ios/CONTROL.md`, `apps/ios/control/scenarios/` |
 
 Use [AGENTS.md](../AGENTS.md) for testing, privacy, release authorization and

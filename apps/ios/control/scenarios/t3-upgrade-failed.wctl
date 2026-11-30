@@ -1,0 +1,16 @@
+# A computer whose move of the previous host's chats stopped says so in the Chats list, in its own words, and the list stays usable; scripted T3 server and host events only
+driver on
+launch --fixture t3-wire --fixture t3-upgrade --fixture t3-scripted --arg projects,chats
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id chats-upgrade-progress --contains "4 of 12" --timeout 20
+signal t3-upgrade-fail
+wait --id chats-upgrade-progress --contains "8 chats haven’t moved yet." --timeout 10
+wait --id chats-upgrade-progress --contains "Codex couldn’t be started on the computer." --timeout 10
+driver on
+assert --path t3wire.upgrade.state --equals '"failed"' --timeout 10
+driver off
+shot t3-upgrade-failed
+tap --id project-thread:claude:thread:fixture:chat-3
+wait --id message-draft --timeout 15

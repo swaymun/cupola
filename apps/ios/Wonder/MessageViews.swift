@@ -224,15 +224,11 @@ struct MessageRow: View {
     var forkFromHere: (() -> Void)? = nil
     /// Set on the owner's sent message where the chat can be rewound to it.
     var editFromHere: (() -> Void)? = nil
-    /// Returns an explanation when the existing draft cannot safely be filled.
-    var draftNativeReply: ((String) -> String?)? = nil
     /// Set on the last reply of a finished turn: when it finished, shown under the bubble with Copy.
     private let finishedLabel: String?
-    /// Prepare text metadata when the row input is constructed, never while
-    /// SwiftUI repeatedly lays out the bubble. JSON decoding stays on the actor.
-    private let nativeReplyRevision: NativeReplyRevision?
-    /// Interactive replies and replies carrying an HTML page open full screen.
-    private let expansion: ExpandedMessageKind?
+    /// A reply carrying an HTML page opens it full screen; decided once when
+    /// the row input is constructed, never while SwiftUI lays out the bubble.
+    private let hasPage: Bool
 
     init(row: ReadRow, pending: PendingSend? = nil, recoveredBeforeReconnect: Bool = false,
          isSending: Bool = false, acceptance: String? = nil, canRetry: Bool = false,
@@ -242,7 +238,7 @@ struct MessageRow: View {
          loadRemoteData: (@Sendable (ConversationFile) async throws -> Data)? = nil,
          openImage: @escaping (MessageAttachmentPresentation) -> Void = { _ in },
          openDocument: @escaping () -> Void = {}, forkFromHere: (() -> Void)? = nil,
-         editFromHere: (() -> Void)? = nil, draftNativeReply: ((String) -> String?)? = nil,
+         editFromHere: (() -> Void)? = nil,
          finishedAt: String? = nil, providerNote: String? = nil) {
         self.providerNote = providerNote
         self.row = row; self.pending = pending; self.recoveredBeforeReconnect = recoveredBeforeReconnect
@@ -250,10 +246,9 @@ struct MessageRow: View {
         self.retry = retry; self.retryUndelivered = retryUndelivered; self.attachments = attachments
         self.imagePreviews = imagePreviews; self.imagePreviewScope = imagePreviewScope; self.chatID = chatID
         self.loadRemoteData = loadRemoteData; self.openImage = openImage; self.openDocument = openDocument
-        self.forkFromHere = forkFromHere; self.editFromHere = editFromHere; self.draftNativeReply = draftNativeReply
+        self.forkFromHere = forkFromHere; self.editFromHere = editFromHere
         finishedLabel = finishedAt.map { ReplyFinishedTime.label($0) }
-        nativeReplyRevision = !row.isUser && row.text.contains("```wonder-ui") ? NativeReplyRevision(row.text) : nil
-        expansion = row.isUser ? nil : nativeReplyRevision != nil ? .interactive : row.text.contains("```html") ? .page : nil
+        hasPage = !row.isUser && row.text.contains("```html")
     }
 
     @State private var selectingText = false
@@ -353,12 +348,10 @@ struct MessageRow: View {
                     }
                 }
                 else if !row.text.isEmpty {
-                    if let expansion {
+                    if hasPage {
                         VStack(alignment: .leading, spacing: 4) {
-                            if let nativeReplyRevision {
-                                NativeAgentMessageText(revision: nativeReplyRevision, onDraft: draftNativeReply)
-                            } else { AgentMessageText(text: row.text) }
-                            ExpandMessageButton(kind: expansion) { expanded = true }
+                            AgentMessageText(text: row.text)
+                            ViewPageButton { expanded = true }
                         }
                     } else { AgentMessageText(text: row.text) }
                 }
@@ -372,17 +365,13 @@ struct MessageRow: View {
                 .modifier(MessageMenuPreview(tallWidth: tallPreviewWidth, isUser: row.isUser, font: bubbleFont,
                                              text: row.text) { messageMenu })
         }
-            .accessibilityElement(children: expansion == nil && row.attachmentIds.isEmpty && !recoveredBeforeReconnect && row.commandBlock == nil ? .combine : .contain)
-            .accessibilityLabel(hasNativeReply ? "\(row.author), interactive reply" : row.isUser ? (row.source?.fromLabel.map { "\($0): " } ?? "") + ChatPlainText.of(row.text, style: markdownStyle) : "\(row.author): \(ChatPlainText.of(row.text, style: markdownStyle))")
+            .accessibilityElement(children: !hasPage && row.attachmentIds.isEmpty && !recoveredBeforeReconnect && row.commandBlock == nil ? .combine : .contain)
+            .accessibilityLabel(row.isUser ? (row.source?.fromLabel.map { "\($0): " } ?? "") + ChatPlainText.of(row.text, style: markdownStyle) : "\(row.author): \(ChatPlainText.of(row.text, style: markdownStyle))")
             .accessibilityIdentifier("message:" + row.id)
             .accessibilityAction(named: "Copy message") { if !row.text.isEmpty { UIPasteboard.general.string = row.text } }
             .sheet(isPresented: $selectingText) { MessageTextSelectionSheet(text: row.text) }
             .sheet(isPresented: $expanded) {
-                if let expansion {
-                    ExpandedMessageSheet(title: row.author, content: expansion == .page ? .page(row.text, fence: true)
-                                            : .reply(nativeReplyRevision ?? NativeReplyRevision(row.text)),
-                                         onDraft: draftNativeReply)
-                }
+                if hasPage { ExpandedMessageSheet(title: row.author, source: row.text, fence: true) }
             }
     }
     private var bubbleFont: Font { typography.font(.body) }
@@ -403,7 +392,6 @@ struct MessageRow: View {
     }
     /// Copy lives in the reply footer when it shows, not in the menu; Fork stays here.
     private var hasReplyFooter: Bool { finishedLabel != nil && !row.text.isEmpty }
-    private var hasNativeReply: Bool { nativeReplyRevision != nil }
 }
 
 /// "9:41 AM" / "Yesterday 9:41 AM" / "Oct 27, 9:41 AM", formatted once when the row is built.
@@ -539,87 +527,35 @@ struct CommentaryBubble: View {
     private var font: Font { typography.font(.subheadline) }
 }
 
-/// Parsing belongs to the worker actor, keyed by exact message text. A changed
-/// revision never keeps the previous revision's controls active while preparing.
-private struct NativeAgentMessageText: View {
-    let revision: NativeReplyRevision
-    let onDraft: ((String) -> String?)?
-    @Environment(\.wonderTheme) private var theme
-    @Environment(\.wonderTypography) private var typography
-    @State private var preparation = NativeReplyPreparation()
-
-    var body: some View {
-        NativeReplyBody(preparation: preparation, requestedRevision: revision, onDraft: onDraft, theme: theme.nativeUI,
-                        fonts: typography.nativeUI) { source in
-            AgentMessageText(text: source)
-        }
-        .task(id: revision) {
-            preparation.begin(revision)
-            let value = await NativeReplyCache.shared.projection(for: revision.source)
-            guard !Task.isCancelled else { return }
-            preparation.finish(value, for: revision)
-        }
-    }
-}
-
-enum ExpandedMessageKind { case interactive, page }
-
-private struct ExpandMessageButton: View {
-    let kind: ExpandedMessageKind
+private struct ViewPageButton: View {
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            Label(kind == .page ? "View page" : "Expand",
-                  systemImage: kind == .page ? "doc.richtext" : "arrow.up.left.and.arrow.down.right")
+            Label("View page", systemImage: "doc.richtext")
                 .font(.subheadline.weight(.medium))
                 .frame(minHeight: 44)
         }
         .buttonStyle(.borderless)
-        .accessibilityHint(kind == .page ? "Opens the page full screen as text, tables and charts."
-                                         : "Opens this reply full screen.")
-        .accessibilityIdentifier(kind == .page ? "html-page-open" : "genui-expand")
+        .accessibilityHint("Opens the page full screen.")
+        .accessibilityIdentifier("html-page-open")
     }
 }
 
-/// One agent message, or one HTML file, full screen: scrollable at any text
-/// size, closed with a swipe down. A draft from a reply's controls closes the
-/// sheet so the composer it filled is visible.
+/// One HTML page full screen: a reply's ```html block or a published page,
+/// scrollable at any text size, closed with a swipe down.
 struct ExpandedMessageSheet: View {
-    enum Content {
-        case reply(NativeReplyRevision)
-        /// `fence` reads the first ```html block of a reply; otherwise the text is the page.
-        case page(String, fence: Bool)
-    }
     let title: String
-    let content: Content
-    var onDraft: ((String) -> String?)? = nil
-    @Environment(\.dismiss) private var dismiss
+    let source: String
+    /// Reads the first ```html block of a reply; otherwise `source` is the page.
+    let fence: Bool
 
     var body: some View {
         NavigationStack {
-            Group {
-                switch content {
-                case .reply(let revision):
-                    ScrollView {
-                        NativeAgentMessageText(revision: revision, onDraft: onDraft.map { draft in
-                            { text in
-                                let failure = draft(text)
-                                if failure == nil { dismiss() }
-                                return failure
-                            }
-                        })
-                        .frame(maxWidth: 760, alignment: .leading)
-                        .padding()
-                        .frame(maxWidth: .infinity)
-                    }
-                case .page(let source, let fence):
-                    HTMLPageView(source: source, fence: fence)
-                }
-            }
-            .wonderPage()
-            .accessibilityIdentifier("expanded-message")
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
+            HTMLPageView(source: source, fence: fence)
+                .wonderPage()
+                .accessibilityIdentifier("expanded-message")
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.hidden)
@@ -627,36 +563,18 @@ struct ExpandedMessageSheet: View {
     }
 }
 
-/// An HTML page in its offline browser sandbox, or a structured JSON visual
-/// drawn with native components. Preparation stays on the cache actor.
+/// An HTML page in its offline browser sandbox. Hashing stays on the cache actor.
 struct HTMLPageView: View {
     let source: String
     let fence: Bool
-    @Environment(\.wonderTheme) private var theme
-    @Environment(\.wonderTypography) private var typography
-    @State private var prepared: HTMLVisualCache.Prepared?
+    @State private var prepared: HTMLPageCache.Prepared?
     @State private var finished = false
 
     var body: some View {
         Group {
             if let prepared {
-                if prepared.rendersHTML {
-                    HTMLArtifactView(html: prepared.html)
-                        .padding(.horizontal, 16)
-                } else if prepared.page.isEmpty {
-                    ContentUnavailableView("Nothing to show here", systemImage: "doc.richtext",
-                        description: Text("This page has no text, tables or charts Cupola can show."))
-                } else {
-                    ScrollView {
-                        HTMLVisualPageView(page: prepared.page, theme: theme.nativeUI, fonts: typography.nativeUI,
-                                           drawing: { AnyView(HTMLDrawingView(drawing: $0)) }) { text in
-                            AgentMessageText(text: text)
-                        }
-                        .frame(maxWidth: 760, alignment: .leading)
-                        .padding()
-                        .frame(maxWidth: .infinity)
-                    }
-                }
+                HTMLArtifactView(html: prepared.html)
+                    .padding(.horizontal, 16)
             } else if finished {
                 ContentUnavailableView("Page not ready", systemImage: "doc.richtext",
                     description: Text("The page is still being written. Open it again when the reply finishes."))
@@ -665,9 +583,9 @@ struct HTMLPageView: View {
             }
         }
         .frame(maxHeight: .infinity)
-        .task(id: NativeReplyRevision(source)) {
+        .task(id: source) {
             finished = false
-            let value = await HTMLVisualCache.shared.prepare(source, fence: fence)
+            let value = await HTMLPageCache.shared.prepare(source, fence: fence)
             guard !Task.isCancelled else { return }
             prepared = value
             finished = true
@@ -901,7 +819,7 @@ struct AgentMessageText: View {
                 case .code(let language, let code):
                     CodeBlockView(code: code, language: language)
                 case .table(let table):
-                    NativeTableView(table: table, theme: theme.nativeUI, font: typography.font(.subheadline))
+                    NativeTableView(table: table, theme: theme.table, font: typography.font(.subheadline))
                 case .rule:
                     Divider()
                 }

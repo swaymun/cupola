@@ -8,7 +8,9 @@ wait --id open-sidebar --timeout 30
 sidebar open
 wait --id sidebar-settings --timeout 10
 tap --id sidebar-settings
-# Signed out there is no Notifications row: the Apple sign-in sits in Settings itself.
+# This iPhone › Notifications. Signed out there is no Notifications switch: the Apple sign-in sits on the page itself.
+wait --id settings-notifications-row --contains "Off" --timeout 10
+tap --id settings-notifications-row
 wait --id settings-notifications --gone --timeout 2
 wait --id account-consent --contains "notifications and Live Activities" --timeout 10
 wait --id account-privacy --timeout 2
@@ -37,6 +39,7 @@ launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-un
 wait --id open-sidebar --timeout 30
 sidebar open
 tap --id sidebar-settings
+tap --id settings-notifications-row
 wait --id settings-notifications --timeout 10
 wait --id settings-notifications --timeout 5
 wait --id settings-live-activities --timeout 5
@@ -47,6 +50,7 @@ launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-un
 wait --id open-sidebar --timeout 30
 sidebar open
 tap --id sidebar-settings
+tap --id settings-notifications-row
 wait --id settings-notifications --timeout 10
 wait --id settings-live-activities --timeout 5
 shot live-activities-on
@@ -56,6 +60,7 @@ launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-un
 wait --id open-sidebar --timeout 30
 sidebar open
 tap --id sidebar-settings
+tap --id settings-notifications-row
 wait --id settings-notifications --timeout 10
 wait --id settings-live-activities --timeout 5
 shot live-activities-off
@@ -63,6 +68,7 @@ launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-un
 wait --id open-sidebar --timeout 30
 sidebar open
 tap --id sidebar-settings
+tap --id settings-notifications-row
 wait --id settings-notifications --timeout 10
 wait --id notifications-settings --timeout 5
 wait --id settings-live-activities --timeout 5

@@ -1,0 +1,30 @@
+{
+  "group": "secrets-store",
+  "ported": true,
+  "owns": "where the host keeps credentials: the login Keychain on macOS (one item per data home), an owner-only 0600 file elsewhere",
+  "rpcMethods": [],
+  "httpRoutes": [],
+  "rust": [
+    {
+      "path": "crates/wonderd/src/data_home.rs",
+      "note": "keychain_account and the data home",
+      "count": 374
+    },
+    {
+      "path": "crates/wonderd/src/voice.rs",
+      "lines": "55-194",
+      "note": "VoiceKeyStore: Keychain, 0600 file and memory stores",
+      "count": 140
+    },
+    {
+      "path": "crates/wonderd/src/t3_code.rs",
+      "lines": "153-257",
+      "note": "GrantStore: Keychain, 0600 file and memory stores",
+      "count": 105
+    }
+  ],
+  "rustLines": 619,
+  "oracle": "tests/oracle/secrets-store",
+  "existingOracles": [],
+  "docs": []
+}

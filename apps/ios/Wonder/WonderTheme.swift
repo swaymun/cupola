@@ -14,9 +14,8 @@ struct WonderTheme: Equatable {
     let isDark: Bool
     let palette: ThemePalette
 
-    /// The tokens native reply components and converted pages draw with,
-    /// prepared once per theme (status colours are contrast-checked there).
-    let nativeUI: NativeUITheme
+    /// The tokens Markdown tables draw with, prepared once per theme.
+    let table: NativeTableTheme
 
     init(spec: WonderThemeSpec, systemIsDark: Bool) {
         self.spec = spec
@@ -24,15 +23,10 @@ struct WonderTheme: Equatable {
         self.palette = palette
         isDark = spec.forcedDark ?? systemIsDark
         let isDefault = spec.id == WonderThemeCatalog.defaultID
-        nativeUI = NativeUITheme(
+        table = NativeTableTheme(
             surface: isDefault ? Color(uiColor: .tertiarySystemBackground) : Color(hex: palette.agentBubble),
-            background: isDefault ? Color(uiColor: .systemBackground) : Color(hex: palette.background),
             separator: isDefault ? Color(uiColor: .separator) : Color(hex: palette.separator),
-            secondaryText: isDefault ? Color.secondary : Color(hex: palette.secondaryText),
-            accent: Color(hex: palette.accent),
-            success: Color(hex: palette.status(.success)), warning: Color(hex: palette.status(.warning)),
-            error: Color(hex: palette.status(.error)), info: Color(hex: palette.status(.info)),
-            series: palette.series.map { Color(hex: $0) })
+            secondaryText: isDefault ? Color.secondary : Color(hex: palette.secondaryText))
     }
 
     static func resolve(id: String?, systemIsDark: Bool) -> WonderTheme {
@@ -98,6 +92,21 @@ extension EnvironmentValues {
     var wonderTheme: WonderTheme {
         get { self[WonderThemeKey.self] }
         set { self[WonderThemeKey.self] = newValue }
+    }
+}
+
+/// The conversation header's round glass button (Chats, the context ring) where the
+/// system does not draw one: the Duo's vertical bar hides its shared glass so each item
+/// draws its own. Matches the horizontal bar's: a 44 pt circle of interactive glass.
+struct HeaderGlassButton: ViewModifier {
+    @Environment(\.wonderTheme) private var theme
+    func body(content: Content) -> some View {
+        content
+            .font(.system(size: 20, weight: .medium))
+            .foregroundStyle(theme.text)
+            .frame(width: 44, height: 44)
+            .glassEffect(.regular.interactive(), in: .circle)
+            .contentShape(Circle())
     }
 }
 
@@ -320,7 +329,7 @@ struct SheetSearch {
     var identifier: String
 }
 
-private struct SheetSearchField: View {
+struct SheetSearchField: View {
     @Environment(\.wonderTheme) private var theme
     let search: SheetSearch
     var body: some View {
@@ -447,33 +456,27 @@ extension View {
     func sendCircle(responds: Bool) -> some View { modifier(SendCircleStyle(responds: responds)) }
 }
 
-/// Fade scrolled content below the floating title and above the composer with
-/// one mask, leaving layout, the backdrop and overlaid controls untouched.
-/// The top is clear at the boundary so a clipped action row cannot peek out.
+/// Fade scrolled content above the composer with one mask, leaving layout,
+/// the backdrop and overlaid controls untouched. The top has no fade: the
+/// title pill floats over fully visible messages.
 struct TimelineScrollEdgeFade: ViewModifier {
     /// Height of the fade at the bottom edge: longer while the scroll-to-bottom
     /// strip is open, so a cut through a bubble reads as a fade, not a glitch.
     var bottomFade: CGFloat = 14
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @State private var contentAbove = false
 
     func body(content: Content) -> some View {
         content
-        // Publish only this threshold, never a per-pixel offset to the chat.
-        .onScrollGeometryChange(for: Bool.self) { geometry in
-            geometry.contentOffset.y + geometry.contentInsets.top > 1
-        } action: { _, above in contentAbove = above }
-        // Always masked, so scrolling and accessibility changes preserve identity.
+        // Always masked, so accessibility changes preserve identity. The list
+        // scrolls on under the navigation bar's safe area; the mask reaches
+        // into it too, or it would clip rows there in a hard band.
         .mask {
             VStack(spacing: 0) {
-                LinearGradient(stops: [.init(color: .clear, location: 0.55),
-                                       .init(color: .black, location: 1)],
-                               startPoint: .top, endPoint: .bottom)
-                    .frame(height: contentAbove && !reduceTransparency ? 48 : 0)
                 Rectangle()
                 LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
                     .frame(height: reduceTransparency ? 0 : bottomFade)
             }
+            .ignoresSafeArea(.container, edges: .top)
         }
     }
 }

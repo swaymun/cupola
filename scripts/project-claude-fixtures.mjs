@@ -1,9 +1,8 @@
 #!/usr/bin/env node
 // Offline only: project generated SDK blocks through the real presentation owner.
-// Importing these modules does not create a runtime, session store or SDK client.
+// Importing this module does not create a runtime, session store or SDK client.
 import { readFileSync } from 'node:fs';
 import { TurnProjection } from '../services/claude-runtime/projection.mjs';
-import { Sessions } from '../services/claude-runtime/sessions.mjs';
 
 const input = JSON.parse(readFileSync(0, 'utf8'));
 if (!Array.isArray(input.turns) || input.turns.length > 1000) throw new Error('Fixture input bound exceeded');
@@ -19,7 +18,7 @@ for (const [turnIndex, spec] of input.turns.entries()) {
     const timing = input.timing[item.id];
     sourceAt += timing.gapMs; atMs = sourceAt;
     if (item.type === 'userMessage') {
-      // User inputs are normally admitted by Sessions.accept; the fixture is inert.
+      // The fixture is inert: no input is admitted or sent.
       const user = projection.startItem({ ...item, status: 'inProgress' });
       projection.finishItem(user);
     } else if (item.type === 'agentMessage') {
@@ -66,7 +65,10 @@ for (const [turnIndex, spec] of input.turns.entries()) {
   turns.push(projection.result);
 }
 const session = { id: threadId, sdkSessionId: 'fixture-session', options: { cwd: '/fixture/todo' }, createdAt: input.epoch, updatedAt: input.epoch + Math.floor(atMs / 1000), turns };
-// describe is a pure projection; no Sessions constructor or writes are invoked.
-const thread = Sessions.prototype.describe.call(null, session, true);
+// The thread shape a Claude thread/read returns for a top-level conversation.
+const thread = { id: session.id, sessionId: session.sdkSessionId, agentFamily: 'claude', cwd: session.options.cwd,
+  createdAt: session.createdAt, updatedAt: session.updatedAt,
+  status: { type: session.turns.at(-1)?.status === 'inProgress' ? 'active' : 'idle', activeFlags: [] },
+  canAcceptDirectInput: true, modelProvider: 'anthropic', source: 'sdk', turns: session.turns };
 replay.sort((a, b) => a.atMs - b.atMs);
 process.stdout.write(JSON.stringify({ threadRead: { thread }, replay }));

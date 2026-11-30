@@ -1,0 +1,26 @@
+Reason: W18-FIX-RELAY-RESUME (lead 2026-11-27, after the owner found Reach from anywhere off since 11-23): relay off keeps the address and stops the tunnel, so it no longer asks the service to release it (no 503); relay on restarts a relay that has a label (starting, not waiting for a phone); a grant that replaces a running supervisor answers starting.
+@@ record 48 differs: http PUT /api/v1/relay/settings [relay]
++  responseBody.json.allowed: false
++  responseBody.json.detail: null
++  responseBody.json.enabled: false
++  responseBody.json.origin: null
++  responseBody.json.state: "off"
+-  responseBody.text: "The relay is off on this computer. Cupola's relay service could not be reached to release its address; it is removed after 10 minutes unused."
+-  responseHeaders.content-type: "text/plain; charset=utf-8"
++  responseHeaders.content-type: "application/json"
+-  status: 503
++  status: 200
+@@ record 54 differs: result c2 relay.set [relay]
+-  result.detail: "Turn on Reach from anywhere on your iPhone to finish."
++  result.detail: null
+-  result.enabled: false
++  result.enabled: true
+-  result.state: "off"
++  result.state: "starting"
+@@ record 57 differs: result c1 relay.enable [relay]
+-  result.detail: "Turn on Reach from anywhere on your iPhone to finish."
++  result.detail: null
+-  result.enabled: false
++  result.enabled: true
+-  result.state: "off"
++  result.state: "starting"

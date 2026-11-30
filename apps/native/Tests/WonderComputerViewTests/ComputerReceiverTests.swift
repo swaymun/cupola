@@ -351,13 +351,19 @@ final class ComputerReceiverTests: XCTestCase {
 
     func testDeadPeerStopsReconnectingAndKeepsFrameForTryAgain() async throws {
         let live = response(peerRevision: "peer-1", state: "live")
+        // The 100 ms deadline runs whenever the view is connecting, so a first poll slower than
+        // that (a loaded machine) used to fail the view before it was live. No deadline runs while
+        // the computer waits for a source: the peer connects there, then the computer goes live.
+        let waiting = response(peerRevision: "peer-1", state: "awaitingSource")
         for hostReconnects in [false, true] {
-            let transport = FakeTransport(responses: [.success(live)], fallback: live)
+            let transport = FakeTransport(responses: [], fallback: waiting)
             let peer = FakePeer()
             let receiver = ComputerReceiver(peerFactory: FakePeerFactory(peer: peer), reconnectTimeout: .milliseconds(100))
             receiver.start(session: session, transport: transport)
+            try await waitUntil { receiver.currentState == .awaitingSource }
             peer.emitVideoTrack()
             peer.emit(.connected)
+            await transport.replaceFallback(live)
             try await waitUntil { receiver.currentState == .live }
             if hostReconnects {
                 await transport.replaceFallback(response(peerRevision: "peer-1", state: "reconnecting"))
@@ -390,11 +396,85 @@ final class ComputerReceiverTests: XCTestCase {
         XCTAssertFalse(recovery.receive(.live))
         XCTAssertEqual(recovery.phase, .paused)
         XCTAssertTrue(recovery.receive(.resume))
+        // A view that never showed a picture reopens once on its own, then asks.
+        XCTAssertTrue(recovery.receive(.failed, beforeFirstFrame: true))
+        XCTAssertFalse(recovery.receive(.failed, beforeFirstFrame: true))
+        XCTAssertEqual(recovery.phase, .needsRetry)
+        XCTAssertTrue(recovery.receive(.tryAgain))
         XCTAssertFalse(recovery.receive(.close))
         for event in [ComputerReconnect.Event.live, .resume, .failed, .tryAgain, .interrupted] {
             XCTAssertFalse(recovery.receive(event))
             XCTAssertEqual(recovery.phase, .closed)
         }
+    }
+
+    func testPreparingAndConnectingEachHaveTheirOwnDeadline() async throws {
+        // The shipped waits: the computer's 20 s capture start fits in preparing; connecting keeps 12 s.
+        let shipped = ComputerConnectDeadline()
+        XCTAssertEqual(shipped.timeout(for: .preparing), .seconds(25))
+        XCTAssertEqual(shipped.timeout(for: .connecting), .seconds(12))
+        // Only the step forward starts the wait over, so a view cannot wait forever by falling back.
+        XCTAssertTrue(ComputerConnectDeadline.restarts(from: nil, to: .preparing))
+        XCTAssertTrue(ComputerConnectDeadline.restarts(from: nil, to: .connecting))
+        XCTAssertTrue(ComputerConnectDeadline.restarts(from: .preparing, to: .connecting))
+        XCTAssertFalse(ComputerConnectDeadline.restarts(from: .connecting, to: .preparing))
+        XCTAssertFalse(ComputerConnectDeadline.restarts(from: .preparing, to: .preparing))
+        XCTAssertFalse(ComputerConnectDeadline.restarts(from: .connecting, to: .connecting))
+
+        let preparing = response(peerRevision: "peer-1", state: "preparing")
+        let connecting = response(peerRevision: "peer-1", state: "connecting")
+        func failed(_ receiver: ComputerReceiver) -> Bool { if case .failed = receiver.currentState { return true }; return false }
+
+        // A slow capture start outlasts the connect wait without failing (before the split, the one
+        // 100 ms wait began here and failed the view while the computer was still preparing).
+        let slowStart = FakeTransport(responses: [], fallback: preparing)
+        let patient = ComputerReceiver(peerFactory: FakePeerFactory(peer: FakePeer()),
+                                       reconnectTimeout: .milliseconds(100), preparingTimeout: .seconds(120))
+        patient.start(session: session, transport: slowStart)
+        // Polls are 100 ms apart while opening: eight of them are several connect waits.
+        try await waitUntil(timeout: 30) { await slowStart.pollRequests.count >= 8 }
+        XCTAssertEqual(patient.currentState, .preparing)
+        // Then the connection gets the connect wait, counted from when connecting began.
+        await slowStart.replaceFallback(connecting)
+        try await waitUntil(timeout: 30) { failed(patient) }
+        XCTAssertTrue(patient.canResumeAutomatically)
+        patient.close()
+
+        // Preparing has its own limit: it ends a computer that never starts capturing.
+        let neverStarts = FakeTransport(responses: [], fallback: preparing)
+        let bounded = ComputerReceiver(peerFactory: FakePeerFactory(peer: FakePeer()),
+                                       reconnectTimeout: .seconds(120), preparingTimeout: .milliseconds(100))
+        bounded.start(session: session, transport: neverStarts)
+        try await waitUntil(timeout: 30) { failed(bounded) }
+        XCTAssertTrue(bounded.canResumeAutomatically)
+        bounded.close()
+    }
+
+    func testIceServersFromTheComputerAreUsedNotRefused() async throws {
+        // The view used to fail with "requires a direct local connection" when the computer named any server.
+        let servers: [[String: Any]] = [["urls": ["stun:stun.example.test:3478"]],
+                                        ["urls": ["turn:turn.example.test:3478"], "username": "u", "credential": "c"]]
+        let offered = response(peerRevision: "peer-1", offer: offer, state: "offerReady", iceServers: servers)
+        let transport = FakeTransport(responses: [], fallback: offered)
+        let peer = FakePeer()
+        let receiver = ComputerReceiver(peerFactory: FakePeerFactory(peer: peer))
+        receiver.start(session: session, transport: transport)
+        try await waitUntil { await transport.answerRequests.count == 1 }
+        XCTAssertEqual(peer.iceServers.count, 1, "applied once, not on every poll")
+        XCTAssertEqual(peer.iceServers.first?.map(\.urls), [["stun:stun.example.test:3478"], ["turn:turn.example.test:3478"]])
+        XCTAssertEqual(peer.iceServers.first?.last?.credential, "c")
+        XCTAssertTrue(peer.iceServersBeforeOffer)
+        if case .failed(let reason) = receiver.currentState { XCTFail(reason) }
+        receiver.close()
+
+        // No servers stays the local network default: nothing is configured.
+        let local = FakeTransport(responses: [], fallback: response(peerRevision: "peer-1", offer: offer, state: "offerReady"))
+        let localPeer = FakePeer()
+        let localReceiver = ComputerReceiver(peerFactory: FakePeerFactory(peer: localPeer))
+        localReceiver.start(session: session, transport: local)
+        try await waitUntil { await local.answerRequests.count == 1 }
+        XCTAssertTrue(localPeer.iceServers.isEmpty)
+        localReceiver.close()
     }
 
     func testConnectedTrackWithoutAFrameTimesOutInsteadOfClaimingLive() async throws {
@@ -533,7 +613,8 @@ final class ComputerReceiverTests: XCTestCase {
                           candidates: [ComputerSignalingCandidate] = [],
                           offer: ComputerSignalingDescription? = nil,
                           state: String = "connecting", captureState: String = "ready",
-                          failureReason: String? = nil, textInputFocused: Bool? = nil) -> ComputerSignalingResponse {
+                          failureReason: String? = nil, textInputFocused: Bool? = nil,
+                          iceServers: [[String: Any]] = []) -> ComputerSignalingResponse {
         var object: [String: Any] = [
             "sessionId": sessionID,
             "generation": generation,
@@ -550,7 +631,7 @@ final class ComputerReceiverTests: XCTestCase {
             "cursor": 0,
             "nextCursor": nextCursor,
             "failureReason": failureReason ?? NSNull(),
-            "iceServers": [],
+            "iceServers": iceServers,
         ]
         if let textInputFocused { object["textInputFocused"] = textInputFocused }
         object["peerRevision"] = peerRevision ?? NSNull()
@@ -670,6 +751,14 @@ private final class FakePeer: ComputerPeer, @unchecked Sendable {
 
     func addRemoteCandidate(_ candidate: ComputerSignalingCandidate) {
         addedSequences.append(candidate.sequence)
+    }
+
+    private(set) var iceServers: [[ComputerIceServer]] = []
+    /// Recorded with whether the offer was already accepted: servers set after it would not be used.
+    private(set) var iceServersBeforeOffer = true
+    func useIceServers(_ servers: [ComputerIceServer]) {
+        iceServers.append(servers)
+        if remoteOfferAccepted { iceServersBeforeOffer = false }
     }
 
     func attach(renderer: RTCVideoRenderer) { frameRenderer = renderer }

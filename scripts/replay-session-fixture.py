@@ -197,7 +197,7 @@ class ReplayHost:
                 'backwardsCursor': token(indexes[0], 'asc' if direction == 'desc' else 'desc', scope[0] == 'turns') if indexes else None}
 
     def claude_page(self, rows, p):
-        # Mirror bridge.mjs page: Claude invalidates a cursor when the native
+        # Claude paging: Claude invalidates a cursor when the native
         # transcript changes and does not offer Codex reverse/item anchors.
         fingerprint = hashlib.sha256(json.dumps(rows, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest()[:16]
         cursor = p.get('cursor') or fingerprint + ':0'

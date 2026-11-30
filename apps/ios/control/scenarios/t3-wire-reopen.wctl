@@ -1,0 +1,26 @@
+# On a computer that serves T3, the chat open when the app quit comes back with its history after a relaunch, and opening it again keeps it; before FIX-DUO-REOPEN it stayed on "Loading chat…" because its open ran before the T3 client existed (`-diagnostics-t3-late-client` makes the client appear 2 s late, as on a real computer). Scripted T3 server only, no model
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats,running-turn --arg=-diagnostics-durable-store --arg=-diagnostics-durable-store-reset
+assert --path t3wire.live --equals true --timeout 30
+open-thread thread:fixture:chat-1 --host diagnostic-host
+assert --path t3wire.open.thread:fixture:chat-1.status --equals '"live"' --timeout 15
+driver off
+wait --contains "Settings now group appearance and notifications." --timeout 15
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats,running-turn --arg=-diagnostics-durable-store --arg=-diagnostics-t3-late-client
+assert --path route --equals '"conversation"' --timeout 20
+assert --path thread.id --equals '"thread:fixture:chat-1"' --timeout 20
+assert --path t3wire.open.thread:fixture:chat-1.status --equals '"live"' --timeout 20
+assert --path t3wire.open.thread:fixture:chat-1.turns --equals 1
+driver off
+wait --contains "Settings now group appearance and notifications." --timeout 15
+shot t3-wire-reopen-restored
+# Opening it again (as from Chats; the sidebar's expansion is per simulator) keeps it.
+driver on
+open-thread thread:fixture:chat-1 --host diagnostic-host
+driver off
+wait --contains "Settings now group appearance and notifications." --timeout 15
+driver on
+assert --path t3wire.open.thread:fixture:chat-1.status --equals '"live"' --timeout 10
+driver off
+shot t3-wire-reopen-tapped

@@ -4,15 +4,17 @@ import UIKit
 import CryptoKit
 import UniformTypeIdentifiers
 import WonderPairing
+import os
 
 /// Hosts the share extension's sheet inside Diagnostics builds, so scenarios can
 /// drive it without Photos or Safari. `-diagnostics-share-sheet` opens it with
 /// any of `-diagnostics-share-text`, `-diagnostics-share-url` and
-/// `-diagnostics-share-image` as the shared items, against a synthetic Mac.
-/// `-diagnostics-share-upload-fails` refuses the first upload so the retry path
-/// can be checked; each upload takes three seconds, and the retry holds until signalled.
+/// `-diagnostics-share-image` as the shared items, against a synthetic
+/// computer whose T3 is the scripted server (`studio`, `laptop`).
+/// `-diagnostics-share-upload-fails` finds T3 not answering the first upload so
+/// the retry path can be checked; the retry holds until signalled.
 /// `-diagnostics-share-recovery` starts with an earlier share left unconfirmed.
-/// `-diagnostics-share-expect-choice` creates a new thread only for Claude Sonnet.
+/// Once the sheet finishes, `share-fixture-result` lists what T3 received.
 enum DiagnosticShareFixture {
     static var requested: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-share-sheet") }
     static func has(_ flag: String) -> Bool { ProcessInfo.processInfo.arguments.contains(flag) }
@@ -95,35 +97,112 @@ enum DiagnosticShareFixture {
         let journal = ShareJournal(directory: FileManager.default.temporaryDirectory
             .appendingPathComponent("share-fixture-" + UUID().uuidString, isDirectory: true))
         if has("-diagnostics-share-recovery") {
-            let item = PendingShare(host: hostID, deviceID: "share-fixture-device", target: "thread:codex:share",
-                destination: .existing(targetID: "thread:codex:share", projectID: "p-wonder", reference: "codex:share",
-                                       conversationID: "c-share", attach: false),
-                body: "Earlier share: the upload limit notes.", files: [], title: "Polish the share sheet")
+            let chat = T3FixtureRecipe.IDs.finishedChats[0]
+            let item = PendingShare(host: hostID, deviceID: "share-fixture-device", target: "thread:claude:" + chat,
+                destination: .existing(targetID: "thread:claude:" + chat, projectID: T3FixtureRecipe.IDs.cupolaProject,
+                                       reference: "claude:" + chat, conversationID: chat, attach: false),
+                body: "Earlier share: the upload limit notes.", files: [], title: "Tidy the settings screen")
             try? journal.begin(item, files: [])
         }
         return journal
     }
 
-    static func api() -> PairingAPI {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [DiagnosticVideoUploadProtocol.self, DiagnosticShareURLProtocol.self]
-        return PairingAPI(configuration: configuration)
+    /// The synthetic computers' T3: a scripted T3 server per computer (the
+    /// studio has the fixture's Projects and chats, one of them replying now,
+    /// and its agents; the laptop has the Projects only), reached as the
+    /// extension reaches a real one through `ShareT3Link`, with the scripted
+    /// computer's upload checks (size, SHA-256, the format the type promises).
+    @MainActor static let studio = Computer(recipe: "projects,chats,running-turn,providers")
+    @MainActor static let laptop = Computer(recipe: "projects,providers")
+
+    @MainActor final class Computer {
+        let server: T3ScriptedServer
+        private let pipe = T3ScriptedPipe()
+        init(recipe names: String) {
+            server = T3ScriptedServer(recipe: T3FixtureRecipe(names: names)!)
+            let server = server, pipe = pipe
+            Task { await server.serve(pipe) }
+        }
+        var link: ShareT3Link { ShareT3Link(rpc: T3RPC(pipe: pipe), upload: DiagnosticShareFixture.upload) }
+    }
+
+    static let openT3: ShareT3Link.Open = { connection in
+        await MainActor.run { connection.credential.hostInstallationId == hostID ? studio.link : laptop.link }
+    }
+
+    private static let attempts = OSAllocatedUnfairLock(initialState: 0)
+    /// One chunk to the scripted computer. `-diagnostics-share-upload-fails`:
+    /// the first upload finds T3 not answering, and the retry's first chunk
+    /// holds until `wonderctl signal share-upload`, so its progress is asserted
+    /// however slowly the tap lands. `-diagnostics-share-large-video`: uploads
+    /// hold past 1 MB until `signal video-upload` (Cancel ends one there);
+    /// `-diagnostics-share-video-with-image`: the movie's one chunk holds until it.
+    static let upload: ShareT3Link.Upload = { path, chunk, offset, total, sha256, contentType in
+        let attempt = offset == 0 ? attempts.withLock { $0 += 1; return $0 } : attempts.withLock { $0 }
+        if has("-diagnostics-share-upload-fails"), offset == 0 {
+            if attempt == 1 { return T3Upload.Answer(status: 503, errorCode: "t3_unavailable") }
+            try await hold("share-upload")
+        }
+        if has("-diagnostics-share-large-video"), offset >= 1024 * 1024 { try await hold("video-upload") }
+        if has("-diagnostics-share-video-with-image"), offset == 0 { try await hold("video-upload") }
+        return T3ComposerRecipe.uploadAnswer(path: path, chunk: chunk, offset: offset, total: total, sha256: sha256, contentType: contentType)
+    }
+
+    private static func hold(_ signal: String) async throws {
+        while !DiagnosticSubagentFixture.signalled(signal) { try await Task.sleep(for: .milliseconds(100)) }
+    }
+
+    /// What the studio's T3 received, for `share-fixture-result` once the
+    /// sheet finished: each chat created (agent and model) and each message
+    /// (its chat, queued or not, and its attachments as T3 holds them).
+    @MainActor static func received() async -> String {
+        let server = studio.server
+        var lines: [String] = []
+        for case .threadCreate(let create) in await server.threadActions {
+            if case .string(let instance) = create.modelSelection.instanceId, case .string(let model) = create.modelSelection.model {
+                lines.append("Created \(instance) \(model)")
+            }
+        }
+        for message in await server.dispatched {
+            let queued: Bool
+            if case .queueAfterActive = message.dispatchMode { queued = true } else { queued = false }
+            let files = message.attachments.map { attachment -> String in
+                switch attachment {
+                case .image(let image): "\(image.name) \(image.mimeType) \(image.sizeBytes)"
+                case .file(let file): "\(file.name) \(file.mimeType) \(file.sizeBytes)"
+                default: "attachment"
+                }
+            }
+            lines.append((queued ? "Queued in " : "Sent to ") + message.threadId + (files.isEmpty ? "" : " with " + files.joined(separator: ", ")))
+        }
+        let uploads = T3ComposerRecipe.uploaded
+        if !uploads.isEmpty { lines.append("Uploads verified: \(uploads.count) of \(attempts.withLock { $0 }) started") }
+        return lines.isEmpty ? "Nothing received" : lines.joined(separator: "\n")
     }
 }
 
 struct DiagnosticShareFixtureView: View {
-    @StateObject private var model = ShareModel(api: DiagnosticShareFixture.api(), journal: DiagnosticShareFixture.journal(),
-                                                readConnections: { DiagnosticShareFixture.savedConnections },
-                                                finish: { _ in })
+    @StateObject private var model: ShareModel
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var presented = true
     @State private var finished: String?
 
+    init() {
+        let done = FixtureFinish()
+        _model = StateObject(wrappedValue: ShareModel(journal: DiagnosticShareFixture.journal(),
+                                                      readConnections: { DiagnosticShareFixture.savedConnections },
+                                                      openT3: DiagnosticShareFixture.openT3, finish: { done.sent($0) }))
+        _done = State(initialValue: done)
+    }
+    @State private var done: FixtureFinish
+
     var body: some View {
         VStack(spacing: 12) {
-            Text(finished ?? "Share fixture").font(.headline).accessibilityIdentifier("share-fixture-result")
+            Text(finished ?? "Share fixture").font(.headline).multilineTextAlignment(.center)
+                .accessibilityIdentifier("share-fixture-result")
             Button("Share again") { presented = true }.accessibilityIdentifier("share-fixture-reopen")
         }
+        .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .sheet(isPresented: $presented) {
             ShareView(model: model, themeID: ProcessInfo.processInfo.diagnosticThemeOverride ?? UserDefaults.standard.string(forKey: WonderTheme.storageKey))
@@ -133,132 +212,25 @@ struct DiagnosticShareFixtureView: View {
                 }
         }
         .task { model.start(providers: DiagnosticShareFixture.providers()) }
+        .task {
+            // The extension closes when the share finished; the fixture shows what T3 received.
+            for await sent in done.events where sent {
+                // The sheet stays a while on Sent or Queued, so a scenario on a slow
+                // simulator sees it before the sheet closes on what T3 received.
+                try? await Task.sleep(for: .seconds(12))
+                presented = false
+                finished = await DiagnosticShareFixture.received()
+            }
+        }
     }
 }
 
-private final class DiagnosticShareURLProtocol: URLProtocol, @unchecked Sendable {
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var uploads = 0
-
-    override class func canInit(with request: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func stopLoading() {}
-
-    override func startLoading() {
-        let method = request.httpMethod ?? "GET"
-        let path = request.url.map { $0.path + ($0.query.map { "?" + $0 } ?? "") } ?? ""
-        var body = request.httpBody
-        if body == nil, let stream = request.httpBodyStream {
-            stream.open(); defer { stream.close() }
-            var data = Data(); var buffer = [UInt8](repeating: 0, count: 65536)
-            while stream.hasBytesAvailable { let count = stream.read(&buffer, maxLength: buffer.count); if count <= 0 { break }; data.append(buffer, count: count) }
-            body = data
-        }
-        let laptop = request.url?.host == "share-laptop.invalid"
-        let sent = body
-        let upload = method == "POST" && path.hasSuffix("/files")
-        // The retried upload holds until `wonderctl signal share-upload`, so its progress
-        // is asserted however slowly the tap lands (a 3 s timer lost it on the iPad).
-        if upload && DiagnosticShareFixture.has("-diagnostics-share-upload-fails") && Self.lock.withLock({ Self.uploads }) >= 1 {
-            DiagnosticSubagentFixture.afterSignal("share-upload") { [self] in respond(method: method, path: path, body: sent, laptop: laptop) }
-            return
-        }
-        let delay: Double = upload ? 3 : method == "POST" ? 0.4 : 0.15
-        DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [self] in
-            respond(method: method, path: path, body: sent, laptop: laptop)
-        }
-    }
-
-    private func finish(_ status: Int, _ value: Any) {
-        let data = (try? JSONSerialization.data(withJSONObject: value)) ?? Data("{}".utf8)
-        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
-                                       headerFields: ["Content-Type": "application/json"])!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: data)
-        client?.urlProtocolDidFinishLoading(self)
-    }
-
-    private static let now = Int(Date().timeIntervalSince1970)
-    private static func thread(_ reference: String, _ conversation: String?, _ title: String, _ family: String,
-                               ago: Int, working: Bool = false, pinned: Bool = false) -> [String: Any] {
-        ["reference": reference, "conversationId": conversation ?? NSNull(), "title": title, "family": family,
-         "updatedAt": now - ago, "isPinned": pinned, "hasUnread": false, "isWorking": working]
-    }
-    private static func project(_ id: String, _ name: String, family: String) -> [String: Any] {
-        ["id": id, "name": name, "isIncluded": true, "isPinned": false, "rootsRevision": 3, "lastFamily": family,
-         "folders": [["id": id + "-folder", "path": "/Users/fixture/" + name, "name": name, "isPrimary": true, "isAvailable": true]],
-         "createdAt": "2026-01-01T00:00:00Z"]
-    }
-    nonisolated(unsafe) private static let threads: [String: [[String: Any]]] = [
-        "p-wonder": [thread("codex:share", "c-share", "Polish the share sheet", "codex", ago: 120, working: true),
-                     thread("claude:notes", "c-notes", "Release notes for 2.4", "claude", ago: 3_600, pinned: true),
-                     thread("codex:pairing", nil, "Fix pairing timeout", "codex", ago: 90_000)],
-        "p-site": [thread("claude:landing", "c-landing", "Landing page copy", "claude", ago: 600),
-                   thread("codex:images", "c-images", "Compress hero images", "codex", ago: 7_200)],
-        "p-research": [thread("claude:papers", "c-papers", "Paper summaries", "claude", ago: 180_000)],
-    ]
-
-    private func respond(method: String, path: String, body: Data?, laptop: Bool) {
-        let fields = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-        let resource = path.split(separator: "?").first.map(String.init) ?? path
-        switch (method, resource) {
-        case ("GET", "/api/v1/projects"):
-            let projects = laptop ? [Self.project("p-laptop", "Notes", family: "claude")]
-                : [Self.project("p-wonder", "Wonder", family: "codex"), Self.project("p-site", "Website", family: "claude"),
-                   Self.project("p-research", "Research", family: "claude")]
-            finish(200, ["projects": projects, "families": [AgentFamily.codex, .claude].map { ["family": $0.rawValue, "available": true, "capabilities": ProviderCapabilities.fixtureMacJSON($0)] },
-                         "modesVersion": 1, "pinned": laptop ? [] : [["projectId": "p-wonder", "thread": Self.threads["p-wonder"]![1]]]])
-        case ("GET", let value) where value.hasPrefix("/api/v1/projects/") && value.hasSuffix("/threads"):
-            let id = value.split(separator: "/")[3]
-            let rows = laptop ? [Self.thread("claude:todo", "c-todo", "Weekend to-do", "claude", ago: 4_000)] : Self.threads[String(id)] ?? []
-            finish(200, ["threads": rows, "nextCursor": NSNull(), "partial": []])
-        case ("POST", let value) where value.hasSuffix("/threads/attach"):
-            // Attaching returns the requested thread with its conversation.
-            let reference = fields["reference"] as? String ?? ""
-            var row = Self.threads.values.flatMap { $0 }.first { $0["reference"] as? String == reference } ?? [:]
-            if row["conversationId"] is NSNull { row["conversationId"] = "c-" + reference.replacingOccurrences(of: ":", with: "-") }
-            finish(row.isEmpty ? 404 : 200, row)
-        case ("POST", let value) where value.hasPrefix("/api/v1/projects/") && value.hasSuffix("/threads"):
-            let family = fields["family"] as? String ?? "codex"
-            // The scenario picks Claude Sonnet (neither the Project's agent nor the
-            // default model); anything else is refused, so a dropped choice fails.
-            if DiagnosticShareFixture.has("-diagnostics-share-expect-choice"),
-               family != "claude" || fields["model"] as? String != "claude:sonnet" {
-                finish(422, ["error": "unexpected agent or model"]); return
-            }
-            finish(200, ["conversation": Self.thread("wonder:new", "c-new", "New thread", family, ago: 0), "receipt": NSNull()])
-        case ("GET", "/api/v1/agent-options"):
-            func model(_ id: String, _ name: String, _ family: String, isDefault: Bool) -> [String: Any] {
-                ["id": id, "displayName": name, "hidden": false, "agentFamily": family, "isDefault": isDefault,
-                 "reasoningEfforts": [["id": "medium", "label": "Medium"], ["id": "high", "label": "High"]], "defaultReasoningEffort": "high"]
-            }
-            finish(200, ["models": [model("gpt-5.5-codex", "GPT-5.5 Codex", "codex", isDefault: true), model("gpt-5.5-mini", "GPT-5.5 mini", "codex", isDefault: false),
-                                    model("claude:opus", "Claude Opus", "claude", isDefault: true), model("claude:sonnet", "Claude Sonnet", "claude", isDefault: false)],
-                         "timezone": "UTC", "allowedApprovalPolicies": []])
-        case ("POST", let value) where value.hasSuffix("/files"):
-            let attempt: Int = Self.lock.withLock { Self.uploads += 1; return Self.uploads }
-            if DiagnosticShareFixture.has("-diagnostics-share-upload-fails") && attempt == 1 { finish(503, [:]); return }
-            let data = Data(base64Encoded: fields["contentBase64"] as? String ?? "") ?? Data()
-            finish(200, ["id": "file-\(attempt)", "name": fields["name"] ?? "", "mimeType": fields["mimeType"] ?? "", "byteSize": data.count,
-                         "sha256": ConversationFile.digest(data), "state": "available", "updatedAt": "fixture"])
-        case ("POST", let value) where value.hasSuffix("/messages"):
-            let attachments = fields["attachmentIds"] as? [String] ?? []
-            if DiagnosticShareFixture.has("-diagnostics-share-video"),
-               !DiagnosticVideoUploadProtocol.completedShare(attachmentIDs: attachments) {
-                finish(422, ["error": "Expected the verified movie file as the message attachment"]); return
-            }
-            if DiagnosticShareFixture.has("-diagnostics-share-large-video"), !DiagnosticVideoUploadProtocol.verifiedShare(attachmentIDs: attachments) {
-                finish(422, ["error": "Expected cancelled upload and verified retry with a new identity"]); return
-            }
-            let conversation = value.split(separator: "/")[3]
-            let text = fields["body"] as? String ?? ""
-            finish(200, ["clientMessageId": fields["clientMessageId"] ?? "", "wonderMessageId": "m-\(UUID().uuidString.prefix(6))",
-                         "bodySha256": ConversationFile.digest(Data(text.utf8)), "conversationId": String(conversation),
-                         "deliveryState": "accepted", "queued": conversation == "c-share"])
-        default:
-            finish(404, [:])
-        }
-    }
+/// The sheet's finish, as a stream the fixture view reads.
+@MainActor private final class FixtureFinish {
+    let events: AsyncStream<Bool>
+    private let sink: AsyncStream<Bool>.Continuation
+    init() { (events, sink) = AsyncStream.makeStream() }
+    nonisolated func sent(_ value: Bool) { sink.yield(value) }
 }
 
 /// The real upload client talks to this isolated, signal-held HTTP peer. It

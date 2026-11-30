@@ -95,7 +95,7 @@ commands may have consumed the value. Deletion is irreversible.
 
 ## Evidence
 
-Owning checks are `cargo test -p wonderd secret --lib` (its delivery tests pin the 0700 root, per-run folder and 0600 file modes, the link and readable-folder refusals, and startup cleanup), the phone approval tests,
+Owning checks are the phone approval tests,
 `swift test --package-path apps/native --filter 'SecretsTests|AttentionTests'`,
 `vault-secrets.wctl`, the four-device preview recipe and the visual gate.
 The Rust fixture uses real fixture-service Keychain items and scans SQLite/WAL

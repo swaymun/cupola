@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import WonderPairing
 
@@ -147,6 +148,10 @@ struct UsageView: View {
             let models = connections.map { library.model(for: $0) }
             accounts.begin(models: models)
             await UsageAutoRefresh.run { force in await accounts.refresh(force: force) }
+        }
+        // T3 lists its providers after connecting; a read made before that has nothing to show, so read again when the list arrives or changes.
+        .onReceive(Publishers.MergeMany(connections.map { library.model(for: $0).projects.$t3Providers.dropFirst().map { _ in () } })) { _ in
+            Task { await accounts.refresh(force: false) }
         }
     }
 }
@@ -317,6 +322,9 @@ private struct ProviderUsageSection: View {
         }
         .task(id: model.assignmentScope) {
             await UsageAutoRefresh.run { force in await load(force: force) }
+        }
+        .onReceive(model.projects.$t3Providers.dropFirst()) { _ in
+            Task { await load(force: false) }
         }
         .onChange(of: model.accessEnded) { _, ended in
             if ended { failure = UsageFailure.accessEnded; retryable = false }

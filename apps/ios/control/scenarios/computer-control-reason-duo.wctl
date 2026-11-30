@@ -1,0 +1,22 @@
+# devices: duo
+# The Duo twin of computer-control-reason: folded (cover display) and unfolded, a live
+# computer view whose computer refuses input says why on screen with no tap.
+# Synthetic fixture; nothing reaches a computer.
+driver on
+hinge 0
+orient portrait
+launch --fixture computer-session-fixture --fixture computer-session-available-fixture --fixture computer-picture --fixture computer-control-unavailable
+driver off
+wait --id computer-session-more --timeout 30
+wait --id computer-session-view-only --contains "View only. On your Mac, allow Cupola in System Settings → Privacy & Security → Accessibility, then reopen this view." --timeout 15
+wait --id computer-session-control-active --gone --timeout 10
+shot computer-control-reason-duo-folded
+driver on
+hinge 180
+orient portrait
+launch --fixture computer-session-fixture --fixture computer-session-available-fixture --fixture computer-picture --fixture computer-control-unavailable
+driver off
+wait --id computer-session-more --timeout 30
+wait --id computer-session-view-only --contains "View only. On your Mac, allow Cupola in System Settings → Privacy & Security → Accessibility, then reopen this view." --timeout 15
+wait --id computer-session-control-active --gone --timeout 10
+shot computer-control-reason-duo-unfolded --display primary-1

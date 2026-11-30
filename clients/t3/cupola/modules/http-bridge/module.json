@@ -1,0 +1,40 @@
+{
+  "group": "http-bridge",
+  "ported": false,
+  "owns": "`http.request`: a paired device's own HTTP API calls carried inside the sealed channel",
+  "rpcMethods": [
+    "http.request"
+  ],
+  "httpRoutes": [],
+  "rust": [
+    {
+      "path": "crates/wonderd/src/rpc/server.rs",
+      "lines": "1219-1309",
+      "note": "dispatch_http",
+      "count": 91
+    },
+    {
+      "path": "crates/wonderd/src/rpc/mod.rs",
+      "lines": "925-950",
+      "note": "HttpRequestParams",
+      "count": 26
+    },
+    {
+      "path": "crates/wonderd/src/rpc/mod.rs",
+      "lines": "1082-1109",
+      "note": "sealed_http_path allowlist",
+      "count": 28
+    }
+  ],
+  "rustLines": 145,
+  "oracle": "tests/oracle/http-bridge",
+  "existingOracles": [
+    "tests/contracts/native/sealed-http-paths.json",
+    "clients/chrome/link",
+    "clients/chrome/tests/browser/e2e-host.spec.ts"
+  ],
+  "docs": [
+    "docs/protocol/RPC.md#browser-extension-clients",
+    "docs/protocol/RPC.md#methods"
+  ]
+}

@@ -23,30 +23,30 @@ ChatGPT desktop app is optional.
 Install with Homebrew (`brew install --cask swaymun/tap/cupola`), or follow the archive’s
 [INSTALL.txt](distribution/macos/INSTALL.txt): move `Cupola.app` to Applications
 and link `cupola` onto your PATH. Then run
-`cupola init`, `cupola service install` and `cupola doctor`. The service starts
+`cupola setup --autostart` and `cupola status --check`. The service starts
 the host now and at every login. Keep the Mac awake and online for the phone to
 connect. Conversations, pairing and settings live in `~/.cupola` and survive
 upgrades and reinstalls. An older `~/.wonder` folder is moved there the first
 time the new host starts.
 
 Updating depends on how you installed: Homebrew installs update with
-`brew upgrade --cask cupola` (then `cupola service restart`); installs from
+`brew upgrade --cask cupola` (then `cupola stop && cupola start`); installs from
 `install.sh` update with `cupola update`; a Mac zip install has no update feed,
-so download the new zip and replace Cupola.app, then `cupola service restart`.
+so download the new zip and replace Cupola.app, then `cupola stop && cupola start`.
 
 The app is signed and notarized. If macOS cannot verify it, get it again from
 where you were given it and report the problem; keep Gatekeeper on.
 
 ## Agents
 
-`cupola providers` shows each agent Cupola found and whether it is signed in.
-`cupola providers login codex|claude|opencode` runs that agent’s own sign-in in
-the terminal. Cupola never changes a sign-in on its own.
+Sign in with each agent’s own command (below). `cupola status` shows whether
+Cupola found an agent ready, and `cupola status --check` names a fix for each problem.
+Cupola never changes a sign-in on its own.
 
 ### Codex
 
 Install the Codex CLI (`npm install -g @openai/codex`, or Homebrew) or the
-ChatGPT desktop app, then run `cupola providers login codex`. When the ChatGPT
+ChatGPT desktop app, then run `codex login`. When the ChatGPT
 app is installed, Cupola runs the Codex inside it; otherwise it runs the `codex`
 on your PATH. The ChatGPT app is optional: it adds its own threads to follow on
 the phone and its own computer use.
@@ -58,8 +58,8 @@ message says; don’t bypass the check.
 
 ### Claude
 
-Run `cupola providers login claude` and finish Claude Code’s subscription
-sign-in in that terminal. Cupola includes the Claude Agent SDK and its Node
+Sign in with Claude Code’s own login (`claude`, then `/login`) and finish its
+subscription sign-in in that terminal. Cupola includes the Claude Agent SDK and its Node
 runtime: no separate Node or Chrome extension is required. Subscription sign-in
 is the default. You can instead use your own `ANTHROPIC_API_KEY` (or
 `ANTHROPIC_AUTH_TOKEN`) and `ANTHROPIC_BASE_URL`, from the service environment
@@ -78,8 +78,7 @@ working runtime.
 ### OpenCode — experimental
 
 Install and configure [OpenCode](https://opencode.ai/docs/) on the Mac. Cupola
-detects its CLI automatically; `cupola providers login opencode` opens its native
-sign-in. OpenCode owns its provider sign-ins, API keys and local models; Cupola’s
+detects its CLI automatically; `opencode auth login` is its native sign-in. OpenCode owns its provider sign-ins, API keys and local models; Cupola’s
 **Installed** status confirms the CLI, not access to every model. Cupola does not
 forward arbitrary environment variables used by `{env:NAME}` credentials, so keep
 credentials in OpenCode’s sign-in store or configuration file.
@@ -96,8 +95,7 @@ importing other OpenCode sessions, forking and reasoning effort are not offered.
 ### Cursor — experimental
 
 Install the Cursor CLI (the `agent` command) on the Mac with
-`curl https://cursor.com/install -fsS | bash`, then sign in with `agent login`
-(or `cupola providers login cursor`, which runs it). Cupola adds no Cursor
+`curl https://cursor.com/install -fsS | bash`, then sign in with `agent login`. Cupola adds no Cursor
 accounts. Cursor’s own configuration controls permissions. Cursor threads use
 Cupola’s thread tools and, when Cua Driver is set up, the Mac’s apps (computer
 use), as OpenCode threads do. They cannot be continued in Terminal from the
@@ -116,25 +114,22 @@ Computer view (watching and controlling the Mac’s screen from the phone) is of
 until you turn it on:
 
 ```sh
-cupola stop
-cupola init --computer
-cupola permissions grant
-cupola service restart
+cupola setup --computer
+cupola stop && cupola start
 ```
 
-Allow **Screen Recording**; control also needs **Accessibility** and an unlocked
-Mac. `cupola permissions status` checks without prompting. `cupola computer
-control off` lets the phone only watch; `on` allows Take control again.
+In System Settings → Privacy & Security, allow Cupola under **Screen Recording**;
+control also needs **Accessibility** and an unlocked Mac.
 
 Agents use the Mac’s apps (computer use) in one of two ways. Codex from the
 ChatGPT app uses ChatGPT’s own computer use. Codex CLI, Claude and OpenCode use
 [Cua Driver](https://cua.ai/docs/cua-driver/quickstart) when it is installed and
 **Control this computer** is on (phone: Settings → your computer → Connected
-apps). Run `cupola doctor` to check the driver. Cursor uses the same driver.
+apps). Run `cupola status --check` to check the driver. Cursor uses the same driver.
 
 Dictation uses Apple speech on the phone. Voice mode streams audio from the phone
-to OpenAI with an OpenAI key you set on the Mac (`cupola config set voice-key`, or
-**Settings → Voice → Add a key…** on the phone). With several Macs paired, Settings →
+to OpenAI with an OpenAI key you add on the phone (**Settings → Voice → Add a
+key…**); the key is kept on the Mac. With several Macs paired, Settings →
 Voice picks whose key voice uses; the key stays on that Mac. Transcripts are kept
 on that Mac as text when **Keep transcripts** is on.
 
@@ -159,8 +154,8 @@ Optional. Install [Tailscale](https://tailscale.com/download) on the Mac and the
 phone, sign both in to the same tailnet, and turn on MagicDNS and HTTPS
 certificates (if the tailnet belongs to an organization, its administrator may
 need to). Cupola notices Tailscale by itself; no new setup or pairing.
-`cupola routes` lists every way the phone can reach the Mac, and `cupola lan
-off` turns off same Wi-Fi connections.
+`cupola status` shows the address the phone uses, and `cupola setup --lan off` turns off
+same Wi-Fi connections.
 
 Cupola uses private [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve),
 never public Funnel. It reuses an existing Cupola Serve entry or takes port 8443,
@@ -178,10 +173,10 @@ leaves chat usable.
 
 | What you see | What to do |
 | --- | --- |
-| The phone can’t find the Mac | Same Wi-Fi on both (or Tailscale connected on both); Mac awake; `cupola status` shows the host running. Run `cupola doctor` and follow its fixes. If macOS asked about incoming connections, it must be **Allow**. |
-| An agent is missing, signed out or incompatible | Run `cupola providers`; install or sign in as in [Agents](#agents); then **Reconnect** on the phone. For a version mismatch, update that agent or Cupola as the message says. |
+| The phone can’t find the Mac | Same Wi-Fi on both (or Tailscale connected on both); Mac awake; `cupola status` shows the host running. Run `cupola status --check` and follow its fixes. If macOS asked about incoming connections, it must be **Allow**. |
+| An agent is missing, signed out or incompatible | Run `cupola status --check`; install or sign in as in [Agents](#agents); then **Reconnect** on the phone. For a version mismatch, update that agent or Cupola as the message says. |
 | Pairing code expired | Run `cupola pair` again. |
-| Screen is unavailable or control does nothing | `cupola permissions status`, then `cupola permissions grant`. Unlock the Mac. |
+| Screen is unavailable or control does nothing | In System Settings → Privacy & Security, allow Cupola under Screen Recording and Accessibility. Unlock the Mac. |
 | Tailscale is offline or HTTPS setup fails | Connect both devices to the same tailnet; turn on MagicDNS and HTTPS certificates. Don’t reset unrelated Serve entries. |
 | Notification permission denied | iPhone Settings → Notifications → Cupola, allow, then turn the Cupola switch on again. |
 
@@ -218,28 +213,23 @@ still runs on iOS.
 Use a dedicated non-root Linux account; install and sign in to providers on that
 machine. Do not copy another computer's Cupola data or provider credentials.
 
-The qualified development environment is Ubuntu 26.04 aarch64, Rust 1.94.0 and
-Node 22.22.1. The daemon and supervisor compile there, and synthetic providers
+The qualified environment is Ubuntu 26.04 aarch64. Synthetic providers
 exercise the normal pairing and Project APIs without model calls. An iPhone
 simulator also paired over private VM HTTPS, opened history and files, and used
-real Linux video and keyboard input. x86_64 binaries compile and start under
-QEMU, but complete x86_64 acceptance, live provider conversations and video
-across a tailnet remain unqualified. Linux cannot take over another app's running
+real Linux video and keyboard input. Complete x86_64 acceptance, live provider
+conversations and video across a tailnet remain unqualified. Linux cannot take over another app's running
 Claude process; finish that work in its own app before continuing in Cupola.
 
 ### Build and install
 
-From the repository root, with [Rust](https://rust-lang.org/tools/install/)
-1.94 or later and Node 22 or later installed:
+From a clean committed checkout on Debian or Ubuntu, build the release archive
+and run its installer ([what the archive holds and how it is checked](clients/t3/cupola/cli/PACKAGING.md)):
 
 ```sh
-sudo apt-get install build-essential pkg-config libheif-examples libheif-plugin-libde265
-cargo build --locked --release -p wonderd --features experimental-headless --bins
-mkdir -p "$HOME/.local/bin" "$HOME/.local/share/wonder/acp-runtime" "$HOME/.local/share/wonder/claude-runtime"
-install -m 755 target/release/wonderd target/release/cupola "$HOME/.local/bin/"
-cp services/acp-runtime/*.mjs services/acp-runtime/package.json "$HOME/.local/share/wonder/acp-runtime/"
-cp services/claude-runtime/*.mjs services/claude-runtime/package*.json "$HOME/.local/share/wonder/claude-runtime/"
-npm ci --prefix "$HOME/.local/share/wonder/claude-runtime" --ignore-scripts --omit=dev --no-audit --no-fund
+sudo apt-get install libheif-examples libheif-plugin-libde265
+scripts/release-t3-linux.sh 1.2.3 --arch x64
+tar -xzf .local/release/t3-linux-1.2.3/cupola-1.2.3-linux-x64.tar.gz -C /tmp
+/tmp/cupola-1.2.3-linux-x64/install.sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
@@ -253,9 +243,8 @@ Install the official Codex npm release matching `compatibility-manifest.json`
 (currently `@openai/codex@0.162.0-alpha.17.2`) and add its `bin` directory to PATH.
 `cupola` resolves npm's native aarch64/x86_64 binary and verifies the normal
 runtime contract; it does not bypass compatibility checks. Run `codex login
---device-auth` to sign in. For Claude, run
-`node "$HOME/.local/share/wonder/claude-runtime/manage.mjs" login` to use its
-subscription login, or configure an API key and endpoint as described below. For OpenCode, install and configure its native CLI
+--device-auth` to sign in. For Claude, sign in with Claude Code's own login,
+or configure an API key and endpoint as described below. For OpenCode, install and configure its native CLI
 using the [official setup](https://opencode.ai/docs/); the limitations in the
 OpenCode section above apply on Linux too.
 
@@ -270,12 +259,12 @@ the API expected by that CLI. This is configuration passthrough, not a claim
 that every CLIProxyAPI provider, authentication mode or proxy feature works.
 
 Background services do not inherit your whole terminal environment. Before
-`cupola service install`, set
+`cupola setup --autostart`, set
 `CUPOLA_PROVIDER_ENV` to a comma-separated list of variables to copy, for example:
 
 ```sh
 export CUPOLA_PROVIDER_ENV=ANTHROPIC_API_KEY,ANTHROPIC_BASE_URL,CLAUDE_CONFIG_DIR,OPENAI_BASE_URL,OPENAI_API_KEY,HTTPS_PROXY,NO_PROXY
-cupola service install
+cupola setup --autostart
 ```
 
 Set the named values in that same shell. Only selected names and the existing
@@ -323,73 +312,58 @@ shell and user-settings credentials. These checks do not establish real-provider
 billing, subscription refresh, a running Linux systemd service, or compatibility
 with a particular external pooling deployment.
 
-`cupola providers` reports local runtime discovery. A runtime being
+`cupola status` reports local runtime discovery. A runtime being
 installed does not prove its account or a model is available.
 
-`cupola doctor` checks the setup (initialized, wonderd beside `cupola`, host
+`cupola status --check` checks the setup (initialized, host
 running, Tailscale, computer-view tools, Cua Driver, providers) and names a fix for each
 problem; it exits 1 when a check failed. Every command accepts `--json` and then
-prints one JSON object (`pair` prints one per line); the shapes are documented in
-`crates/wonderd/src/headless/cli.rs`.
+prints one JSON object (`pair` prints one per line).
 
-Other commands: `cupola logs [--follow]` shows the background host's log;
-`cupola devices rename <id> <name>` names a phone in the list;
-`cupola devices revoke <id>` disconnects a phone and `cupola devices forget <id>`
-then removes it from the list. `cupola providers login <provider>` runs the provider's own sign-in in
-your terminal for this computer's own account (`codex login --device-auth`
+`cupola status --logs 50` adds the last lines of the background host's log, and
+`cupola status --json` lists the paired devices. Sign in to each provider with
+its own command for this computer's own account (`codex login --device-auth`
 prints a code to enter on OpenAI's page from any browser; Claude Code runs its
 own login, OpenCode `opencode auth login` and Cursor the Cursor CLI's `agent
-login`), then reconnects the provider. OpenCode needs no sign-in for models it
+login`), then **Reconnect** on the phone. OpenCode needs no sign-in for models it
 already offers; its login only adds providers. Cupola uses each computer's own
 provider sign-in. Added sign-ins and account switching are no longer supported;
 legacy threads open as saved, read-only history and their homes stay on disk.
 Use the provider's own command to sign out on this computer.
-`cupola config get|set host-name [name]` reads or changes the name your
-iPhone shows; `cupola config set voice-key` reads an OpenAI key for voice mode
-from standard input (type it, or pipe it from your password manager), checks it
-with OpenAI and keeps it in `~/.wonder/secrets/voice-openai-key`, readable only by
-this Linux user (mode 0600). It never appears in arguments or output.
-`cupola permissions status` reports none needed on Linux.
+`cupola setup --name NAME` changes the name your iPhone shows (setup keeps every
+setting whose flag is left out, and restarts a running host so the change applies). The OpenAI key for voice mode is added on the
+phone (**Settings → Voice → Add a key…**) and kept on this computer, readable
+only by this Linux user.
 
 ### Install from a release
 
-The one-line installer in [SETUP.md](SETUP.md#linux) installs the newest
-release. To install from another release folder (set `WONDER_UPDATE_URL` to it)
-without that script, this checks the archive's SHA-256 before anything is unpacked:
+The one-line installer in [SETUP.md](SETUP.md#linux), the repository's `install.sh`,
+installs the newest release. It only fetches: it reads the release folder's
+`stable.json`, downloads this computer's archive, stops unless the archive's
+SHA-256 is the one `stable.json` names, then runs the archive's own `install.sh`
+(which checks every file against the release's `SHA256SUMS` before running any).
+To install from another release folder, or to check a download without installing:
 
 ```sh
-set -eu
-feed="${WONDER_UPDATE_URL:?set WONDER_UPDATE_URL to the release folder}"
-target="linux-$(uname -m)"
-manifest="$(curl -fsSL "$feed/stable.json")"
-version="$(printf '%s' "$manifest" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"
-url="$(printf '%s' "$manifest" | python3 -c "import json,sys; print(json.load(sys.stdin)['artifacts']['$target']['url'])")"
-sha="$(printf '%s' "$manifest" | python3 -c "import json,sys; print(json.load(sys.stdin)['artifacts']['$target']['sha256'])")"
-case "$url" in http*) ;; *) url="$feed/$url" ;; esac
-tmp="$(mktemp -d)"
-curl -fsSL "$url" -o "$tmp/wonder.tar.gz"
-echo "$sha  $tmp/wonder.tar.gz" | sha256sum -c -
-dest="$HOME/.local/share/wonder/versions/$version"
-mkdir -p "$dest" "$HOME/.local/bin"
-tar -xzf "$tmp/wonder.tar.gz" -C "$dest" --strip-components=1 --no-same-owner
-ln -sfn "$dest/cupola" "$HOME/.local/bin/cupola"
-ln -sfn "$dest/wonderd" "$HOME/.local/bin/wonderd"
-rm -rf "$tmp"
+sh install.sh --feed https://RELEASE-FOLDER            # or CUPOLA_UPDATE_URL=https://RELEASE-FOLDER
+sh install.sh --feed https://RELEASE-FOLDER --dry-run  # download and check only
+sh install.sh --no-service                             # options the release's install.sh takes pass through
 export PATH="$HOME/.local/bin:$PATH"
-cupola version
+cupola --version
 ```
 
 A release folder holds `stable.json` and `nightly.json` (the latest of each
 channel) and `versions/<version>.json`, each
 `{"version": "…", "artifacts": {"linux-x86_64": {"url": "…", "sha256": "…"}}}`,
-next to archives holding one folder with `cupola`, `wonderd` and the runtime
-folders. Releases come over HTTPS (plain HTTP only from `127.0.0.1`).
+next to archives holding one folder with the release and its `install.sh`
+(`scripts/prepare-cli-feed.py` assembles one from the release builds' fragments).
+Releases come over HTTPS (plain HTTP only from `127.0.0.1`).
 
 `cupola update` checks the same feed: `--check` only reports, `--channel nightly`
 follows daily builds, `--version X` installs that exact release. It downloads and
 verifies the SHA-256, unpacks the release beside the current one under
-`~/.local/share/wonder/versions`, checks that it runs, and only then switches the
-`~/.local/bin` links. If the host is running it restarts it on the new version;
+`~/.local/share/cupola/versions`, checks that it runs, and only then switches the
+`~/.local/bin` link. If the host is running it restarts it on the new version;
 when agents are working it asks first, and their work pauses and continues after
 the restart. If an agent starts working between the question and the restart,
 it asks again rather than interrupting work you did not agree to. Without a
@@ -403,7 +377,7 @@ Install [Tailscale for Linux](https://tailscale.com/download/linux), sign in on
 Linux and iOS, and enable MagicDNS/tailnet HTTPS. Then:
 
 ```sh
-cupola init --name "Linux workstation" --https-port 8444
+cupola setup --name "Linux workstation" --https-port 8444
 cupola start --foreground
 # In a second terminal, as the same Linux user:
 cupola status
@@ -413,9 +387,7 @@ cupola pair
 Scan the terminal QR code in Cupola, or enter its origin and code in Add computer.
 Read the verification text on the phone and enter it at the Linux terminal.
 Released hosts always require the person's phone verification text;
-they have no `--yes` option. Team development builds (Cargo feature
-`dev-pairing`, used only by `scripts/pair-device` for automated phone tests)
-add `--yes`, which approves the first phone to claim that command's own offer.
+they have no `--yes` option.
 
 An interactive terminal shows the matched **Verification text** only after the
 daemon accepts the phone's text. With `--json`, `pair` flushes one NDJSON `offer`
@@ -425,8 +397,7 @@ event immediately, then a `verification` event containing only device metadata
 incorrect text is refused. JSON and redirected output never contain the
 verification text; the waiting command emits `connected` (or `rejected`).
 Timeout, errors and Ctrl-C cancel that
-offer. (Dev-pairing builds only: `--yes --watch-stdin` also cancels when the
-controlling input pipe closes, including an SSH disconnect.) `cupola pair --cancel <offerId>` cancels
+offer. `cupola pair --cancel <offerId>` cancels
 an exact offer and its pending requests; repeated cancellation is safe.
 
 For agent-only pairing of Cupola from a source checkout on a Mac,
@@ -444,14 +415,14 @@ for an HTTPS reverse proxy you already control; it still binds only to loopback.
 No proxy or certificate is installed in that mode.
 
 For background use, omit `--foreground`. To start the host automatically, run
-`cupola service install` once: it writes a systemd user unit
+`cupola setup --autostart` once: it writes a systemd user unit
 (`~/.config/systemd/user/wonder.service`) with the environment of the shell you
 run it from (PATH and the `WONDER_*` runtime variables), starts it, and turns on
 lingering (`loginctl enable-linger`) so the host starts at boot without anyone
 signing in. If your system does not let you turn on lingering, it says so and the
-host starts at sign-in. `cupola service status|restart` show and restart it;
+host starts at sign-in. `cupola status` shows it;
 `cupola start`/`cupola stop` go through the service while it is installed.
-`cupola service uninstall` stops it, removes the unit and turns lingering back
+`cupola stop --uninstall` stops it, removes the unit and turns lingering back
 off if it turned it on; if lingering cannot be turned off it says so, and running
 it again retries. `cupola stop` asks its private supervisor socket to stop the owned process
 groups; it never kills a PID found in a saved file. An exited child stops the whole
@@ -469,7 +440,7 @@ view enabled:
 ```sh
 sudo apt-get install xvfb openbox xdotool xclip
 cupola stop
-cupola init --name "Linux workstation" --https-port 8444 --computer
+cupola setup --name "Linux workstation" --https-port 8444 --computer
 cupola start --foreground
 ```
 
@@ -477,11 +448,11 @@ Windows/Linux archives include the native computer helper where a
 verified SDK is available (currently x64), and use it by default. Other targets,
 including ARM64, keep the included Python helper as their screen sharing backend.
 Each archive's `computer-backends.json` and release manifest's
-`nativeComputerHelper` flag say whether native is included; `cupola doctor`
+`nativeComputerHelper` flag say whether native is included; `cupola status --check`
 reports the selected backend and explains an unavailable one. The native backend
 needs no Python or pip. Linux still needs the X11 tools above, including xclip
 for clipboard actions; pure Wayland is unsupported. Windows shares the signed-in
-user's desktop, so run Cupola in that user's session (`cupola service install`
+user's desktop, so run Cupola in that user's session (`cupola setup --autostart`
 starts it at their sign-in). `WONDER_COMPUTER_BACKEND=python` (PowerShell:
 `$env:WONDER_COMPUTER_BACKEND = 'python'`) selects the Python fallback on either
 platform and `native` selects the included helper; restart Cupola after changing
@@ -533,17 +504,13 @@ A real tailnet media route remains a separate qualification step.
 For local verification (with the dependencies above), run:
 
 ```sh
-cargo test --locked -p wonderd --features experimental-headless -- --test-threads=2
 "$HOME/.local/share/wonder/computer-linux/venv/bin/python" native/computer-use-linux/test_helper.py
 ```
-
-These tests do not send provider prompts. The [paired HTTP replay probe](scripts/test-session-replay-http.py) also accepts `--host target/debug/cupola` to
-exercise the supervisor with isolated synthetic providers.
 
 ## Uninstalling
 
 On a Mac, follow “Uninstalling” in [INSTALL.txt](distribution/macos/INSTALL.txt).
-Revoke paired devices you no longer want to authorize first (`cupola devices`).
+First remove the computer in Cupola on each phone you no longer want connected.
 Removing the app keeps your conversations and pairing in `~/.cupola`; delete that
 folder only if you want them gone.
 

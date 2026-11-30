@@ -185,13 +185,15 @@ Check ids:
 | `service` | the host starts at login | `cupola service install` |
 | `home-network`, `firewall` | the phone can connect on the same Wi-Fi | follow `fix` |
 | `tailscale` | optional: signed in and allowed to publish | Needs the person: sign in, enable MagicDNS and HTTPS certificates |
-| `computer` | screen sharing (only with `--computer`) | Needs the person: grant permissions in System Settings |
-| `screenRecording`, `accessibility` | screen sharing (only with `--computer`) | Needs the person: grant the named permission in System Settings |
+| `computer-helper` | Mac screen sharing (only with `--computer`): Cupola.app's computer helper answers | reinstall Cupola.app |
+| `computer-screen-recording`, `computer-accessibility` | Mac screen sharing (only with `--computer`): viewing needs Screen Recording, control needs Accessibility | `cupola permissions grant`, then Needs the person: turn Cupola on in System Settings |
 | `cua-driver` | lets agents use apps on this Mac (only with `--computer`) | run the install command in `fix` |
 | `providers` | at least one agent provider (Codex, Claude, …) is installed | `cupola providers` shows install steps |
 
 Only if screen sharing was requested: `cupola permissions status --json`
-lists `screenRecording` and `accessibility`. Needs the person: they run
+lists `screenRecording` and `accessibility`, and `checkedFor`, the app macOS
+answered for (Cupola.app's path and bundle id; an older copy of Cupola is a
+separate entry in System Settings). Needs the person: they run
 `cupola permissions grant` (or you run it for them while they watch) and enable
 Cupola in System Settings > Privacy & Security.
 
@@ -375,8 +377,8 @@ their phone. Do not report success before this check passes.
 
 ## Linux
 
-One command installs a verified Cupola host for your user (no sudo, no service
-changes, no sign-in):
+One command installs a verified Cupola host for your user (no sudo, no
+sign-in):
 
 ```sh
 curl -fsSL https://getcupola.app/install.sh | sh
@@ -389,18 +391,21 @@ AI agents: check the installer before running it. Download it, compare its
 SHA-256 with this guide's pin, and stop on a mismatch:
 
 ```sh
-INSTALL_SH_SHA256=8a6ffc44f170eea26b32378817144218295f8edf71ab11bd28a2723b3748f323
+INSTALL_SH_SHA256=53c17fd4a3956eac52cdfa0bf1e660e81739ce09b027309048938e155f04429b
 curl -fsSL https://getcupola.app/install.sh -o install.sh
 echo "$INSTALL_SH_SHA256  install.sh" | sha256sum --check --strict
 sh install.sh
 ```
 
 The installer fetches the newest [GitHub release](https://github.com/swaymun/cupola/releases/latest),
-checks the archive's SHA-256 and that it runs before changing anything, unpacks
-it under `~/.local/share/cupola` and links `cupola` and `wonderd` into
-`~/.local/bin`. To pin a release, add
+stops unless the archive's SHA-256 is the release's, then runs the archive's own
+installer: it checks every file, installs under `~/.local/share/cupola`, links
+`cupola` into `~/.local/bin` and, on a computer never set up, runs `cupola init`
+and `cupola service install` (add `--no-service` to skip the service). An
+earlier Cupola is replaced in place, keeping its data. To pin a release, add
 `--feed https://github.com/swaymun/cupola/releases/download/vX.Y.Z` (pass it as
-`sh install.sh --feed …`, or `sh -s -- --feed …` in the one-liner).
+`sh install.sh --feed …`, or `sh -s -- --feed …` in the one-liner); `--dry-run`
+downloads and checks without installing.
 
 Needs, on a stock Ubuntu or Debian install:
 
@@ -408,8 +413,6 @@ Needs, on a stock Ubuntu or Debian install:
 | --- | --- |
 | x86_64 Linux (aarch64 has no verified artifact yet) with glibc 2.35 or newer (Ubuntu 22.04+, Debian 12+) | The installer checks and stops before installing anything. |
 | `curl` and `ca-certificates` (not in Docker's base images) | `sudo apt-get install -y curl ca-certificates` |
-| Python 3.10 or newer, to run the installer | `sudo apt-get install -y python3` |
-| Node.js 22 or newer, only for Claude and OpenCode (Codex does not need it); the installer prints a note if it is missing | See [nodejs.org](https://nodejs.org/en/download) |
 
 Use a dedicated non-root account. Then, in a new shell (or after
 `export PATH="$HOME/.local/bin:$PATH"`):
@@ -451,4 +454,4 @@ commit or publish them. The CLI removes the QR on normal exit; remove your
 private log files after the offer ends. If the CLI is forcibly killed, delete
 its QR too. Never claim a phone connected just because an offer was printed.
 
-More: [INSTALL.md](INSTALL.md) for the Mac app, [crates/wonderd/RPC.md](crates/wonderd/RPC.md) for the JSON-RPC interface.
+More: [INSTALL.md](INSTALL.md) for the Mac app, [docs/protocol/RPC.md](docs/protocol/RPC.md) for the JSON-RPC interface.

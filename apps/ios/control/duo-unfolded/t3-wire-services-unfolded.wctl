@@ -1,0 +1,31 @@
+# devices: duo
+# t3-wire-services on the unfolded Duo (inner display). Run with wonderctl run --input rig.
+# The behavior is asserted by t3-wire-services.wctl on every device; this captures the secret
+# card, its Declined line and the Usage page on the inner display. Scripted T3 server only, no model.
+hinge 180
+orient portrait
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,notices,providers
+assert --path t3wire.live --equals true --timeout 20
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-thread:claude:thread:fixture:notices --timeout 20
+tap --id project-thread:claude:thread:fixture:notices
+wait --id secret-label --contains "Staging API key" --timeout 15
+shot t3-services-unfolded-secret-card --display primary-1
+tap --id secret-cancel
+driver on
+assert --path t3wire.secretAnswers --equals '[{"turnItemId":"item:thread:fixture:notices:secret","type":"decline","length":0}]' --timeout 10
+driver off
+wait --id "thread-notice:run:thread:fixture:notices:1/item:thread:fixture:notices:secret" --contains "Declined" --timeout 15
+shot t3-services-unfolded-secret-declined --display primary-1
+sidebar open
+wait --id sidebar-usage --timeout 15
+tap --id sidebar-usage
+wait --id usage-page --timeout 15
+wait --id claude-usage-window:five_hour --contains "86% left" --timeout 15
+shot t3-services-unfolded-usage --display primary-1
+driver on
+assert --path t3wire.serviceRouteRequests --equals '[]'
+hinge 0

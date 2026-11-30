@@ -1,0 +1,28 @@
+{
+  "name": "@cupola/module-push",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "vp test run"
+  },
+  "dependencies": {
+    "@cupola/module-relay": "workspace:*",
+    "@cupola/module-rpc-core": "workspace:*",
+    "@cupola/store": "workspace:*",
+    "@effect/platform-node": "catalog:",
+    "@t3tools/shared": "workspace:*",
+    "effect": "catalog:",
+    "t3": "workspace:*"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@noble/curves": "catalog:",
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

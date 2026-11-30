@@ -265,7 +265,7 @@ account-free. No app session, pairing check or device signature is replaced by
 this feature. Any signed-in account can use it when `RELAY_ALLOWED_ACCOUNT_IDS`
 is `*`. Cloudflare ends TLS at its tunnel edge, but only the sealed RPC path
 (`/api/v1/rpc/sealed`) crosses the tunnel and the edge sees only ciphertext plus
-traffic metadata (`crates/wonderd/RELAY.md`). Screen video
+traffic metadata (`docs/protocol/RELAY.md`). Screen video
 must use the home network, Tailscale or direct WebRTC with free STUN; there is no
 TURN or video proxy in this Worker.
 
@@ -289,7 +289,7 @@ covered by free Universal SSL. Labels contain 128 random bits in 26 base32
 characters. No computer/user names enter them. Tunnels use deterministic
 `wonder-<label>` names, remotely managed ingress to `http://127.0.0.1:3777` for the path
 `/api/v1/rpc/sealed` only (the edge answers 404 to anything else; see
-[crates/wonderd/RELAY.md](../../crates/wonderd/RELAY.md)), and
+[docs/protocol/RELAY.md](../../docs/protocol/RELAY.md)), and
 a final `http_status:404` rule. Only that reserved hostname's CNAME is changed.
 The tunnel runtime token is returned only to the proven host, never stored in D1
 or returned to the approving phone.

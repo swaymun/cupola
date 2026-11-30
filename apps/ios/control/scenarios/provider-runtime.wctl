@@ -1,31 +1,38 @@
 # devices: iphone ipad
-# Settings > computer > Claude > Runtime: a program that isn't there is refused
-# in the computer's words and nothing is saved; a real program, arguments and a
-# variable save, show in the row's summary, and a secret variable shows as dots
-# and is never read back. The fixture computer stands in for the host's checks;
-# nothing is launched or sent. A Codex home waits for the computer's restart and says so.
-launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture provider-updates
+# Settings > Providers > Claude > Runtime on a computer that serves T3: the
+# program, arguments, home folder and environment are T3's provider instance,
+# saved with server.updateSettings (providerInstanceMutation). A variable name
+# T3 would refuse is refused here and nothing is saved; a program, arguments, a
+# variable and an API key save and show in the row's summary; the key is a
+# sensitive variable, shown as set and never read back. The scripted T3 server
+# stands in for the computer; nothing is launched or sent.
+# The provider pages are T3's (`t3-providers`); Runtime sits under Advanced, below New chats.
+launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture provider-updates --fixture t3-providers
 wait --id open-sidebar --timeout 30
 sidebar open
 wait --id sidebar-settings --timeout 10
 tap --id sidebar-settings
-wait --id settings-computer:diagnostic-host --timeout 10
-tap --id settings-computer:diagnostic-host
-wait --id connection-rename --timeout 10
-tap --id settings-provider:claude
+wait --id settings-agents-providers --timeout 10
+tap --id settings-agents-providers
+wait --id settings-provider:claudeAgent --contains "Ready" --timeout 15
+tap --id settings-provider:claudeAgent
+wait --id provider-status:claudeAgent --timeout 15
+reveal up --id provider-runtime:claude
 wait --id provider-runtime:claude --timeout 15
 wait --id provider-runtime-summary:claude --contains "Default" --timeout 5
 shot provider-runtime-row
 tap --id provider-runtime:claude
 wait --id provider-runtime-program:claude --timeout 10
-tap --id provider-runtime-program:claude
-type "/nope/claude"
+tap --id provider-runtime-add-variable:claude
+tap --id provider-runtime-variable-name:0
+type "9BAD"
 tap --id provider-runtime-save:claude
-wait --id provider-runtime-failure:claude --contains "Nothing is at /nope/claude." --timeout 10
+wait --id provider-runtime-failure:claude --contains "can’t be a variable name" --timeout 10
 shot provider-runtime-refused
 # Nothing was saved: leaving and coming back starts from the saved (default) runtime.
 back
 wait --id provider-runtime-summary:claude --contains "Default" --timeout 5
+reveal up --id provider-runtime:claude
 tap --id provider-runtime:claude
 wait --id provider-runtime-program:claude --timeout 10
 tap --id provider-runtime-program:claude
@@ -51,15 +58,16 @@ tap --id provider-api-key-remove:claude
 wait --id provider-api-key-field:claude --timeout 5
 tap --id provider-runtime-save:claude
 wait --id provider-runtime-summary:claude --contains "Own program · Arguments · 1 variable" --timeout 10
-# A Codex home folder is held for the computer's next restart; saving says so and stays.
+# Codex's home folder is its instance's too.
 back
 wait --id settings-provider:codex --timeout 10
 tap --id settings-provider:codex
-wait --id provider-runtime:codex --timeout 15
+wait --id provider-status:codex --timeout 15
+reveal up --id provider-runtime:codex
 tap --id provider-runtime:codex
 wait --id provider-runtime-home:codex --timeout 10
 tap --id provider-runtime-home:codex
 type "/fixture/codex-home"
 tap --id provider-runtime-save:codex
-wait --id provider-runtime-notice:codex --contains "Restart Cupola" --timeout 10
-shot provider-runtime-notice
+wait --id provider-runtime-summary:codex --contains "Own home folder" --timeout 10
+shot provider-runtime-home-saved

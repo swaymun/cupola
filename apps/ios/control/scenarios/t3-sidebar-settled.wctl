@@ -1,0 +1,84 @@
+# On a computer that serves T3 the Chats list is T3's thread list: agent tasks' own threads and side chats are not listed, chats that need you or are working lead, and settled chats sit on a closed Settled shelf with their count at the bottom. Chats lists every Project's chats and one shelf; Projects groups them with a shelf under each Project, and the ⋯ menu's choice is still there after the app is quit and opened again. Settle in a chat's menu puts it on the shelf with thread.settle (Undo and Un-settle bring it back with thread.unsettle); archived chats are listed only in Settings › Archive, where Unarchive sends thread.unarchive; no chat route is read. Scripted T3 server only, no model
+driver on
+launch --fixture t3-wire --fixture sidebar-all-chats --fixture undo-held --fixture t3-scripted --arg projects,chats,running-turn,approval,shelves
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id chat-thread:claude:thread:fixture:chat-1 --timeout 20
+# Needs you, then working, then recent.
+order --axis y --ids chat-thread:claude:thread:fixture:approval,chat-thread:claude:thread:fixture:running,chat-thread:claude:thread:fixture:chat-3,chat-thread:claude:thread:fixture:chat-1
+# Never listed: an agent task's own thread, a side chat, a settled chat (shelf closed) and an archived chat.
+wait --id chat-thread:claude:thread:fixture:child-task --never 1
+wait --id chat-thread:claude:thread:fixture:side-chat --never 1
+wait --id chat-thread:claude:thread:fixture:settled-01 --never 1
+wait --id settled-thread:claude:thread:fixture:settled-01 --never 1
+wait --id chat-thread:claude:thread:fixture:archived-1 --never 1
+reveal up --id settled-shelf:chats
+wait --id settled-shelf:chats --contains "Settled, 12 chats" --timeout 10
+shot t3-sidebar-chats
+tap --id settled-shelf:chats
+# Newest settled first; ten, then Show more.
+wait --id settled-thread:claude:thread:fixture:settled-01 --timeout 10
+reveal up --id settled-more:chats
+wait --id settled-more:chats --contains "2 settled hidden" --timeout 10
+shot t3-sidebar-settled-open
+reveal down --id settled-thread:claude:thread:fixture:settled-01
+hold --id settled-thread:claude:thread:fixture:settled-01
+wait --id unsettle-project-thread --timeout 5
+tap --id unsettle-project-thread
+wait --id chat-thread:claude:thread:fixture:settled-01 --timeout 10
+wait --id settled-thread:claude:thread:fixture:settled-01 --gone --timeout 10
+reveal down --id chat-thread:claude:thread:fixture:chat-2
+hold --id chat-thread:claude:thread:fixture:chat-2
+wait --id settle-project-thread --timeout 5
+tap --id settle-project-thread
+wait --id chat-thread:claude:thread:fixture:chat-2 --gone --timeout 10
+wait --id sidebar-undo-message --contains "Settled" --timeout 10
+driver on
+assert --path t3wire.threadActions --equals '["thread.unsettle thread:fixture:settled-01","thread.settle thread:fixture:chat-2"]' --timeout 10
+driver off
+shot t3-sidebar-settled-undo
+tap --id sidebar-undo
+wait --id chat-thread:claude:thread:fixture:chat-2 --timeout 15
+wait --id sidebar-undo-message --gone --timeout 10
+# The ⋯ menu switches the view: Projects groups the same chats; each Project has its own shelf.
+tap --id sidebar-session-filter
+wait --label "Manage Projects" --timeout 5
+shot t3-sidebar-menu
+tap --label "Projects"
+wait --id project-row:project:fixture:cupola --timeout 10
+wait --id chat-thread:claude:thread:fixture:chat-1 --gone --timeout 10
+shot t3-sidebar-projects
+driver on
+assert --path t3wire.threadActions --equals '["thread.unsettle thread:fixture:settled-01","thread.settle thread:fixture:chat-2","thread.unsettle thread:fixture:chat-2"]' --timeout 10
+driver off
+# Projects is remembered: the app is quit and opened again (a new scripted server), and the list is still Projects.
+button home
+terminate
+driver on
+launch --fixture t3-wire --fixture undo-held --fixture t3-scripted --arg projects,chats,running-turn,approval,shelves --arg=-diagnostics-keep-sidebar-layout
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-row:project:fixture:cupola --timeout 20
+wait --id chat-thread:claude:thread:fixture:chat-1 --never 2
+wait --id sidebar-session-filter --contains "Projects" --timeout 5
+shot t3-sidebar-projects-relaunched
+tap --id sidebar-session-filter
+tap --label "Chats"
+wait --id chat-thread:claude:thread:fixture:chat-1 --timeout 10
+# Archived chats: only in Settings › Archive.
+tap --id sidebar-settings
+wait --id settings-archive --timeout 15
+tap --id settings-archive
+wait --id archived-thread:claude:thread:fixture:archived-1 --timeout 15
+wait --id archived-thread:claude:thread:fixture:archived-2 --timeout 5
+wait --id archived-thread:claude:thread:fixture:child-task --never 1
+shot t3-sidebar-archive
+tap --id unarchive-thread:claude:thread:fixture:archived-1
+wait --id archived-thread:claude:thread:fixture:archived-1 --gone --timeout 15
+driver on
+assert --path t3wire.threadActions --equals '["thread.unarchive thread:fixture:archived-1"]' --timeout 10
+assert --path t3wire.chatRouteRequests --equals '[]'
+driver off
+shot t3-sidebar-archive-unarchived

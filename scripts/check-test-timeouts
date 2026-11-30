@@ -22,11 +22,29 @@ when it is an argument to a function in the same file whose parameter feeds a
 timeout or deadline (`chat_run(&local, &args, Duration::from_secs(3), ..)` where
 `chat_run` computes `let deadline = now() + limit`), and when a `let`/`const`
 holding it is later used as such a guard in the same test.
+A bare pacing sleep is not a guard: an awaited promise whose resolver is the
+`setTimeout` callback (`await new Promise((r) => setTimeout(r, 300))`) only waits.
+Imported third-party source (check-platform-wording's THIRD_PARTY:
+clients/chrome/upstream/) keeps its own tests and is skipped.
 """
 import re
+import runpy
 import subprocess
 import sys
 from pathlib import Path
+
+
+
+def _third_party():
+    """check-platform-wording's THIRD_PARTY test, reused. A checkout whose wording check is a stand-in (test
+    fixtures stub it) has no imported source to skip."""
+    try:
+        return runpy.run_path(str(Path(__file__).resolve().parent / "check-platform-wording"))["third_party"]
+    except (Exception, SystemExit):  # a stub may be shell (SyntaxError) or exit on import (SystemExit)
+        return lambda path: False
+
+
+third_party = _third_party()
 
 MIN_SECONDS = 10
 FIX = (f"use a hang guard of at least {MIN_SECONDS} s, or drive the timing from a "
@@ -39,6 +57,10 @@ TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|WonderTests|WonderUITests|Wonder
 GUARD = re.compile(r"timeout|deadline|hang|wait_for|within|elapsed|Instant::now\(\)\s*\+", re.I)
 SLEEP_ARG = re.compile(r"sleep\(\s*(?:(?:std|tokio)::time::)?(?:Duration::)?$")
 VIRTUAL = re.compile(r"\badvance\(")  # tokio's paused clock: the fix, not a guard
+# `await new Promise((r) => setTimeout(r, 300))`, `await new Promise<void>(resolve => { setTimeout(resolve, 50); })`:
+# the timer's callback is the promise's own resolver and the promise is awaited, so it is a delay, never a give-up.
+PACING = re.compile(r"\bawait\s+new\s+Promise\s*(?:<[^>]*>)?\(\s*(?:\(\s*(\w+)\s*(?::[^)]*)?\)|(\w+))\s*=>\s*\{?\s*"
+                    r"(?P<timer>setTimeout\(\s*(?:\1|\2)\s*,)")
 CFG_TEST = re.compile(r"^\s*#\[cfg\((?![^\]]*not\(test\))[^\]]*\btest\b")  # also all(test, unix)
 MS_SUFFIXES = (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx")
 NUMBER = r"(\d[\d_]*(?:\.\d+)?)"
@@ -286,9 +308,10 @@ def short_guards(path, line, context=None, flows=None):
     if not named and flows is None:
         return []
     found = []
+    pacing = {m.start("timer") for m in PACING.finditer(line)}
     for pattern, scale in PATTERNS:
         for match in pattern.finditer(line):
-            if SLEEP_ARG.search(line[:match.start()]) or VIRTUAL.search(line[:match.start()]):
+            if SLEEP_ARG.search(line[:match.start()]) or VIRTUAL.search(line[:match.start()]) or match.start() in pacing:
                 continue
             value = float(match.group(1).replace("_", ""))
             seconds = value * (scale if scale is not None else (0.001 if path.endswith(MS_SUFFIXES) else 1.0))
@@ -334,7 +357,7 @@ def check(diff, read=None):
         if raw.startswith("+++ "):
             finish()
             target = raw[4:].strip()
-            path = target[2:] if target.startswith("b/") else None
+            path = target[2:] if target.startswith("b/") and not third_party(target[2:]) else None
             view = file_view(path, read) if path else None
             added = set()
             continue
@@ -358,6 +381,9 @@ def audit(paths):
         for file in sorted(root.rglob("*") if root.is_dir() else [root]):
             if not file.is_file() or file.suffix not in (".rs", ".py", ".swift", *MS_SUFFIXES):
                 continue
+            relative = file.resolve().relative_to(Path.cwd().resolve()) if file.resolve().is_relative_to(Path.cwd().resolve()) else file
+            if third_party(str(relative)):
+                continue
             view = file_view(str(file), lambda p: Path(p).read_text(errors="replace"))
             for number, line in enumerate(view[0], 1):
                 for text, seconds in guards_at(str(file), view, number, line):
@@ -379,7 +405,7 @@ def main(argv):
         return
     base = argv[0] if argv else "origin/main"
     diff = subprocess.run(["git", "diff", "-U0", "--no-color", f"{base}...HEAD"],
-                          text=True, capture_output=True)
+                          text=True, errors="replace", capture_output=True)
     if diff.returncode:
         sys.exit(f"git diff {base}...HEAD failed: {diff.stderr.strip()}")
     errors = check(diff.stdout, read_head)

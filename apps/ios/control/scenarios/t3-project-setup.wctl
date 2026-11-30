@@ -1,0 +1,72 @@
+# Run on Duo with --input rig (CONTROL.md, #387).
+# On a computer that serves T3: Edit Project shows T3's Project settings (icon, actions, where new chats work) and saves them with
+# projects.mutate; New chat on a Git Project offers Current checkout, a new worktree by branch, or an existing worktree (vcs.listRefs);
+# scripted T3 server only. The live proof (clone, persistence across a relaunch, a Haiku send in a new worktree) is in the unit's evidence.
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-row:project:fixture:cupola --timeout 20
+tap --id sidebar-add-project
+wait --id add-project-clone --timeout 10
+shot t3-project-setup-add
+tap --id add-project-clone
+wait --id clone-remote --timeout 10
+tap --id clone-remote
+type "https://example.com/owner/sample.git"
+wait --id clone-name --contains "sample" --timeout 10
+shot t3-project-setup-clone-form
+back
+back
+sidebar open
+hold --id project-row:project:fixture:cupola
+wait --id sidebar-manage-projects --timeout 5
+tap --id sidebar-manage-projects
+wait --id project-include:diagnostic-host:project:fixture:notes --timeout 15
+tap --label "Cupola, cupola"
+wait --id project-icon-kind --timeout 15
+tap --id project-icon-kind
+wait --label "Letters" --timeout 5
+tap --label "Letters"
+wait --id project-icon-letters --timeout 5
+tap --id project-action-add
+wait --id project-action-name --timeout 10
+tap --id project-action-name
+type "Tests"
+tap --id project-action-command
+type "swift test"
+tap --id project-action-save
+wait --contains "swift test" --timeout 10
+reveal up --id project-auto-pull
+tap --id project-new-chat-workspace
+wait --label "New worktree" --timeout 5
+tap --label "New worktree"
+wait --id project-new-chat-workspace --contains "New worktree" --timeout 5
+shot t3-project-setup-settings
+reveal down --id project-save
+tap --id project-save
+wait --id project-save --gone --timeout 15
+driver on
+assert --path t3wire.projectsFailure --equals null
+driver off
+back
+sidebar open
+tap --id sidebar-new-chat
+wait --id destination-picker --timeout 15
+tap --id destination-picker
+wait --id project-option:project:fixture:cupola --timeout 10
+tap --id project-option:project:fixture:cupola
+wait --id new-chat-workspace --contains "New worktree from main" --timeout 20
+tap --id new-chat-workspace
+wait --label "Existing worktree" --timeout 5
+shot t3-project-setup-workspace-menu
+tap --label "Existing worktree"
+wait --label "feature/notes" --timeout 5
+tap --label "feature/notes"
+wait --id new-chat-workspace --contains "Worktree: feature/notes" --timeout 5
+tap --id new-chat-workspace
+wait --label "Current checkout" --timeout 5
+tap --label "Current checkout"
+wait --id new-chat-workspace --contains "Current checkout" --timeout 5
+shot t3-project-setup-new-chat

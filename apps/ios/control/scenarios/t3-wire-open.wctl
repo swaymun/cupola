@@ -1,0 +1,34 @@
+# A computer that serves T3 (the scripted T3 server through the connection's switch): the sidebar lists T3's Projects and threads, and opening a thread shows its history from orchestration.subscribeThread; none of today's chat routes is read
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats,running-turn
+driver off
+wait --id open-sidebar --timeout 30
+driver on
+assert --path t3wire.active --equals true --timeout 20
+assert --path t3wire.live --equals true --timeout 20
+assert --path t3wire.threads --equals 4
+assert --path t3wire.sequence --equals 40
+driver off
+sidebar open
+wait --id project-row:project:fixture:cupola --timeout 20
+wait --id project-row:project:fixture:notes
+wait --id project-thread:claude:thread:fixture:chat-1 --timeout 10
+wait --id project-thread:claude:thread:fixture:running
+wait --id project-thread:claude:thread:fixture:chat-2
+wait --contains "Tidy the settings screen"
+shot t3-wire-list
+tap --id project-thread:claude:thread:fixture:chat-1
+wait --id message-draft --timeout 15
+wait --contains "Settings now group appearance and notifications." --timeout 15
+driver on
+assert --path t3wire.open.thread:fixture:chat-1.status --equals '"live"' --timeout 15
+assert --path t3wire.open.thread:fixture:chat-1.turns --equals 1
+assert --path t3wire.open.thread:fixture:chat-1.turnStatus --equals '"completed"'
+assert --path t3wire.open.thread:fixture:chat-1.working --equals false
+# The third request is thread.visit: the unread reply was read on screen.
+assert --path t3wire.chatRequestTags --equals '["orchestration.subscribeShell","orchestration.subscribeThread","orchestration.dispatchCommand"]' --timeout 10
+assert --path t3wire.chatRouteRequests --equals '[]'
+# Its Git summary is T3's status of the chat's folder.
+assert --path t3wire.gitReads --equals '["/Users/fixture/Code/cupola"]' --timeout 10
+driver off
+shot t3-wire-chat

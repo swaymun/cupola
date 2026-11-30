@@ -1,0 +1,21 @@
+{
+  "group": "diagnostics",
+  "ported": true,
+  "owns": "content-free diagnostics batches from paired developer builds; never chat history",
+  "rpcMethods": [],
+  "httpRoutes": [
+    "POST /api/v1/diagnostics/batches"
+  ],
+  "rust": [
+    {
+      "path": "crates/wonderd/src/diagnostics.rs",
+      "count": 297
+    }
+  ],
+  "rustLines": 297,
+  "oracle": "tests/oracle/diagnostics",
+  "existingOracles": [],
+  "docs": [
+    "apps/ios/DIAGNOSTICS.md"
+  ]
+}

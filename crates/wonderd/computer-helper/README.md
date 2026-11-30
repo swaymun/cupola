@@ -39,14 +39,15 @@ clang 18 and libwebrtc needs clang 21. From the repo root on your machine:
 ```sh
 scripts/vms/boat fork NAME --base HEAD
 scripts/vms/boat ssh NAME 'cd /tmp && curl -fsSL https://apt.llvm.org/llvm.sh -o llvm.sh && sudo bash llvm.sh 21'
-scripts/vms/boat ssh NAME 'export CXX=clang++-21 CC=clang-21; cargo build --locked -p wonderd --features experimental-headless --bins && (cd crates/wonderd/computer-helper && cargo build --locked --release --features parity-tests --bins) && python3 -m venv /tmp/venv && /tmp/venv/bin/pip -q install -r scripts/live-fixtures-requirements.txt'
-scripts/vms/boat ssh NAME 'DISPLAY=:0 /tmp/venv/bin/python scripts/computer-soak --isolated --sessions 20 --daemon target/debug/wonderd --helper crates/wonderd/computer-helper/target/release/wonder-computer-helper --receiver crates/wonderd/computer-helper/target/release/computer-parity-receiver'
-scripts/vms/boat ssh NAME 'export WONDER_COMPUTER_DISPLAY=:0 DISPLAY=:0 WONDER_COMPUTER_USE_BIN=$PWD/crates/wonderd/computer-helper/target/release/wonder-computer-helper; target/debug/cupola init --tunnel none --origin https://HOST --computer && target/debug/cupola start && target/debug/cupola pair'
+scripts/vms/boat ssh NAME 'export CXX=clang++-21 CC=clang-21; (cd crates/wonderd/computer-helper && cargo build --locked --release --features parity-tests --bins) && python3 -m venv /tmp/venv && /tmp/venv/bin/pip -q install -r scripts/live-fixtures-requirements.txt'
+scripts/vms/boat ssh NAME 'export WONDER_COMPUTER_DISPLAY=:0 DISPLAY=:0 WONDER_COMPUTER_USE_BIN=$PWD/crates/wonderd/computer-helper/target/release/wonder-computer-helper; cupola init --tunnel none --origin https://HOST && cupola start && cupola pair'
+scripts/vms/boat ssh NAME 'DISPLAY=:0 /tmp/venv/bin/python scripts/computer-soak --base-url http://127.0.0.1:PORT --capability-file FILE --sessions 20 --receiver crates/wonderd/computer-helper/target/release/computer-parity-receiver'
 scripts/vms/boat stop NAME   # or delete
 ```
 
-Step 4 is the 20-session soak with the libwebrtc answerer; step 5 brings up a
-pairable host on the real desktop. `WONDER_COMPUTER_DISPLAY=:0` makes `cupola`
+Step 4 brings up a pairable host on the real desktop with a `cupola` installed
+on the box; step 5 is the 20-session soak against it with the libwebrtc
+answerer. `WONDER_COMPUTER_DISPLAY=:0` makes `cupola`
 share that display; without it the host starts its own private Xvfb `:1`
 (which needs `sudo apt-get install xvfb`) and the phone sees that empty screen.
 Use the default `--source` (the main display); the helper lists windows only,
@@ -209,19 +210,18 @@ disablement, the OpenH264 software fallback, absence of x264/x265/HEVC implement
 (the shared descriptive HEVC profile-name table is allowed),
 and all normal Rust dependency license texts (including the native binding fork). Missing notices fail the
 command. It emits the hash-bound manifest and complete notices into the selected
-output directory. Set `WONDER_COMPUTER_BUILD` to that directory and
-`LK_CUSTOM_WEBRTC` to its SDK before running the native CLI release script.
-On Linux, `scripts/release-cli-linux.sh` builds both the helper and host inside
-its Jammy/glibc 2.35 container, with Clang 21 for the SDK's hermetic libc++.
+output directory;
+that directory is what the packager's `--computer-helper-build` takes.
+On Linux, `build-linux.sh` (with `LK_CUSTOM_WEBRTC` set to the SDK) builds the
+helper inside a Jammy/glibc 2.35 container, with Clang 21 for the SDK's hermetic libc++.
 The helper output is `.local/build/computer-helper-release-jammy/release/wonder-computer-helper`.
 Generate the audited manifest from that baseline-built helper before packaging;
 a manifest from a newer-libc host build will correctly fail the binary hash check.
-`package-cli-release.py` requires matching helper/manifest/notices whenever
-native is supplied. With neither SDK variable set, release scripts omit native
-and retain the default Python helper. This keeps ARM64 archives buildable before
-their SDK is available. The archive's `computer-backends.json` records the
-default and native availability, also exposed as `nativeComputerHelper` in the
-release manifest. `cupola doctor` explains when native is unavailable and how
+`scripts/stage-computer-helper.py` requires matching helper/manifest/notices whenever
+native is supplied (`scripts/windows/t3-package.ts --computer-helper PATH
+--computer-helper-build PATH`). With neither given, the package omits native
+and retains the default Python helper. The archive's `computer-backends.json` records the
+default and native availability. `cupola doctor` explains when native is unavailable and how
 to use the included Python backend. No Python interpreter is bundled.
 
 The root THIRD_PARTY_NOTICES links to full Linux/Windows notices, also bundled in

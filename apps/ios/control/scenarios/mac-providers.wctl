@@ -1,112 +1,82 @@
-# Settings > Providers has a page per provider: Codex and Claude show their
-# account status and OpenCode its installed version, as the Mac does. Update
-# now drives the Mac's Reconnect, shows Reconnecting… and then the result.
-# No sign-out is offered. Nothing is sent to an agent.
-launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture providers-held
+# Settings > Agents > Providers has a page per provider, from the computer's T3
+# (`t3-providers`): Claude and Codex show the account T3 read with Sign Out (T3
+# signs them out on the computer), OpenCode its installed version with no setup
+# action. A provider still starting says Checking and offers no sign-in or
+# sign-out yet. With several computers the page title picks the computer, and
+# each computer's providers come from its own T3. Nothing is sent to an agent.
+# T3 has no Reconnect or Update now (the Rust host's app-server restart); T3
+# restarts its own provider sessions, so those steps are gone.
+launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture t3-providers
 wait --id open-sidebar --timeout 30
 sidebar open
 wait --id sidebar-settings --timeout 10
 tap --id sidebar-settings
-wait --id settings-computer:diagnostic-host --timeout 10
-tap --id settings-computer:diagnostic-host
-wait --id connection-rename --timeout 10
-tap --id settings-provider:claude
-wait --contains "Signed in with Claude Max" --timeout 15
-wait --id provider:codex --gone --timeout 2
+wait --id settings-agents-providers --timeout 10
+tap --id settings-agents-providers
+wait --id settings-provider:claudeAgent --contains "Ready" --timeout 15
+wait --id settings-provider:codex --contains "Ready" --timeout 5
+wait --id settings-provider:opencode --contains "Ready" --timeout 5
+order --axis y --ids settings-provider:claudeAgent,settings-provider:codex,settings-provider:opencode,settings-acp-agents
+shot mac-providers-list
+tap --id settings-provider:claudeAgent
+wait --id provider-status:claudeAgent --contains "Claude Max" --timeout 15
+wait --id provider-sign-out:claudeAgent --timeout 5
+wait --id provider-version:claudeAgent --contains "2.1.4" --timeout 5
 shot mac-providers-claude
 back
 tap --id settings-provider:opencode
-wait --id provider:opencode --timeout 15
-wait --contains "Installed" --timeout 5
+wait --id provider-version:opencode --contains "1.18.27" --timeout 15
+wait --id provider-install:opencode --gone --timeout 2
+wait --id provider-sign-in:opencode --gone --timeout 2
+wait --id provider-sign-out:opencode --gone --timeout 2
 back
 tap --id settings-provider:codex
-wait --id provider:codex --timeout 15
-wait --label "Update ready" --timeout 5
+wait --id provider-status:codex --contains "owner@example.org" --timeout 15
+wait --id provider-version:codex --contains "0.163.0" --timeout 5
 shot mac-providers
-tap --id provider-action:codex
-wait --contains "Reconnecting…" --timeout 5
-shot mac-providers-reconnecting
-signal provider-reconnect
-wait --id provider-message:codex --contains "Codex reconnected." --timeout 10
-wait --contains "Signed in with ChatGPT account" --timeout 5
-wait --id provider-action:codex --gone --timeout 5
-shot mac-providers-reconnected
 
-# A provider still starting offers no premature Reconnect action.
-launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture providers-starting
+# A provider still starting offers no premature sign-in or sign-out.
+launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture providers-starting --fixture t3-providers
 wait --id open-sidebar --timeout 30
 sidebar open
 wait --id sidebar-settings --timeout 10
 tap --id sidebar-settings
-wait --id settings-computer:diagnostic-host --timeout 10
-tap --id settings-computer:diagnostic-host
-wait --id connection-rename --timeout 10
-tap --id settings-provider:claude
-wait --id provider:claude --timeout 15
-wait --contains "Connecting…" --timeout 10
-wait --id provider-action:claude --gone --timeout 2
+wait --id settings-agents-providers --timeout 10
+tap --id settings-agents-providers
+wait --id settings-provider:claudeAgent --contains "Checking" --timeout 15
+wait --id settings-provider:codex --contains "Ready" --timeout 5
+tap --id settings-provider:claudeAgent
+wait --id provider-status:claudeAgent --contains "Checking" --timeout 15
+wait --contains "Claude is starting on the computer." --timeout 5
+wait --id provider-sign-in:claudeAgent --gone --timeout 2
+wait --id provider-sign-out:claudeAgent --gone --timeout 2
 shot mac-providers-starting
 back
 tap --id settings-provider:opencode
-wait --id provider:opencode --timeout 15
-wait --id provider-action:opencode --gone --timeout 2
+wait --id provider-status:opencode --contains "Checking" --timeout 15
+wait --id provider-install:opencode --gone --timeout 2
 
-# Distinct fixture hosts: reconnect and chat detail on A must leave B alone.
-# Each origin has different provider/sign-in/usage data and independent state.
-launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture several-computers --fixture providers-held
+# Several computers: the page title is the computer menu, on the first computer;
+# choosing Studio lists Studio's providers.
+launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture several-computers --fixture t3-providers
 wait --id open-sidebar --timeout 30
 sidebar open
 wait --id sidebar-settings --timeout 10
 tap --id sidebar-settings
 wait --id settings-provider:codex --gone --timeout 2
-wait --id settings-default-models --timeout 5
+wait --id settings-agents-providers --timeout 5
 shot providers-computers-settings
-tap --id settings-computer:diagnostic-host
-wait --id connection-rename --timeout 10
+tap --id settings-agents-providers
+wait --id settings-computer-menu --contains "Synthetic fixture" --timeout 10
+wait --id settings-provider:codex --contains "Ready" --timeout 15
 tap --id settings-provider:codex
-wait --id provider-computer --contains "Synthetic fixture" --timeout 10
-wait --id codex-usage-window:primary --contains "73%" --timeout 10
-wait --label "Update ready" --timeout 5
-wait --id provider-default-model:codex --gone --timeout 2
-tap --id provider-action:codex
-wait --contains "Reconnecting…" --timeout 5
-signal provider-reconnect
-wait --id provider-message:codex --contains "Codex reconnected." --timeout 10
-swipe up
-tap --id provider-chat-detail:codex:conversation
-wait --id provider-chat-detail:codex:conversation --contains "Selected" --timeout 10
+wait --id provider-status:codex --contains "owner@example.org" --timeout 15
 shot providers-computer-a
 back
-back
-tap --id settings-computer:diagnostic-host-studio
-wait --id connection-rename --timeout 10
+tap --id settings-computer-menu
+tap --label Studio --type Button
+wait --id settings-computer-menu --contains "Studio" --timeout 10
+wait --id settings-provider:codex --contains "Ready" --timeout 15
 tap --id settings-provider:codex
-wait --id provider-computer --contains "Studio" --timeout 10
-wait --id codex-usage-window:primary --contains "41%" --timeout 10
-wait --label "Update ready" --timeout 5
-swipe up
-wait --id provider-chat-detail:codex:everything --contains "Selected" --timeout 10
-# Write on B too: returning it to Commentary & tools must leave A at Conversation.
-tap --id provider-chat-detail:codex:conversation
-wait --id provider-chat-detail:codex:conversation --contains "Selected" --timeout 10
-shot providers-computer-b-conversation-only
-tap --id provider-chat-detail:codex:everything
-wait --id provider-chat-detail:codex:everything --contains "Selected" --timeout 10
+wait --id provider-status:codex --contains "owner@example.org" --timeout 15
 shot providers-computer-b
-back
-tap --id settings-provider:claude
-wait --id provider-computer --contains "Studio" --timeout 10
-wait --contains "Not signed in" --timeout 10
-wait --contains "Sign in to Claude on Studio with cupola providers login claude" --timeout 5
-shot providers-computer-b-sign-in
-back
-back
-tap --id settings-computer:diagnostic-host
-wait --id connection-rename --timeout 10
-tap --id settings-provider:codex
-wait --id provider-computer --contains "Synthetic fixture" --timeout 10
-wait --id provider-action:codex --gone --timeout 5
-wait --id codex-usage-window:primary --contains "73%" --timeout 10
-swipe up
-wait --id provider-chat-detail:codex:conversation --contains "Selected" --timeout 10
-shot providers-computer-a-persisted

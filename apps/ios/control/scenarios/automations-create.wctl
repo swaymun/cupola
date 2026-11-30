@@ -1,14 +1,58 @@
-# Create a Project schedule against the automations fixture and see the saved row.
-launch --fixture automations-fixture
-wait --id project-automation-new --timeout 15
+# On a computer that serves T3, Automations lists T3's scheduled tasks (scheduledTasks.subscribe) from the sidebar; New automation saves one with scheduledTasks.upsert; Pause, Run now and Delete send scheduledTasks.setEnabled, runNow and delete, and the rows follow T3's list; scripted T3 server only
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats,providers,scheduled-tasks
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+tap --id sidebar-automations
+wait --id automation-row:scheduled-task:fixture:morning --timeout 20
+wait --label "Morning brief"
+wait --id automation-repeat:scheduled-task:fixture:morning --contains "Every day at 9:00" --timeout 5
+wait --id automation-repeat:scheduled-task:fixture:deploys --contains "Every 2 hours" --timeout 5
+wait --id automation-last-failure:scheduled-task:fixture:deploys --contains "The run failed." --timeout 5
+shot automations-listed
+driver on
+assert --path t3wire.scheduledTaskCalls --equals '["scheduledTasks.subscribe"]' --timeout 15
+driver off
+# Create: a new chat each run in the first Project, every day at 9:00. The list is read again when the form closes.
 tap --id project-automation-new
-wait --id project-automation-thread --timeout 15
-# Fill the lower field before the keyboard covers it on the folded Duo.
+wait --id project-automation-project --timeout 15
+wait --id project-automation-destination-note --contains "Each run starts a chat" --timeout 10
+# Fill the lower field before the keyboard covers it.
 tap --id project-automation-prompt
 type "Review the launch plan."
 tap --id project-automation-name
 type "Daily launch review"
+shot automation-new
 tap --id project-automation-save --type Button
-wait --id automation-row:fixture-project-schedule --timeout 10
-wait --label "Daily launch review"
+wait --label "Daily launch review" --timeout 15
+driver on
+assert --path t3wire.scheduledTaskCalls --equals '["scheduledTasks.subscribe","scheduledTasks.upsert Daily launch review fixed_time new_thread on new","scheduledTasks.subscribe"]' --timeout 15
+assert --path t3wire.scheduledTasks --equals '["Morning brief=on/succeeded","Watch deploys=on/failed","Review each push=off/never","Daily launch review=on/never"]' --timeout 15
+driver off
 shot automation-saved
+# Pause: the row says Paused and offers Resume.
+tap --id automation-toggle:scheduled-task:fixture:morning
+wait --id automation-paused:scheduled-task:fixture:morning --timeout 10
+wait --id automation-toggle:scheduled-task:fixture:morning --contains "Resume" --timeout 5
+shot automation-paused
+# Run now: T3 marks it running and the row says where the reply goes; the run then ends on the computer.
+tap --id automation-run:scheduled-task:fixture:deploys
+wait --id automation-running:scheduled-task:fixture:deploys --timeout 10
+wait --id automation-run-notice:scheduled-task:fixture:deploys --contains "new chat" --timeout 5
+shot automation-running
+signal t3-scheduled-run-finish
+wait --id automation-running:scheduled-task:fixture:deploys --gone --timeout 15
+# Delete asks first and removes the row.
+reveal down --id automation-delete:scheduled-task:fixture:push
+tap --id automation-delete:scheduled-task:fixture:push
+wait --id automation-delete-confirm --timeout 10
+shot automation-delete-confirm
+tap --id automation-delete-confirm
+wait --id automation-row:scheduled-task:fixture:push --gone --timeout 15
+driver on
+assert --path t3wire.scheduledTaskCalls --equals '["scheduledTasks.subscribe","scheduledTasks.upsert Daily launch review fixed_time new_thread on new","scheduledTasks.subscribe","scheduledTasks.setEnabled scheduled-task:fixture:morning off","scheduledTasks.runNow scheduled-task:fixture:deploys","scheduledTasks.delete scheduled-task:fixture:push"]' --timeout 15
+assert --path t3wire.scheduledTasks --equals '["Morning brief=off/succeeded","Watch deploys=on/succeeded","Daily launch review=on/never"]' --timeout 15
+assert --path t3wire.chatRouteRequests --equals '[]'
+driver off
+shot automations-after

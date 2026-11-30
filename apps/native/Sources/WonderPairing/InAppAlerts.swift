@@ -78,21 +78,30 @@ public struct InAppAlertQueue: Sendable {
             }
             guard event.event.type == "message_state", let state = event.event.state,
                   state == "completed" || state == "failed" else { continue }
-            let key = host + "\n" + conversation + "\n" + (event.messageId ?? event.turnId ?? event.eventId) + "\n" + state
-            guard remember(key) else { continue }
-            if let occurred = Self.date(event.occurredAt), now.timeIntervalSince(occurred) > Self.staleEventAge { continue }
-            guard !onScreen.contains(address) else { replies[address] = nil; continue }
-            // A chat still waiting on a request keeps that alert; a reply
-            // finishing around it is not news.
-            guard !alerts.contains(where: { $0.address == address && $0.kind.isRequest }) else { continue }
-            let kind: InAppAlertKind = state == "failed" ? .failed : .finished
-            let reply = kind == .finished ? replies[address] : nil
-            replies[address] = nil
-            raise(InAppAlert(id: "chat\n" + host + "\n" + conversation, address: address, kind: kind,
-                             summary: reply.map { Self.oneLine($0) }, attentionID: nil, arrivedAt: now))
-            changed = true
+            if receiveReplyEnded(address, key: event.messageId ?? event.turnId ?? event.eventId, failed: state == "failed",
+                                 reply: nil, occurredAt: event.occurredAt, onScreen: onScreen, now: now) { changed = true }
         }
         return changed
+    }
+
+    /// A reply in `address` finished or failed (`key` names it, once). T3's
+    /// chat list says this directly; the live stream says it as events.
+    /// `reply` is its text when known, otherwise the one the stream saw.
+    @discardableResult
+    public mutating func receiveReplyEnded(_ address: InAppAlertAddress, key: String, failed: Bool, reply: String?,
+                                           occurredAt: String?, onScreen: Set<InAppAlertAddress>, now: Date) -> Bool {
+        guard remember(address.host + "\n" + address.conversation + "\n" + key + "\n" + (failed ? "failed" : "completed")) else { return false }
+        if let occurred = occurredAt.flatMap(Self.date), now.timeIntervalSince(occurred) > Self.staleEventAge { return false }
+        guard !onScreen.contains(address) else { replies[address] = nil; return false }
+        // A chat still waiting on a request keeps that alert; a reply
+        // finishing around it is not news.
+        guard !alerts.contains(where: { $0.address == address && $0.kind.isRequest }) else { return false }
+        let kind: InAppAlertKind = failed ? .failed : .finished
+        let text = kind == .finished ? reply ?? replies[address] : nil
+        replies[address] = nil
+        raise(InAppAlert(id: "chat\n" + address.host + "\n" + address.conversation, address: address, kind: kind,
+                         summary: text.map { Self.oneLine($0) }, attentionID: nil, arrivedAt: now))
+        return true
     }
 
     /// The Mac's pending requests after a read. New ones alert (except on the

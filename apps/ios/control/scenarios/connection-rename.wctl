@@ -9,15 +9,15 @@ wait --id sidebar-settings --timeout 10
 tap --id sidebar-settings
 # Settings lists computers and app preferences. Providers belong to a computer.
 wait --id settings-computer:diagnostic-host --timeout 10
-wait --id settings-default-models --timeout 5
+wait --id settings-agents-providers --timeout 5
 wait --id settings-provider:codex --gone --timeout 2
 shot settings-root
 tap --id settings-computer:diagnostic-host
 wait --id connection-rename --timeout 10
 wait --id connection-state --contains "Connected" --timeout 10
 wait --id connection-status --gone --timeout 2
-wait --id settings-provider:codex --timeout 5
-wait --id settings-provider:opencode --timeout 5
+# Providers are under Agents, not on the computer's page.
+wait --id settings-provider:codex --gone --timeout 2
 shot connection-name-before
 tap --id connection-rename
 # UIKit's native alert drops the SwiftUI text-field identifier. Its focused

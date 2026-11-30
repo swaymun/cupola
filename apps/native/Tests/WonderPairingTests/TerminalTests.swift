@@ -2,19 +2,63 @@ import XCTest
 @testable import WonderPairing
 
 final class TerminalTests: XCTestCase {
-    private func frame(_ sequence: UInt64, _ text: String) -> Data {
-        withUnsafeBytes(of: sequence.bigEndian) { Data($0) } + Data(text.utf8)
+    private func event(_ json: String) throws -> T3Terminal.AttachEvent {
+        try JSONDecoder().decode(T3Terminal.AttachEvent.self, from: Data(json.utf8))
     }
 
-    func testHostFramesDecode() throws {
-        XCTAssertEqual(try TerminalServerMessage.binary(frame(300, "ls\r\n")), .output(sequence: 300, bytes: Array("ls\r\n".utf8)))
-        XCTAssertThrowsError(try TerminalServerMessage.binary(Data([1, 2, 3])))
-        XCTAssertEqual(try TerminalServerMessage.text(#"{"type":"ready","sequence":12,"reset":false,"cols":80,"rows":24,"exited":false,"exitCode":null}"#),
-                       .ready(sequence: 12, reset: false, cols: 80, rows: 24, exited: false, exitCode: nil))
-        XCTAssertEqual(try TerminalServerMessage.text(#"{"type":"reset","sequence":4096}"#), .reset(sequence: 4096))
-        XCTAssertEqual(try TerminalServerMessage.text(#"{"type":"exit","exitCode":130}"#), .exit(code: 130))
-        XCTAssertEqual(try TerminalServerMessage.text(#"{"type":"closed"}"#), .closed)
-        XCTAssertThrowsError(try TerminalServerMessage.text(#"{"type":"surprise"}"#))
+    /// T3's `terminal.attach` items (`TerminalAttachStreamEvent`) as the sheet
+    /// draws them: a snapshot clears and replays its history from offset zero,
+    /// output follows by this view's own byte count, and a later snapshot
+    /// (a restart, or a resync after a slow reader) starts over.
+    func testT3AttachEventsBecomeTheSheetsMessages() throws {
+        let snapshot = #"{"type":"snapshot","snapshot":{"threadId":"t","terminalId":"term-1","cwd":"/work/app","worktreePath":null,"status":"running","pid":7,"history":"% ls\r\n","exitCode":null,"exitSignal":null,"label":"zsh","updatedAt":"2026-11-22T10:00:00Z","sequence":4,"cols":100,"rows":30}}"#
+        var reader = T3Terminal.Reader()
+        XCTAssertEqual(reader.read(try event(snapshot)), [
+            .message(.ready(sequence: 0, reset: true, cols: 100, rows: 30, exited: false, exitCode: nil)),
+            .message(.output(sequence: 0, bytes: Array("% ls\r\n".utf8))),
+        ])
+        XCTAssertEqual(reader.read(try event(#"{"type":"output","threadId":"t","terminalId":"term-1","sequence":5,"data":"é ok"}"#)),
+                       [.message(.output(sequence: 6, bytes: Array("é ok".utf8)))])
+        XCTAssertEqual(reader.read(try event(#"{"type":"activity","threadId":"t","terminalId":"term-1","hasRunningSubprocess":true,"label":"vim","cols":120,"rows":40}"#)),
+                       [.grid(cols: 120, rows: 40)])
+        XCTAssertEqual(reader.read(try event(#"{"type":"activity","threadId":"t","terminalId":"term-1","hasRunningSubprocess":false,"label":"zsh"}"#)), [])
+        XCTAssertEqual(reader.read(try event(#"{"type":"cleared","threadId":"t","terminalId":"term-1"}"#)), [.message(.reset(sequence: 11))])
+        // T3 Code v0.1.13: a clear that cut a control sequence names its start, drawn again after the clear
+        // so the sequence's end in later output is not shown as text.
+        XCTAssertEqual(reader.read(try event(#"{"type":"cleared","threadId":"t","terminalId":"term-1","sequence":9,"pendingControlSequence":"\u001b]0;ti"}"#)),
+                       [.message(.reset(sequence: 11)), .message(.output(sequence: 11, bytes: Array("\u{1B}]0;ti".utf8)))])
+        XCTAssertEqual(reader.read(try event(#"{"type":"output","threadId":"t","terminalId":"term-1","sequence":10,"data":"tle\u0007% "}"#)),
+                       [.message(.output(sequence: 17, bytes: Array("tle\u{07}% ".utf8)))])
+        XCTAssertEqual(reader.read(try event(#"{"type":"exited","threadId":"t","terminalId":"term-1","exitCode":3,"exitSignal":null}"#)), [.message(.exit(code: 3))])
+        XCTAssertEqual(reader.read(try event(#"{"type":"closed","threadId":"t","terminalId":"term-1"}"#)), [.message(.closed)])
+        XCTAssertEqual(reader.read(try event(#"{"type":"something-new","threadId":"t","terminalId":"term-1"}"#)), [])
+        // A second snapshot replays from zero, and the cursor clears for it.
+        var cursor = TerminalStreamCursor(held: 11)
+        let again = reader.read(try event(snapshot))
+        guard case .message(let ready)? = again.first else { return XCTFail("no ready") }
+        XCTAssertEqual(cursor.accept(ready), .clear)
+        XCTAssertEqual(again.last, .message(.output(sequence: 0, bytes: Array("% ls\r\n".utf8))))
+    }
+
+    /// Input goes as the keyboard's bytes (`binary`: one Latin-1 unit per
+    /// byte), so a character split across two writes reaches the shell whole.
+    func testT3WriteCarriesBytesAndSessionsKeepTheirThread() throws {
+        let id = try XCTUnwrap(T3Terminal.ID(T3Terminal.ID(threadId: "thread:1", terminalId: "term-2").sessionID))
+        XCTAssertEqual(id, T3Terminal.ID(threadId: "thread:1", terminalId: "term-2"))
+        XCTAssertNil(T3Terminal.ID("term_0123"))
+        let write = T3Terminal.WriteInput(id, bytes: [0x61, 0xC3, 0x03])
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(write)) as? [String: Any])
+        XCTAssertEqual(json["data"] as? String, "a\u{C3}\u{03}")
+        XCTAssertEqual(json["binary"] as? Bool, true)
+        XCTAssertEqual(json["threadId"] as? String, "thread:1")
+        XCTAssertEqual(json["terminalId"] as? String, "term-2")
+        XCTAssertEqual(T3Terminal.nextTerminalId(taken: ["term-1", "term-3"]), "term-2")
+        let list = try JSONDecoder().decode(T3Terminal.MetadataEvent.self, from: Data(#"{"type":"snapshot","terminals":[{"threadId":"other","terminalId":"term-1","cwd":"/x","worktreePath":null,"status":"running","pid":1,"exitCode":null,"exitSignal":null,"hasRunningSubprocess":false,"label":"zsh","updatedAt":"u"},{"threadId":"thread:1","terminalId":"term-10","cwd":"/work/app","worktreePath":null,"status":"exited","pid":null,"exitCode":2,"exitSignal":null,"hasRunningSubprocess":false,"label":"","updatedAt":"u"},{"threadId":"thread:1","terminalId":"term-2","cwd":"/work/app","worktreePath":null,"status":"running","pid":3,"exitCode":null,"exitSignal":null,"hasRunningSubprocess":true,"label":"vim","updatedAt":"u"}]}"#.utf8))
+        let sessions = try XCTUnwrap(list.sessions(threadId: "thread:1"))
+        XCTAssertEqual(sessions.map(\.id), [id.sessionID, T3Terminal.ID(threadId: "thread:1", terminalId: "term-10").sessionID])
+        XCTAssertEqual(sessions.map(\.title), ["app", "app"])
+        XCTAssertEqual(sessions.map(\.shell), ["vim", "Shell"])
+        XCTAssertEqual(sessions.map(\.exited), [false, true])
     }
 
     /// A reconnect resumes from what was drawn: overlapping output is trimmed
@@ -49,32 +93,11 @@ final class TerminalTests: XCTestCase {
         XCTAssertEqual(cursor.held, 9_000)
     }
 
-    func testAttachCarriesProofAndHeldOffset() throws {
-        let attach = TerminalAttach(deviceId: "d", csrfToken: "c", challengeId: "ch", signature: "s", sequence: 42, cols: 90, rows: 30)
-        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(attach)) as? [String: Any]
-        XCTAssertEqual(json?["sequence"] as? Int, 42)
-        XCTAssertEqual(json?["challengeId"] as? String, "ch")
-        XCTAssertEqual(json?["cols"] as? Int, 90)
-        XCTAssertEqual(OpenTerminalRequest(cols: 1, rows: 9_999), OpenTerminalRequest(cols: 2, rows: 300))
-    }
-
     func testPasteBracketsOnlyWhenTheProgramAsks() {
         XCTAssertEqual(TerminalPaste.bytes("ls\r\necho hi", bracketed: false), Array("ls\recho hi".utf8))
         XCTAssertEqual(TerminalPaste.bytes("a\nb", bracketed: true), Array("\u{1b}[200~a\nb\u{1b}[201~".utf8))
         // An embedded end marker cannot close the bracket and run the rest.
         XCTAssertEqual(TerminalPaste.bytes("x\u{1b}[201~rm -rf", bracketed: true), Array("\u{1b}[200~x[201~rm -rf\u{1b}[201~".utf8))
-    }
-
-    func testSocketURLRejectsUnexpectedTerminalIDs() throws {
-        let saved = SavedConnection(origin: "https://mac.example.ts.net",
-                                    credential: Credential(sessionToken: "t", deviceId: "d", csrfToken: "c", hostInstallationId: "h", expiresAtMs: nil))
-        let api = PairingAPI()
-        let task = try api.terminalSocket(connection: saved, terminalID: "term_0123abcd")
-        XCTAssertEqual(task.originalRequest?.url?.absoluteString, "wss://mac.example.ts.net/api/v1/terminals/term_0123abcd/socket")
-        XCTAssertEqual(task.originalRequest?.value(forHTTPHeaderField: "Cookie"), "__Host-wonder_session=t")
-        task.cancel()
-        XCTAssertThrowsError(try api.terminalSocket(connection: saved, terminalID: "term_../../events"))
-        XCTAssertThrowsError(try api.terminalSocket(connection: saved, terminalID: "other"))
     }
 
     func testProjectsResponseReadsTerminalVersion() throws {

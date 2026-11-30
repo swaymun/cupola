@@ -20,6 +20,10 @@ public struct RewindConversationResponse: Decodable, Equatable, Sendable {
     public let filesRestored: Bool
     public let filesChanged: Int?
     public let filesSkipped: Int?
+    public init(historyRevision: UInt64, removedTurns: Int, filesRestored: Bool, filesChanged: Int? = nil, filesSkipped: Int? = nil) {
+        self.historyRevision = historyRevision; self.removedTurns = removedTurns; self.filesRestored = filesRestored
+        self.filesChanged = filesChanged; self.filesSkipped = filesSkipped
+    }
 }
 
 /// Settings > Providers: per provider that can restore files on rewind, whether

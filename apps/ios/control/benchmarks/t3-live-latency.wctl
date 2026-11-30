@@ -1,0 +1,53 @@
+# One measured run against a paired computer that serves T3 (a throwaway host; never the owner's):
+# cold launch, Chats, Settings, open a long chat, scroll it, type, send. Not a pass/fail scenario and not nightly:
+# the app's own journal holds the times (perf.* flows and the readiness of sidebar.open, settings.open, chat.open and
+# composer.type), read back with apps/ios/control/benchmarks/perf-journal.py. Replace LONG_THREAD with the long
+# chat's <provider>:<threadId> (its row is project-thread:<provider>:<threadId>) and HOST_ID with the computer's id (the Chats list's
+# computer-filter:<id> pill, so the row is on screen whatever else the phone has paired) before running; the chat's agent must cost nothing to send to
+# (T3's replay agent, see clients/t3/cupola/modules/t3-socket/test/seedHost.ts). `-perf-capture` records frame gaps.
+# On the iPhone 11 the last run's state carries over (the computer filter, the open Project, a tap dropped while
+# Settings loads), so make each pass start alike there: before the filter tap add `tap --id computer-filter:all`,
+# after it `tap --id project-disclosure:<projectId> --unless project-thread:LONG_THREAD`, and after the back tap
+# `tap --id BackButton --unless open-sidebar` (`--unless` is the phone runner's; wonderctl has no such option).
+# Then the Project's chats are listed at every drawer open (perf-journal.py prints the row counts).
+# The phone's times include the test runner reading the screen on the app's main thread between steps (about a third
+# of the main thread's time while the chat opens and scrolls, measured with Time Profiler): compare passes with
+# each other, not with a hand on the phone. apps/ios/control/benchmarks/trace-summary.py reads a trace's samples.
+# Simulator: scripts/wonderctl run FILE. iPhone 11: copy to apps/ios/control/scenarios/ and scripts/device-runner run.
+launch --arg=-perf-capture
+wait --id open-sidebar --timeout 40
+pause 4
+tap --id open-sidebar
+pause 2
+wait --id sidebar-settings --timeout 15
+tap --id computer-filter:HOST_ID
+pause 2
+tap --id sidebar-settings
+wait --id settings-add-computer --timeout 15
+pause 2
+tap --id BackButton
+pause 1
+tap --id open-sidebar
+pause 2
+wait --id project-thread:LONG_THREAD --timeout 15
+tap --id project-thread:LONG_THREAD
+wait --id message-draft --timeout 30
+wait --id copy-reply --timeout 30
+pause 2
+swipe down
+swipe down
+swipe down
+swipe up
+swipe up
+swipe up
+pause 1
+tap --id message-draft
+type "Perf turn from the phone"
+pause 1
+tap --id send-message
+pause 6
+tap --id open-sidebar
+pause 2
+wait --id sidebar-new-chat --timeout 15
+tap --id sidebar-new-chat
+pause 7

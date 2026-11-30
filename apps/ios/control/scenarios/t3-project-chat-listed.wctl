@@ -1,0 +1,41 @@
+# On a computer that serves T3, a Project's chats are listed under it: a new Project's first chat opens its folder (it was left closed, so Search was the only way back), the folder icon closes and opens it without starting a chat, and opening a chat from elsewhere (a notification, Search) opens its Project's folder. Scripted T3 server only, no model
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats,providers
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-row:project:fixture:cupola --timeout 20
+tap --id sidebar-add-project
+tap --id add-project-new-folder
+tap --id new-folder-name
+type "Recipes"
+tap --id new-folder-create
+wait --id new-chat-draft --timeout 20
+tap --id new-chat-draft --type TextArea
+type "Plan the spring menu"
+tap --id new-chat-send
+wait --id message-draft --timeout 20
+sidebar open
+wait --label "Collapse Recipes" --timeout 15
+wait --label "Plan the spring menu" --contains "Codex" --timeout 15
+shot t3-project-chat-listed
+# The folder icon is the way to close and open a Project; neither starts a chat.
+tap --label "Collapse Recipes"
+wait --label "Expand Recipes" --timeout 10
+wait --label "Plan the spring menu" --contains "Codex" --gone --timeout 10
+shot t3-project-chat-folder-closed
+tap --label "Expand Recipes"
+wait --label "Plan the spring menu" --contains "Codex" --timeout 10
+wait --id new-chat-draft --never 2
+sidebar closed
+wait --id message-draft --timeout 5
+driver on
+assert --path t3wire.dispatched --equals '["Plan the spring menu"]'
+# A chat opened from outside the list has its folder opened too.
+open-thread thread:fixture:chat-1 --host diagnostic-host
+assert --path t3wire.open.thread:fixture:chat-1.status --equals '"live"' --timeout 15
+driver off
+sidebar open
+wait --label "Collapse Cupola" --timeout 15
+wait --id project-thread:claude:thread:fixture:chat-1 --timeout 15
+shot t3-project-chat-opened-folder

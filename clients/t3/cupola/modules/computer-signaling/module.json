@@ -1,0 +1,24 @@
+{
+  "group": "computer-signaling",
+  "ported": true,
+  "owns": "WebRTC signaling for a computer session: poll, answer, candidate, close",
+  "rpcMethods": [],
+  "httpRoutes": [
+    "POST /api/v1/computer/sessions/{id}/signaling",
+    "POST /api/v1/computer/sessions/{id}/signaling/answer",
+    "POST /api/v1/computer/sessions/{id}/signaling/candidate",
+    "POST /api/v1/computer/sessions/{id}/signaling/close"
+  ],
+  "rust": [
+    {
+      "path": "crates/wonderd/src/computer_sessions.rs",
+      "lines": "1628-2035",
+      "note": "signal_binding_error through signal_close",
+      "count": 408
+    }
+  ],
+  "rustLines": 408,
+  "oracle": "tests/oracle/computer-signaling",
+  "existingOracles": [],
+  "docs": []
+}

@@ -1,0 +1,53 @@
+# devices: iphone
+# A paired computer that stops answering says why in one sentence, with at most one
+# action, and comes back by itself (no relaunch, no tap). The scripted T3 computer only;
+# nothing is sent. `signal mac-gone` stops Cupola on it (its stream ends, its routes
+# refuse or, with mac-silent, do not answer) and `signal mac-back` starts it again; the
+# app notices and recovers by its own checks. Two launches: Cupola stopped on a computer
+# that is on (the chat's composer line and Chats), then a computer that does not answer
+# at all, opened on a chat with nothing saved.
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats --fixture mac-offline
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-thread:claude:thread:fixture:chat-1 --timeout 20
+tap --id project-thread:claude:thread:fixture:chat-1
+wait --id message-draft --timeout 15
+shot host-down-connected
+signal mac-gone
+wait --id composer-mac-unreachable --timeout 40
+wait --contains "Cupola isn’t running on Synthetic fixture: open Cupola on that computer." --timeout 10
+wait --id composer-reconnect --timeout 10
+shot host-down-stopped
+sidebar open
+wait --contains "Cupola isn’t running on Synthetic fixture: open Cupola on that computer." --timeout 10
+shot host-down-chats
+sidebar closed
+signal mac-back
+wait --id composer-mac-unreachable --gone --timeout 40
+driver on
+assert --path t3wire.live --equals true --timeout 20
+driver off
+wait --id message-draft --timeout 10
+pause 2
+shot host-down-recovered
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats --fixture mac-offline --fixture mac-silent
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-thread:claude:thread:fixture:chat-1 --timeout 20
+signal mac-gone
+wait --contains "Synthetic fixture isn’t answering: check that it’s on and awake, with Cupola open." --timeout 40
+tap --id project-thread:claude:thread:fixture:chat-1
+wait --id chat-offline --timeout 15
+wait --id chat-offline-try-again --timeout 10
+shot host-down-silent-chat
+signal mac-back
+wait --id message-draft --timeout 40
+wait --id chat-offline --gone --timeout 10
+driver on
+assert --path t3wire.live --equals true --timeout 20
+driver off
+shot host-down-silent-recovered

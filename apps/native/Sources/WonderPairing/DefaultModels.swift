@@ -47,8 +47,6 @@ public struct ModelVisibility: Codable, Equatable, Sendable {
     }
     public let families: [Family]
     public func models(_ family: AgentFamily) -> [Model] { families.first { $0.family == family }?.models ?? [] }
-    public static let path = "/api/v1/settings/model-visibility"
-    public static func path(_ family: AgentFamily) -> String { path + "/" + family.rawValue }
     public static func body(hidden: [String]) throws -> Data { try JSONSerialization.data(withJSONObject: ["hiddenModels": hidden]) }
 }
 
@@ -68,10 +66,8 @@ public struct DefaultModelPreferences: Decodable, Equatable, Sendable {
         }
     }
     public var families: [Entry]
-    /// Per-computer New chat default. Older hosts omit it, meaning off.
-    public var startsInT3Code: Bool?
-    public init(families: [Entry], startsInT3Code: Bool = false) {
-        self.families = families; self.startsInT3Code = startsInT3Code
+    public init(families: [Entry]) {
+        self.families = families
     }
     public func entry(_ family: AgentFamily) -> Entry { families.first { $0.family == family } ?? Entry(family: family) }
 }

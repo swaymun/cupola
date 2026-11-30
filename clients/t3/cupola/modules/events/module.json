@@ -1,0 +1,39 @@
+{
+  "group": "events",
+  "ported": true,
+  "owns": "the host event stream: cursors, the checkpoint, subscribe/unsubscribe over RPC and the `/api/v1/events` socket",
+  "rpcMethods": [
+    "events.checkpoint",
+    "events.subscribe",
+    "events.unsubscribe"
+  ],
+  "httpRoutes": [
+    "GET /api/v1/events",
+    "GET /api/v1/sync/checkpoint",
+    "GET /api/v1/events/challenge"
+  ],
+  "rust": [
+    {
+      "path": "crates/wonderd/src/sync.rs",
+      "count": 1455
+    },
+    {
+      "path": "crates/wonder-store/src/sync.rs",
+      "count": 913
+    },
+    {
+      "path": "crates/wonderd/src/lib.rs",
+      "lines": "7696-7738",
+      "note": "events_socket, event_challenge",
+      "count": 43
+    }
+  ],
+  "rustLines": 2411,
+  "oracle": "tests/oracle/events",
+  "existingOracles": [
+    "clients/chrome/tests/browser/e2e-host.spec.ts"
+  ],
+  "docs": [
+    "docs/protocol/RPC.md#events"
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "extends": "../../upstream/tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "lib": ["ESNext", "esnext.disposable"]
+  },
+  "include": ["src", "test", "vite.config.ts"],
+  // Run with bun and checked as it runs: it drives the oracle (tests/oracle/tools), written for bun without Effect.
+  "exclude": ["test/runner-repair.e2e.ts"]
+}

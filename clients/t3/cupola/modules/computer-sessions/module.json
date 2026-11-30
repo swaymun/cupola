@@ -1,0 +1,59 @@
+{
+  "group": "computer-sessions",
+  "ported": true,
+  "owns": "computer sessions: create, read, quality, admission, control acquire/heartbeat/input/release/resume, end, agent takeover requests",
+  "rpcMethods": [],
+  "httpRoutes": [
+    "POST /api/v1/computer/sessions",
+    "GET /api/v1/computer/sessions/{id}",
+    "DELETE /api/v1/computer/sessions/{id}",
+    "POST /api/v1/computer/sessions/{id}/quality",
+    "POST /api/v1/computer/sessions/{id}/admission",
+    "POST /api/v1/computer/sessions/{id}/control/acquire",
+    "POST /api/v1/computer/sessions/{id}/control/heartbeat",
+    "POST /api/v1/computer/sessions/{id}/control/input",
+    "POST /api/v1/computer/sessions/{id}/control/release",
+    "POST /api/v1/computer/sessions/{id}/control/resume",
+    "GET /api/v1/computer/takeover-requests",
+    "POST /api/v1/computer/takeover-requests/{id}/decline"
+  ],
+  "rust": [
+    {
+      "path": "crates/wonderd/src/computer_sessions.rs",
+      "lines": "1-1627",
+      "note": "helper channel, types",
+      "count": 1627
+    },
+    {
+      "path": "crates/wonderd/src/computer_sessions.rs",
+      "lines": "2768-5065",
+      "note": "create through end",
+      "count": 2298
+    },
+    {
+      "path": "crates/wonderd/src/computer_sessions.rs",
+      "lines": "7020-7474",
+      "note": "agent takeover requests",
+      "count": 455
+    },
+    {
+      "path": "crates/wonderd/src/computer_sessions.rs",
+      "lines": "5066-7019",
+      "note": "tests",
+      "count": 1954
+    },
+    {
+      "path": "crates/wonder-store/src/computer_sessions.rs",
+      "count": 1663
+    }
+  ],
+  "rustLines": 7997,
+  "oracle": "tests/oracle/computer-sessions",
+  "existingOracles": [
+    "packages/protocol/fixtures/computer-approval-v1.json",
+    "packages/protocol/fixtures/computer-clipboard-v1.json"
+  ],
+  "docs": [
+    "docs/protocol/RPC.md#computer-key-names"
+  ]
+}

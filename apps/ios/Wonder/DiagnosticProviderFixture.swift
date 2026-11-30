@@ -11,61 +11,21 @@ extension DiagnosticSubagentFixture {
     }
     static var recoveryUnresolved: Bool { recoveryCase != nil && !signalled("recovery-resolved") }
 
+    /// The recovery drafts' attachment: a small PNG. SHA-256 c4772a8d…b36cc.
+    static func recoveryFile() throws -> StagedFile {
+        try StagedFile(name: "recovery.png", mimeType: "image/png", data: Data(base64Encoded:
+            "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR42mPQqDiBFTEMLQkAAtVaAbl+5LMAAAAASUVORK5CYII=")!)
+    }
+
     @MainActor static func seedRecoveryDraft() {
         guard recoveryCase != nil else { return }
         var draft = NewChatDraft(destination: .project(id: "read-project"), text: "Keep my recovery draft",
                                  family: .claude, model: "claude:sonnet")
-        draft.startsInT3Code = ["expired", "unreachable"].contains(recoveryCase ?? "")
-        let file = try! StagedFile(name: "recovery.txt", mimeType: "text/plain", data: Data("Recovery attachment must survive.".utf8))
-        draft.attachments = [try! NewChatDraftStore.stage(file)]
+        draft.attachments = [try! NewChatDraftStore.stage(recoveryFile())]
         NewChatDraftStore.save(draft, host: hostID)
         NewChatDraftStore.lastHost = hostID
     }
 
-    /// OpenCode and Cursor enabled in T3 Code; offline catalog fixture only.
-    static var t3CodeProvidersFixture: Bool { ProcessInfo.processInfo.arguments.contains("-diagnostics-t3-code-providers") }
-
-    /// Same wire shape as wonderd's projection of orchestrator_capabilities.
-    static func t3PickerCatalog(search: String? = nil) -> [String: Any] {
-        func model(_ native: String, _ name: String, _ family: String, _ instance: String, _ efforts: [String], fast: Bool) -> [String: Any] {
-            ["id": "t3:\(instance):\(native)", "displayName": name, "agentFamily": family, "hidden": false,
-             "reasoningEfforts": efforts.map { ["id": $0, "label": $0.capitalized] },
-             "defaultReasoningEffort": efforts.first as Any? ?? NSNull(),
-             "serviceTiers": fast ? [["id": "default", "label": "Standard"], ["id": "fast", "label": "Fast"]] : [],
-             "defaultServiceTier": fast ? "default" : NSNull()]
-        }
-        var providers: [[String: Any]] = [
-            ["instanceId": "claudeAgent", "family": "claude", "name": "Claude in T3 Code",
-             "runtimeModes": ["approval-required", "auto-accept-edits", "full-access"],
-             "models": [model("claude-sonnet-5-5", "Claude Sonnet fixture", "claude", "claudeAgent", ["medium"], fast: false),
-                        model("claude-opus-5-5", "Opus in T3 Code", "claude", "claudeAgent", ["high", "medium", "low"], fast: true)]],
-            ["instanceId": "codex", "family": "codex", "name": "Codex in T3 Code",
-             "omittedModels": 1,
-             "runtimeModes": ["approval-required", "full-access"],
-             "models": [model("gpt-6.1", "GPT in T3 Code", "codex", "codex", ["low", "medium", "high"], fast: true)]]
-        ]
-        if t3CodeProvidersFixture {
-            providers += [
-                ["instanceId": "opencode", "family": "opencode", "name": "OpenCode in T3 Code",
-                 "runtimeModes": ["full-access"],
-                 "models": [model("opencode/beam-free", "Beam Free in T3 Code", "opencode", "opencode", [], fast: false)]],
-                ["instanceId": "cursor", "family": "cursor", "name": "Cursor in T3 Code",
-                 "runtimeModes": ["full-access"],
-                 "models": [model("grok-4.7", "Grok 4.7 in T3 Code", "cursor", "cursor", [], fast: false)]]
-            ]
-        }
-        if let search, !search.isEmpty {
-            providers[1]["models"] = (providers[1]["models"] as! [[String: Any]])
-                + [model("gpt-6.1-pro", "Pro in T3 Code", "codex", "codex", ["high"], fast: false)]
-            for index in providers.indices {
-                providers[index]["models"] = (providers[index]["models"] as! [[String: Any]]).filter {
-                    ($0["id"] as? String)?.localizedCaseInsensitiveContains(search) == true
-                        || ($0["displayName"] as? String)?.localizedCaseInsensitiveContains(search) == true
-                }
-            }
-        }
-        return ["providers": providers]
-    }
     /// Use the several-computers fixture for host isolation.
     /// Distinct origins let the transport route the actual selected model's requests.
     static var providerComputersFixture: Bool { severalComputersFixture }
@@ -91,10 +51,9 @@ extension DiagnosticSubagentFixture {
 
     /// One family owns the fixture's sidebar row, detail and model controls.
     static var projectFamily: AgentFamily {
-        if composerCompletionFixture && composerCodexFixture { return .codex }
         if cursorFixture { return .cursor }
         if opencodeFixture { return .opencode }
-        if currentStepFixture || promptSuggestionFixture || composerCompletionFixture || turnCollapseFixture || taskWakesFixture { return .claude }
+        if currentStepFixture || promptSuggestionFixture || turnCollapseFixture || taskWakesFixture { return .claude }
         if !projectReadFixture { return .codex }
         if sendClaudeFixture { return .claude }
         if projectActionsFixture || projectArchiveFixture || projectSpeedFixture
@@ -109,6 +68,7 @@ extension DiagnosticSubagentFixture {
         case .claude: return saved ?? "claude:sonnet"
         case .opencode: return saved ?? "opencode:local/fixture"
         case .cursor: return saved ?? "cursor:default[]"
+        case .other(let name): return saved ?? name + ":fixture" // never chosen: fixtures start known agents
         }
     }
 

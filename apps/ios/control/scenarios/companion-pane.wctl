@@ -56,8 +56,8 @@ launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-un
 driver off
 wait --id open-sidebar --timeout 30
 sidebar open
-wait --id pinned-thread:claude:read-fixture --timeout 20
-tap --id pinned-thread:claude:read-fixture
+wait --id pinned-thread:codex:fixture-parent-conversation --timeout 20
+tap --id pinned-thread:codex:fixture-parent-conversation
 wait --id conversation-title-menu --timeout 20
 tap --id conversation-title-menu
 wait --contains "Pull requests" --timeout 5
@@ -131,12 +131,12 @@ wait --id computer-session-container --gone --timeout 5
 # The agent task uses its selected Tasks pill; Details keeps its own close.
 # Both open in the pane with the chat beside them.
 driver on
-launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-subagents --fixture project-claude-tasks
+launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-subagents
 driver off
 wait --id open-sidebar --timeout 30
 sidebar open
-wait --id pinned-thread:codex:read-fixture --timeout 20
-tap --id pinned-thread:codex:read-fixture
+wait --id pinned-thread:codex:fixture-parent-conversation --timeout 20
+tap --id pinned-thread:codex:fixture-parent-conversation
 wait --id project-subagent-status-pill --timeout 15
 tap --id project-subagent-status-pill
 wait --id project-subagent-roster:fixture-child-thread --timeout 10

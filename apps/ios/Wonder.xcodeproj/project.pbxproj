@@ -12,8 +12,8 @@
 		E33A00000000000000000A5E2 /* UsageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E33A00000000000000000A5E1 /* UsageView.swift */; };
 		E33A00000000000000000B5C2 /* RescueViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E33A00000000000000000B5C1 /* RescueViews.swift */; };
 		5CE700000000000000000001 /* SketchSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CE700000000000000000002 /* SketchSheet.swift */; };
-		6E3100000000000000000001 /* NativeReplyUI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E3100000000000000000002 /* NativeReplyUI.swift */; };
-		6E3100000000000000000003 /* HTMLVisualPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E3100000000000000000004 /* HTMLVisualPage.swift */; };
+		6E3100000000000000000001 /* NativeTable.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E3100000000000000000002 /* NativeTable.swift */; };
+		6E3100000000000000000003 /* HTMLPageCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E3100000000000000000004 /* HTMLPageCache.swift */; };
         51A900000000000000000001 /* PreparedChatViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51A900000000000000000002 /* PreparedChatViews.swift */; };
 		B80A7C9FEC3145C794C23801 /* SidebarPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B80A7C9FEC3145C794C23802 /* SidebarPresenter.swift */; };
 		B74ABCDE0000000000000001 /* ProjectShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = B74ABCDE0000000000000002 /* ProjectShortcuts.swift */; };
@@ -24,7 +24,6 @@
 		CEA100000000000000000041 /* ComposerCompletion.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEA100000000000000000042 /* ComposerCompletion.swift */; };
 		CEB200000000000000000021 /* SelectedCodexSkills.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEB200000000000000000022 /* SelectedCodexSkills.swift */; };
 		CEA100000000000000000031 /* DiagnosticPromptSuggestion.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEA100000000000000000032 /* DiagnosticPromptSuggestion.swift */; };
-		CEA100000000000000000043 /* DiagnosticComposerCompletion.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEA100000000000000000044 /* DiagnosticComposerCompletion.swift */; };
 		B700000000000000000000B1 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = B700000000000000000000F1 /* PrivacyInfo.xcprivacy */; };
 		B700000000000000000000B2 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = B700000000000000000000F2 /* PrivacyInfo.xcprivacy */; };
 		B700000000000000000000B3 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = B700000000000000000000F3 /* PrivacyInfo.xcprivacy */; };
@@ -50,7 +49,6 @@
 		19676721D0C33BD9EDCB60A9 /* DiagnosticScenarios.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5AA3A14AB81C67C8DDCB7B6 /* DiagnosticScenarios.swift */; };
 		CBF83885753E42D5BF2FE0E1 /* DiagnosticProviderFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC1A0338C30D4B689D5A81CF /* DiagnosticProviderFixture.swift */; };
 		DE40DE40DE40DE40DE40DE01 /* DemoMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE40DE40DE40DE40DE40DE02 /* DemoMode.swift */; };
-		5E3A7D0C2B1F4E6A9C8D0E12 /* DiagnosticRewindFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E3A7D0C2B1F4E6A9C8D0E13 /* DiagnosticRewindFixture.swift */; };
 		221AE19300F904CA9DEB5CED /* PushPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 909B485EDED5FBC663A6C8A5 /* PushPreview.swift */; };
 		26887CC3693F840C83461F90 /* PushPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 909B485EDED5FBC663A6C8A5 /* PushPreview.swift */; };
 		5099615A08B198A187DA2B1B /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4E2F05DCDF1EF93891E66147 /* Foundation.framework */; };
@@ -98,15 +96,23 @@
 		BA9F00000000000000000121 /* DiagnosticPullRequestDetails.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA9F00000000000000000122 /* DiagnosticPullRequestDetails.swift */; };
 		BA9F00000000000000000003 /* PushNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA9F00000000000000000004 /* PushNotifications.swift */; };
 		AC0C00000000000000000003 /* NotificationAccountView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC0C00000000000000000004 /* NotificationAccountView.swift */; };
+		AC0C000000000000005E5001 /* SettingsPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC0C000000000000005E5002 /* SettingsPages.swift */; };
+		AC0C000000000000005E6001 /* ProviderAccountViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC0C000000000000005E6002 /* ProviderAccountViews.swift */; };
 		AC0C00000000000000000001 /* WonderAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC0C00000000000000000002 /* WonderAccount.swift */; };
 		AC0C00000000000000000007 /* ReleaseNotes.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC0C00000000000000000008 /* ReleaseNotes.swift */; };
 		AC0C00000000000000000005 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC0C00000000000000000006 /* OnboardingView.swift */; };
 		1AB0BA1E0000000000000001 /* InAppBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AB0BA1E0000000000000002 /* InAppBanner.swift */; };
 		BA9F00000000000000000005 /* ComposerApprovalSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA9F00000000000000000006 /* ComposerApprovalSettings.swift */; };
 		C30000000000000000000001 /* AutomationsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C30000000000000000000002 /* AutomationsView.swift */; };
-		C30000000000000000000003 /* AutomationUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C30000000000000000000004 /* AutomationUITests.swift */; };
 		7E7A00000000000000000001 /* TerminalSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E7A00000000000000000011 /* TerminalSheet.swift */; };
 		7E7A00000000000000000002 /* DiagnosticTerminalFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E7A00000000000000000012 /* DiagnosticTerminalFixture.swift */; };
+		F3F1C0000000000000000000 /* DiagnosticT3Fixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3F1C0000000000000000100 /* DiagnosticT3Fixture.swift */; };
+		F3F1C0000000000000000010 /* T3Wire.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3F1C0000000000000000110 /* T3Wire.swift */; };
+		F3F1C0000000000000000001 /* T3ScriptedPipe.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3F1C0000000000000000101 /* T3ScriptedPipe.swift */; };
+		F3F1C0000000000000000002 /* ScriptedPipeServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3F1C0000000000000000102 /* ScriptedPipeServer.swift */; };
+		F3F1C0000000000000000003 /* ScriptedPipeRecipes.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3F1C0000000000000000103 /* ScriptedPipeRecipes.swift */; };
+		F3F1C0000000000000000004 /* T3LayoutRecipe.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3F1C0000000000000000104 /* T3LayoutRecipe.swift */; };
+		F3F1C0000000000000000005 /* T3ProviderStates.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3F1C0000000000000000105 /* T3ProviderStates.swift */; };
 		7E7A00000000000000000003 /* SwiftTerm-LICENSE.md in Resources */ = {isa = PBXBuildFile; fileRef = 7E7A00000000000000000013 /* SwiftTerm-LICENSE.md */; };
 		7E7A00000000000000000004 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = 7E7A00000000000000000021 /* SwiftTerm */; };
 		A1000000000000000AC00001 /* WebRTC-NOTICES.txt in Resources */ = {isa = PBXBuildFile; fileRef = A1000000000000000AC00002 /* WebRTC-NOTICES.txt */; };
@@ -212,8 +218,8 @@
 		E33A00000000000000000A5E1 /* UsageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsageView.swift; sourceTree = "<group>"; };
 		E33A00000000000000000B5C1 /* RescueViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RescueViews.swift; sourceTree = "<group>"; };
 		5CE700000000000000000002 /* SketchSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SketchSheet.swift; sourceTree = "<group>"; };
-		6E3100000000000000000002 /* NativeReplyUI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NativeReplyUI/NativeReplyUI.swift"; sourceTree = "<group>"; };
-		6E3100000000000000000004 /* HTMLVisualPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NativeReplyUI/HTMLVisualPage.swift"; sourceTree = "<group>"; };
+		6E3100000000000000000002 /* NativeTable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NativeReplyUI/NativeTable.swift"; sourceTree = "<group>"; };
+		6E3100000000000000000004 /* HTMLPageCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTMLPageCache.swift; sourceTree = "<group>"; };
         51A900000000000000000002 /* PreparedChatViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Presentation/PreparedChatViews.swift"; sourceTree = "<group>"; };
 		B80A7C9FEC3145C794C23802 /* SidebarPresenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarPresenter.swift; sourceTree = "<group>"; };
 		B74ABCDE0000000000000002 /* ProjectShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectShortcuts.swift; sourceTree = "<group>"; };
@@ -224,7 +230,6 @@
 		CEA100000000000000000042 /* ComposerCompletion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerCompletion.swift; sourceTree = "<group>"; };
 		CEB200000000000000000022 /* SelectedCodexSkills.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectedCodexSkills.swift; sourceTree = "<group>"; };
 		CEA100000000000000000032 /* DiagnosticPromptSuggestion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticPromptSuggestion.swift; sourceTree = "<group>"; };
-		CEA100000000000000000044 /* DiagnosticComposerCompletion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticComposerCompletion.swift; sourceTree = "<group>"; };
 		B700000000000000000000F1 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		B700000000000000000000F2 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		B700000000000000000000F3 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
@@ -290,6 +295,13 @@
 		C0A9E0000000000000000002 /* CompanionPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionPane.swift; sourceTree = "<group>"; };
 		7E7A00000000000000000011 /* TerminalSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSheet.swift; sourceTree = "<group>"; };
 		7E7A00000000000000000012 /* DiagnosticTerminalFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticTerminalFixture.swift; sourceTree = "<group>"; };
+		F3F1C0000000000000000100 /* DiagnosticT3Fixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticT3Fixture.swift; sourceTree = "<group>"; };
+		F3F1C0000000000000000110 /* T3Wire.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = T3Wire.swift; sourceTree = "<group>"; };
+		F3F1C0000000000000000101 /* T3ScriptedPipe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = T3ScriptedPipe.swift; path = ../native/Sources/WonderT3Fixtures/T3ScriptedPipe.swift; sourceTree = SOURCE_ROOT; };
+		F3F1C0000000000000000102 /* ScriptedPipeServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ScriptedPipeServer.swift; path = ../native/Sources/WonderT3Fixtures/ScriptedPipeServer.swift; sourceTree = SOURCE_ROOT; };
+		F3F1C0000000000000000103 /* ScriptedPipeRecipes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ScriptedPipeRecipes.swift; path = ../native/Sources/WonderT3Fixtures/ScriptedPipeRecipes.swift; sourceTree = SOURCE_ROOT; };
+		F3F1C0000000000000000104 /* T3LayoutRecipe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = T3LayoutRecipe.swift; path = ../native/Sources/WonderT3Fixtures/T3LayoutRecipe.swift; sourceTree = SOURCE_ROOT; };
+		F3F1C0000000000000000105 /* T3ProviderStates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = T3ProviderStates.swift; path = ../native/Sources/WonderT3Fixtures/T3ProviderStates.swift; sourceTree = SOURCE_ROOT; };
 		7E7A00000000000000000013 /* SwiftTerm-LICENSE.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = "SwiftTerm-LICENSE.md"; sourceTree = "<group>"; };
 		BA9F00000000000000000102 /* CodeChangesSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodeChangesSheet.swift; sourceTree = "<group>"; };
 		BA9F00000000000000000902 /* BrowserPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserPreview.swift; sourceTree = "<group>"; };
@@ -298,13 +310,14 @@
 		BA9F00000000000000000122 /* DiagnosticPullRequestDetails.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticPullRequestDetails.swift; sourceTree = "<group>"; };
 		BA9F00000000000000000004 /* PushNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushNotifications.swift; sourceTree = "<group>"; };
 		AC0C00000000000000000004 /* NotificationAccountView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationAccountView.swift; sourceTree = "<group>"; };
+		AC0C000000000000005E5002 /* SettingsPages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsPages.swift; sourceTree = "<group>"; };
+		AC0C000000000000005E6002 /* ProviderAccountViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderAccountViews.swift; sourceTree = "<group>"; };
 		AC0C00000000000000000002 /* WonderAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WonderAccount.swift; sourceTree = "<group>"; };
 		AC0C00000000000000000008 /* ReleaseNotes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReleaseNotes.swift; sourceTree = "<group>"; };
 		AC0C00000000000000000006 /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
 		1AB0BA1E0000000000000002 /* InAppBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InAppBanner.swift; sourceTree = "<group>"; };
 		BA9F00000000000000000006 /* ComposerApprovalSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerApprovalSettings.swift; sourceTree = "<group>"; };
 		C30000000000000000000002 /* AutomationsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationsView.swift; sourceTree = "<group>"; };
-		C30000000000000000000004 /* AutomationUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationUITests.swift; sourceTree = "<group>"; };
 		A1000000000000000AC00002 /* WebRTC-NOTICES.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "WebRTC-NOTICES.txt"; sourceTree = "<group>"; };
 		F30000000000000000000015 /* WorkspacePreviewUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspacePreviewUITests.swift; sourceTree = "<group>"; };
 		7E7A00000000000000000015 /* TerminalSessionModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSessionModelTests.swift; sourceTree = "<group>"; };
@@ -332,7 +345,6 @@
 		F5AA3A14AB81C67C8DDCB7B6 /* DiagnosticScenarios.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DiagnosticScenarios.swift; sourceTree = "<group>"; };
 		AC1A0338C30D4B689D5A81CF /* DiagnosticProviderFixture.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DiagnosticProviderFixture.swift; sourceTree = "<group>"; };
 		DE40DE40DE40DE40DE40DE02 /* DemoMode.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DemoMode.swift; sourceTree = "<group>"; };
-		5E3A7D0C2B1F4E6A9C8D0E13 /* DiagnosticRewindFixture.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DiagnosticRewindFixture.swift; sourceTree = "<group>"; };
 		1F670A2A40F7797DCD99C8CF /* WonderNotificationContent.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = WonderNotificationContent.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		BF3B0C69EF028B7CB2472372 /* NotificationViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotificationViewController.swift; sourceTree = "<group>"; };
 		87D65A6D6DAB876E43FC8099 /* MainInterface.storyboard */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = file.storyboard; path = MainInterface.storyboard; sourceTree = "<group>"; };
@@ -434,8 +446,8 @@
 				6E4BCB15E5B9100C61B484EC /* DiffViews.swift */,
 				9B1DD2927B0F309CDF206EFA /* DocumentPreviews.swift */,
 				6F96BCBFD34090F9917DC795 /* MessageViews.swift */,
-				6E3100000000000000000002 /* NativeReplyUI.swift */,
-				6E3100000000000000000004 /* HTMLVisualPage.swift */,
+				6E3100000000000000000002 /* NativeTable.swift */,
+				6E3100000000000000000004 /* HTMLPageCache.swift */,
 				305BE0DA727462982783F1C0 /* PhotoViewer.swift */,
 				9AEE4A81778F67688D116504 /* QueueViews.swift */,
 				B88E3A96BCA8F6822448D574 /* ToolActivityViews.swift */,
@@ -451,7 +463,6 @@
 				CEA100000000000000000042 /* ComposerCompletion.swift */,
 				CEB200000000000000000022 /* SelectedCodexSkills.swift */,
 				CEA100000000000000000032 /* DiagnosticPromptSuggestion.swift */,
-				CEA100000000000000000044 /* DiagnosticComposerCompletion.swift */,
 				A1000000000000000AC00002 /* WebRTC-NOTICES.txt */,
 				BA9F00000000000000000002 /* SubagentDock.swift */,
 				C0A9E0000000000000000002 /* CompanionPane.swift */,
@@ -459,12 +470,16 @@
 				BA9F00000000000000000902 /* BrowserPreview.swift */,
 				7E7A00000000000000000011 /* TerminalSheet.swift */,
 				7E7A00000000000000000012 /* DiagnosticTerminalFixture.swift */,
+				F3F1C0000000000000000100 /* DiagnosticT3Fixture.swift */,
+				F3F1C0000000000000000110 /* T3Wire.swift */,
 				7E7A00000000000000000013 /* SwiftTerm-LICENSE.md */,
 				2AE11C46D2792A2D81F9BE47 /* DiffCommentEditor.swift */,
 				BA9F00000000000000000112 /* PullRequestDetailView.swift */,
 				BA9F00000000000000000122 /* DiagnosticPullRequestDetails.swift */,
 				BA9F00000000000000000004 /* PushNotifications.swift */,
 				AC0C00000000000000000004 /* NotificationAccountView.swift */,
+				AC0C000000000000005E5002 /* SettingsPages.swift */,
+				AC0C000000000000005E6002 /* ProviderAccountViews.swift */,
 				AC0C00000000000000000002 /* WonderAccount.swift */,
 				AC0C00000000000000000008 /* ReleaseNotes.swift */,
 				AC0C00000000000000000006 /* OnboardingView.swift */,
@@ -486,6 +501,11 @@
 				6CEB53CAEF10479293B4F236 /* VoiceMode.swift */,
 				0B6B022814973213C4E5D056 /* Voice.swift */,
 				E20000000000000000000F02 /* VoiceModelMatch.swift */,
+				F3F1C0000000000000000101 /* T3ScriptedPipe.swift */,
+				F3F1C0000000000000000102 /* ScriptedPipeServer.swift */,
+				F3F1C0000000000000000103 /* ScriptedPipeRecipes.swift */,
+				F3F1C0000000000000000104 /* T3LayoutRecipe.swift */,
+				F3F1C0000000000000000105 /* T3ProviderStates.swift */,
 				D7EEFB193EFDA6200BE8694C /* VoiceRealtime.swift */,
 				E20000000000000000000033 /* VoiceSession.swift */,
 				E20000000000000000000034 /* AudioSession.swift */,
@@ -505,7 +525,6 @@
 				F5AA3A14AB81C67C8DDCB7B6 /* DiagnosticScenarios.swift */,
 				AC1A0338C30D4B689D5A81CF /* DiagnosticProviderFixture.swift */,
 				DE40DE40DE40DE40DE40DE02 /* DemoMode.swift */,
-				5E3A7D0C2B1F4E6A9C8D0E13 /* DiagnosticRewindFixture.swift */,
 				346332EBDE310F6CD014B601 /* PhoneIdentity.swift */,
 			);
 			path = Wonder;
@@ -552,7 +571,6 @@
 			isa = PBXGroup;
 			children = (
 				6140834B9A9F3D15FF06833A /* WonderUITests.swift */,
-				C30000000000000000000004 /* AutomationUITests.swift */,
 				D10000000000000000000002 /* DeepLinkUITests.swift */,
 				D10000000000000000000092 /* ScenarioDeviceUITests.swift */,
 				F30000000000000000000015 /* WorkspacePreviewUITests.swift */,
@@ -914,8 +932,8 @@
 				1F9863110942CD73D82F013C /* DiffViews.swift in Sources */,
 				B28BB1FA9E067C4A41C9BB78 /* DocumentPreviews.swift in Sources */,
 				6448DC703DCF7D75CD195B79 /* MessageViews.swift in Sources */,
-				6E3100000000000000000001 /* NativeReplyUI.swift in Sources */,
-				6E3100000000000000000003 /* HTMLVisualPage.swift in Sources */,
+				6E3100000000000000000001 /* NativeTable.swift in Sources */,
+				6E3100000000000000000003 /* HTMLPageCache.swift in Sources */,
 				683B7492A796D5AE08EFD5F6 /* PhotoViewer.swift in Sources */,
 				8C561C74266D254BC89D5C47 /* QueueViews.swift in Sources */,
 				FF6737C50FA01582BA7F3341 /* ToolActivityViews.swift in Sources */,
@@ -931,18 +949,26 @@
 				CEA100000000000000000041 /* ComposerCompletion.swift in Sources */,
 				CEB200000000000000000021 /* SelectedCodexSkills.swift in Sources */,
 				CEA100000000000000000031 /* DiagnosticPromptSuggestion.swift in Sources */,
-				CEA100000000000000000043 /* DiagnosticComposerCompletion.swift in Sources */,
 				BA9F00000000000000000001 /* SubagentDock.swift in Sources */,
 				C0A9E0000000000000000001 /* CompanionPane.swift in Sources */,
 				BA9F00000000000000000101 /* CodeChangesSheet.swift in Sources */,
 				BA9F00000000000000000901 /* BrowserPreview.swift in Sources */,
 				7E7A00000000000000000001 /* TerminalSheet.swift in Sources */,
 				7E7A00000000000000000002 /* DiagnosticTerminalFixture.swift in Sources */,
+				F3F1C0000000000000000000 /* DiagnosticT3Fixture.swift in Sources */,
+				F3F1C0000000000000000010 /* T3Wire.swift in Sources */,
+				F3F1C0000000000000000001 /* T3ScriptedPipe.swift in Sources */,
+				F3F1C0000000000000000002 /* ScriptedPipeServer.swift in Sources */,
+				F3F1C0000000000000000003 /* ScriptedPipeRecipes.swift in Sources */,
+				F3F1C0000000000000000004 /* T3LayoutRecipe.swift in Sources */,
+				F3F1C0000000000000000005 /* T3ProviderStates.swift in Sources */,
 				04BC29B6DD00BCC88A35E840 /* DiffCommentEditor.swift in Sources */,
 				BA9F00000000000000000111 /* PullRequestDetailView.swift in Sources */,
 				BA9F00000000000000000121 /* DiagnosticPullRequestDetails.swift in Sources */,
 				BA9F00000000000000000003 /* PushNotifications.swift in Sources */,
 				AC0C00000000000000000003 /* NotificationAccountView.swift in Sources */,
+				AC0C000000000000005E5001 /* SettingsPages.swift in Sources */,
+				AC0C000000000000005E6001 /* ProviderAccountViews.swift in Sources */,
 				AC0C00000000000000000001 /* WonderAccount.swift in Sources */,
 				AC0C00000000000000000007 /* ReleaseNotes.swift in Sources */,
 				AC0C00000000000000000005 /* OnboardingView.swift in Sources */,
@@ -977,7 +1003,6 @@
 				19676721D0C33BD9EDCB60A9 /* DiagnosticScenarios.swift in Sources */,
 				CBF83885753E42D5BF2FE0E1 /* DiagnosticProviderFixture.swift in Sources */,
 				DE40DE40DE40DE40DE40DE01 /* DemoMode.swift in Sources */,
-				5E3A7D0C2B1F4E6A9C8D0E12 /* DiagnosticRewindFixture.swift in Sources */,
 				26887CC3693F840C83461F90 /* PushPreview.swift in Sources */,
 				8B0ABAD4AE4743603CEBE1B6 /* PhoneIdentity.swift in Sources */,
 			);
@@ -1021,7 +1046,6 @@
 			files = (
 				BFCD92EE5E10E7535685F137 /* WonderUITests.swift in Sources */,
 				F30000000000000000000009 /* WorkspacePreviewUITests.swift in Sources */,
-				C30000000000000000000003 /* AutomationUITests.swift in Sources */,
 				D10000000000000000000001 /* DeepLinkUITests.swift in Sources */,
 				D10000000000000000000091 /* ScenarioDeviceUITests.swift in Sources */,
 			);

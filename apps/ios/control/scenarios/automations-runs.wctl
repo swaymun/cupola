@@ -1,28 +1,23 @@
-# Automations: a failed run shows the computer's reason; Run now starts a run
-# and says where its reply goes; Delete asks first and removes the row; a
-# refused Run now or Delete explains itself in the computer's words.
-launch --fixture automations-fixture --fixture automations-failed-run
-wait --id automation-last-failure:fixture-morning-schedule --timeout 15
-wait --contains "paired phone or iPad" --timeout 5
-shot automations-failed-run
-launch --fixture automations-fixture --fixture automations-existing-project
-wait --id automation-run:fixture-project-schedule --timeout 15
-tap --id automation-run:fixture-project-schedule
-wait --id automation-run-notice:fixture-project-schedule --timeout 10
-wait --id automation-running:fixture-project-schedule --timeout 10
-shot automations-run-now
-tap --id automation-delete:fixture-morning-schedule
-wait --id automation-delete-confirm --timeout 10
-shot automations-delete-confirm
-tap --id automation-delete-confirm
-wait --id automation-row:fixture-morning-schedule --gone --timeout 10
-wait --id automation-row:fixture-project-schedule --timeout 5
-launch --fixture automations-fixture --fixture automations-run-refused --fixture automations-delete-refused
-wait --id automation-run:fixture-morning-schedule --timeout 15
-tap --id automation-run:fixture-morning-schedule
-wait --contains "The selected agent is offline." --timeout 10
-tap --id automation-delete:fixture-morning-schedule
-tap --id automation-delete-confirm
-wait --contains "Wait for this automation to finish" --timeout 10
-wait --id automation-row:fixture-morning-schedule --timeout 5
+# Automations on T3: a list T3 cannot read says so with Try again, which lists it; a Run now or Delete T3 refuses explains itself on the row in T3's words and the row stays; scripted T3 server only
+driver on
+launch --fixture t3-wire --fixture t3-scheduled-list-fails --fixture t3-scheduled-refused --fixture t3-scripted --arg projects,chats,providers,scheduled-tasks
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+tap --id sidebar-automations
+wait --id automations-failure --contains "Could not list schedule tasks." --timeout 20
+shot automations-load-failed
+tap --id automations-retry
+wait --id automation-row:scheduled-task:fixture:morning --timeout 15
+wait --id automations-failure --gone --timeout 5
+tap --id automation-run:scheduled-task:fixture:morning
+wait --id automation-change-failure:scheduled-task:fixture:morning --contains "Schedule task is already running." --timeout 10
 shot automations-refused
+tap --id automation-delete:scheduled-task:fixture:morning
+tap --id automation-delete-confirm
+wait --id automation-change-failure:scheduled-task:fixture:morning --contains "Could not delete schedule task." --timeout 10
+wait --id automation-row:scheduled-task:fixture:morning --timeout 5
+driver on
+assert --path t3wire.scheduledTaskCalls --equals '["scheduledTasks.subscribe","scheduledTasks.subscribe","scheduledTasks.runNow scheduled-task:fixture:morning","scheduledTasks.delete scheduled-task:fixture:morning"]' --timeout 15
+assert --path t3wire.scheduledTasks --equals '["Morning brief=on/succeeded","Watch deploys=on/failed","Review each push=off/never"]' --timeout 15
+driver off

@@ -42,125 +42,148 @@ enum TerminalTransportError: Error {
     case accessEnded
 }
 
+/// A chat's terminals on the computer's T3 server (`T3Terminal`), over the
+/// same connection as its chats, so they work on every route the chat does.
 @MainActor final class LiveTerminalTransport: TerminalTransport {
     private weak var model: ConnectionModel?
     init(model: ConnectionModel) { self.model = model }
 
-    private func connected() throws -> ConnectionModel {
-        guard let model else { throw CancellationError() }
-        return model
+    /// The chat connection, waiting a moment for one that is still being made
+    /// (a sheet restored at launch opens before the computer is reached).
+    /// Without one the call fails as unreachable, which the sheet retries;
+    /// only a computer known to predate T3 is told to update.
+    private func wire() async throws -> (model: ConnectionModel, wire: T3ChatWire) {
+        for _ in 0..<50 {
+            guard let model else { throw CancellationError() }
+            guard !model.accessEnded else { throw TerminalTransportError.accessEnded }
+            if let wire = model.t3 { return (model, wire) }
+            if let host = model.connection?.credential.hostInstallationId, HostUpdateRegistry.shared.older(host) {
+                throw PairingFailure.hostMessage(503, Self.needsUpdate)
+            }
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        throw URLError(.cannotConnectToHost)
+    }
+
+    static let needsUpdate = "Update Cupola on your computer to use Terminal here."
+
+    /// What the sheet says for a failed call; a terminal T3 no longer has is `gone`.
+    static func translate(_ error: Error) -> Error {
+        if error is CancellationError || error is TerminalTransportError || error is PairingFailure { return error }
+        switch T3Terminal.failure(error) {
+        case .gone: return TerminalTransportError.gone
+        case .needsUpdate: return PairingFailure.hostMessage(503, needsUpdate)
+        case .message(let text): return PairingFailure.hostMessage(422, text)
+        case .unreachable: return error
+        }
     }
 
     func list(conversationID: String) async throws -> [TerminalSession] {
-        let list: TerminalList = try await connected().manage("/api/v1/conversations/\(ConnectionModel.escape(conversationID))/terminals")
-        return list.terminals
+        let wire = try await wire().wire
+        do {
+            // The first item lists every terminal; the stream ends when it is let go.
+            let events = try await wire.stream(T3Terminal.metadataTag, payload: T3Terminal.Empty(), as: T3Terminal.MetadataEvent.self)
+            for try await event in events {
+                if let sessions = event.sessions(threadId: conversationID) { return sessions }
+            }
+            return []
+        } catch { throw Self.translate(error) }
     }
 
     func open(conversationID: String, cols: Int, rows: Int) async throws -> TerminalSession {
-        try await connected().manage("/api/v1/conversations/\(ConnectionModel.escape(conversationID))/terminals",
-                                     method: "POST", body: JSONEncoder().encode(OpenTerminalRequest(cols: cols, rows: rows)))
+        let (model, wire) = try await wire()
+        // The chat list can arrive a moment after the connection does.
+        var folder = model.projects.details[conversationID]?.workingFolder ?? ""
+        for _ in 0..<20 where folder.isEmpty {
+            try await Task.sleep(for: .milliseconds(300))
+            folder = model.projects.details[conversationID]?.workingFolder ?? ""
+        }
+        guard !folder.isEmpty else {
+            throw PairingFailure.hostMessage(404, "This chat has no folder on \(model.macName) yet. Send a message first.")
+        }
+        do {
+            let taken = try await list(conversationID: conversationID).compactMap { T3Terminal.ID($0.id)?.terminalId }
+            let id = T3Terminal.ID(threadId: conversationID, terminalId: T3Terminal.nextTerminalId(taken: taken))
+            let snapshot = try await wire.store.call(T3Terminal.openTag, payload: T3Terminal.OpenInput(id, cwd: folder, cols: cols, rows: rows),
+                                                     as: T3Terminal.Snapshot.self)
+            return snapshot.session(cols: cols, rows: rows)
+        } catch { throw Self.translate(error) }
     }
-
-    func addWorkingFolderToProject(conversationID: String) async throws {
-        try await connected().addWorkingFolderToProject(conversationID)
-    }
-
-    var unavailableReason: String? { model?.usingRelay == true ? RelayUnsupported.terminal.errorDescription : nil }
 
     func close(terminalID: String) async throws {
-        struct Closed: Decodable, Sendable {}
-        let _: Closed = try await connected().manage("/api/v1/terminals/\(ConnectionModel.escape(terminalID))", method: "DELETE")
+        let wire = try await wire().wire
+        guard let id = T3Terminal.ID(terminalID) else { throw PairingFailure.response(404) }
+        do { _ = try await wire.store.call(T3Terminal.closeTag, payloadJSON: JSONEncoder().encode(T3Terminal.CloseInput(id))) }
+        catch {
+            if T3Terminal.failure(error) == .gone { throw PairingFailure.response(404) }
+            throw Self.translate(error)
+        }
     }
 
     func connect(terminalID: String, sequence: UInt64?, cols: Int, rows: Int) async throws -> any TerminalConnection {
-        let model = try connected()
-        let proof: (saved: SavedConnection, challengeID: String, signature: String)
-        do { proof = try await model.signedTerminalChallenge() }
-        catch PairingFailure.response(let status) where status == 401 || status == 403 { throw TerminalTransportError.accessEnded }
-        let task = try model.api.terminalSocket(connection: proof.saved, terminalID: terminalID)
-        task.resume()
-        let attach = TerminalAttach(deviceId: proof.saved.credential.deviceId, csrfToken: proof.saved.credential.csrfToken,
-                                    challengeId: proof.challengeID, signature: proof.signature,
-                                    sequence: sequence, cols: cols, rows: rows)
+        let wire = try await wire().wire
+        guard let id = T3Terminal.ID(terminalID) else { throw TerminalTransportError.gone }
         do {
-            try await task.send(.string(String(decoding: try JSONEncoder().encode(SharedGridAttach(attach: attach)), as: UTF8.self)))
-        } catch {
-            task.cancel(with: .goingAway, reason: nil)
-            throw LiveTerminalConnection.refusal(of: task) ?? error
-        }
-        return LiveTerminalConnection(task: task)
+            let events = try await wire.stream(T3Terminal.attachTag, payload: T3Terminal.AttachInput(id, cols: cols, rows: rows),
+                                               as: T3Terminal.AttachEvent.self)
+            return LiveTerminalConnection(id: id, events: events, wire: wire)
+        } catch { throw Self.translate(error) }
     }
 }
 
-/// Opt in without changing the shared package's legacy terminal protocol.
-struct SharedGridAttach: Encodable {
-    let attach: TerminalAttach
-    private enum CodingKeys: String, CodingKey { case grid }
-    func encode(to encoder: Encoder) throws {
-        try attach.encode(to: encoder)
-        var values = encoder.container(keyedBy: CodingKeys.self)
-        try values.encode(true, forKey: .grid)
-    }
-}
-
-/// Only this app opts in to grid frames. Legacy messages still use the shared decoder.
-struct TerminalHostGrid: Equatable, Decodable {
+/// The computer's grid for a shell every view of it shares.
+struct TerminalHostGrid: Equatable {
     let cols: Int
     let rows: Int
-
-    static func read(_ text: String) throws -> Self? {
-        struct Kind: Decodable { let type: String }
-        let data = Data(text.utf8)
-        guard try JSONDecoder().decode(Kind.self, from: data).type == "grid" else { return nil }
-        let grid = try JSONDecoder().decode(Self.self, from: data)
-        guard TerminalGrid.columns.contains(grid.cols), TerminalGrid.rows.contains(grid.rows) else {
-            throw TerminalServerMessage.Malformed()
-        }
-        return grid
-    }
 }
 
+/// One view of a shell: T3's attach stream, and the writes and resizes beside it.
 @MainActor final class LiveTerminalConnection: TerminalConnection {
-    private let task: URLSessionWebSocketTask
+    private let id: T3Terminal.ID
+    private let wire: T3ChatWire
+    private let stream: T3Stream<T3Terminal.AttachEvent>
+    private var cancelled = false
+    private var reader = T3Terminal.Reader()
+    private var ready: [TerminalServerMessage] = []
     private var gridReceiver: ((Int, Int) -> Void)?
-    init(task: URLSessionWebSocketTask) { self.task = task }
+
+    init(id: T3Terminal.ID, events: T3Stream<T3Terminal.AttachEvent>, wire: T3ChatWire) {
+        self.id = id; self.wire = wire; stream = events
+    }
+
     func observeGrid(_ receive: @escaping (Int, Int) -> Void) { gridReceiver = receive }
 
     func receive() async throws -> TerminalServerMessage {
-        do {
-            while true {
-                switch try await task.receive() {
-                case .data(let data): return try .binary(data)
-                case .string(let text):
-                    if let grid = try TerminalHostGrid.read(text) {
-                        gridReceiver?(grid.cols, grid.rows)
-                    } else {
-                        return try .text(text)
-                    }
-                @unknown default: throw TerminalServerMessage.Malformed()
+        while true {
+            if !ready.isEmpty { return ready.removeFirst() }
+            guard !cancelled else { throw CancellationError() }
+            let event: T3Terminal.AttachEvent?
+            // The iterator only reads the stream's shared buffer, so a fresh one continues it.
+            var events = stream.makeAsyncIterator()
+            do { event = try await events.next() } catch { throw LiveTerminalTransport.translate(error) }
+            // The stream ended without saying the terminal closed: the connection did.
+            guard let event, !cancelled else { throw URLError(.networkConnectionLost) }
+            for step in reader.read(event) {
+                switch step {
+                case .message(let message): ready.append(message)
+                case .grid(let cols, let rows): gridReceiver?(cols, rows)
                 }
             }
-        } catch {
-            throw Self.refusal(of: task) ?? error
         }
     }
 
-    /// The host closes with `access-ended` (code 4401) when it refuses this
-    /// device's sign-in or its access ends (`crates/wonderd/src/terminal.rs`).
-    static let accessEndedCloseCode = 4401
-    static func refusal(of task: URLSessionWebSocketTask) -> TerminalTransportError? {
-        if (task.response as? HTTPURLResponse)?.statusCode == 404 { return .gone }
-        if task.closeCode.rawValue == accessEndedCloseCode || task.closeReason == Data("access-ended".utf8) { return .accessEnded }
-        return nil
+    func send(_ bytes: [UInt8]) async throws {
+        do { _ = try await wire.store.call(T3Terminal.writeTag, payloadJSON: JSONEncoder().encode(T3Terminal.WriteInput(id, bytes: bytes))) }
+        catch { throw LiveTerminalTransport.translate(error) }
     }
-
-    func send(_ bytes: [UInt8]) async throws { try await task.send(.data(Data(bytes))) }
 
     func resize(cols: Int, rows: Int) async throws {
-        try await task.send(.string(#"{"type":"resize","cols":\#(cols),"rows":\#(rows)}"#))
+        do { _ = try await wire.store.call(T3Terminal.resizeTag, payloadJSON: JSONEncoder().encode(T3Terminal.ResizeInput(id, cols: cols, rows: rows))) }
+        catch { throw LiveTerminalTransport.translate(error) }
     }
 
-    func cancel() { task.cancel(with: .goingAway, reason: nil) }
+    /// Ends the attach stream, which tells T3 this view left.
+    func cancel() { cancelled = true; stream.cancel() }
 }
 
 // MARK: - Session model
@@ -871,7 +894,8 @@ struct TerminalPill: View {
         .accessibilityLabel("Terminal")
         .accessibilityValue(isPresented ? "Open" : "Closed")
         .accessibilityAddTraits(isPresented ? .isSelected : [])
-        .accessibilityHint("Opens a shell on your computer in this project’s folder")
+        .accessibilityHint(isPresented ? "Closes the terminal. The shell keeps running on your computer for 30 minutes."
+                                       : "Opens a shell on your computer in this project’s folder")
     }
 }
 
@@ -891,9 +915,14 @@ struct TerminalSheet: View {
     @State private var confirmingEnd = false
     @Environment(\.companionPane) private var pane
     @State private var verticalBar = false
-    /// In the pane on the Duo the toolbar would share the window's bar and
-    /// lose ⤢ and the menu, so the pane draws its own header row.
-    private var inlineHeader: Bool { CompanionPaneChrome.usesInlineHeader(pane, verticalBar: verticalBar) }
+    /// On a folded Duo the Terminal covers the chat and its rail, so the
+    /// selected Terminal button joins the system bar and closes it, as the
+    /// computer and simulator views' do; Done is then redundant.
+    private var closesFromBar: Bool { SimulatorBar.supported && verticalBar && pane == nil }
+    /// In the pane on the Duo, or covering a folded Duo, the toolbar would share
+    /// the window's bar and send ⤢ and the menu to its overflow, so the tool
+    /// draws its own header row and the bar keeps only the rail.
+    private var inlineHeader: Bool { closesFromBar || CompanionPaneChrome.usesInlineHeader(pane, verticalBar: verticalBar) }
 
     init(model: @autoclosure @escaping () -> TerminalSessionModel) {
         _terminal = StateObject(wrappedValue: model())
@@ -921,7 +950,7 @@ struct TerminalSheet: View {
                         titleLabel(alignment: .leading)
                     } controls: {
                         menu.frame(minWidth: 44, minHeight: 44)
-                        doneControl
+                        if !closesFromBar { doneControl }
                     }
                 }
             }
@@ -930,7 +959,16 @@ struct TerminalSheet: View {
             .ignoresSafeArea(.container, edges: pane?.interiorHorizontalEdges ?? [])
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if !inlineHeader {
+                if closesFromBar {
+                    ToolbarItem(id: "terminal-rail", placement: .topBarTrailing) {
+                        DuoRailControls(selection: ComposerPill.terminal.id) {
+                            TerminalPill(isPresented: true) { dismiss() }
+                                .environment(\.composerPillsInBar, true)
+                                .id(ComposerPill.terminal.id)
+                        }
+                    }
+                    .duoRail(true)
+                } else if !inlineHeader {
                     ToolbarItem(placement: .principal) { titleLabel(alignment: .center) }
                     ToolbarItem(placement: .topBarTrailing) {
                         HStack {

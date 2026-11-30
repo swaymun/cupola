@@ -1,0 +1,23 @@
+# devices: iphone ipad
+# The computer's dock is a row right above the key row (Esc, app switcher). Nine fixture apps
+# scroll on a phone; tapping one asks the fixture computer to bring it to the front.
+driver on
+launch --fixture computer-session-fixture --fixture computer-session-available-fixture --fixture computer-control-active --fixture computer-reconnect --fixture computer-dock --fixture no-hardware-keyboard
+assert --path computer.hasPicture --equals true --timeout 30
+assert --path computer.controlling --equals true --timeout 15
+assert --path computer.dockAvailable --equals true --timeout 10
+assert --path computer.dockRecent --equals '["com.apple.dt.Xcode","com.apple.Preview"]'
+assert --path computer.openedApps --equals '[]'
+driver off
+wait --id computer-session-mini-dock --timeout 10
+wait --id computer-session-key-escape --timeout 10
+wait --id computer-session-dock-app:com.apple.finder --timeout 10
+shot computer-dock-row
+swipe left --in computer-session-mini-dock
+wait --id computer-session-dock-app:com.apple.Preview --timeout 10
+tap --id computer-session-dock-app:com.apple.Preview
+driver on
+assert --path computer.openedApps --equals '["com.apple.Preview"]' --timeout 10
+assert --path computer.controlling --equals true
+driver off
+shot computer-dock-row-opened

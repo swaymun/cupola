@@ -120,33 +120,11 @@ struct OpenOnMacNotice: View {
     let computer: String
     /// ChatGPT's desktop app takes the message into the Codex thread it runs.
     var relayed = false
-    /// What T3 Code's send can't carry in this message (`ConnectionModel.t3CodeLimit`).
-    var t3CodeLimit: String? = nil
-    /// The note, or nil when there is nothing to say: a message goes into
-    /// T3 Code's thread there as it is, like any send.
-    static func text(holder: MacHolder?, computer: String, relayed: Bool = false, t3CodeLimit: String? = nil) -> String? {
+    /// The note for `holder`.
+    static func text(holder: MacHolder?, computer: String, relayed: Bool = false) -> String? {
         guard let holder else { return "Sends after you exit Claude Code on your computer." }
         if relayed { return "Sending through \(holder.app) on \(computer). Approvals appear there." }
-        // T3 Code takes a message into its thread once Cupola is connected to it.
-        switch holder.t3Code {
-        case "sends" where t3CodeLimit == nil: return nil
-        case "sends", "cantSend":
-            let what = switch t3CodeLimit {
-            case "attachments": "Files this large"
-            case "skills": "Skills"
-            case "model": "A model change"
-            default: "This message"
-            }
-            // Take over cannot stop the codex app-server T3 Code runs: the message waits for its reply.
-            let then = holder.canTakeOver ? "it sends after you close it there, or hold Send to take over." : "it sends when the reply there finishes."
-            return "\(what) can’t be sent through \(holder.app); \(then)"
-        case "connect", "notFound":
-            // Why it can't go into T3 Code's thread, and what to do: never a silent queue.
-            if let note = T3CodeNote.text(delivery: holder.t3Code, reason: holder.t3CodeReason,
-                                          computer: computer, canTakeOver: holder.canTakeOver) { return note }
-        default: break
-        }
-        // An app built on the Agent SDK (T3 Code) holds the chat while it is open
+        // An app built on the Agent SDK holds the chat while it is open
         // there, idle or not; only closing it there or Take over releases it.
         let when = holder.kind == "terminal" ? "Sends after you exit it there."
             : holder.kind == "app" ? "Sends after you close it there."
@@ -155,7 +133,7 @@ struct OpenOnMacNotice: View {
         return "Open in \(holder.app) on \(computer). \(when)\(takeOver)"
     }
     var body: some View {
-        if waiting, let text = Self.text(holder: holder, computer: computer, relayed: relayed, t3CodeLimit: t3CodeLimit) {
+        if waiting, let text = Self.text(holder: holder, computer: computer, relayed: relayed) {
             Label(text, systemImage: holder?.kind == "terminal" || holder == nil ? "terminal" : "macwindow")
                 .font(.caption).foregroundStyle(.secondary)
                 .accessibilityElement(children: .combine)
@@ -171,29 +149,23 @@ struct OpenOnMacNotice: View {
 struct ComputerWaitingNotice: View {
     let agent: String
     let computer: String
-    var approvalInT3Code = false
     /// Changes when the answer to `unavailable` can (the connection, the pairing).
     let checkIdentity: String
     let check: () async -> String?
     let open: () -> Void
     @Environment(\.scenePhase) private var phase
-    @Environment(\.dynamicTypeSize) private var typeSize
     /// Why the screen can't be shown; nil while checking or when it can.
     @State private var unavailable: String?
     static func text(agent: String, computer: String) -> String { "\(agent) is waiting for you on \(computer)" }
     var body: some View {
-        let stacked = approvalInT3Code && typeSize.isAccessibilitySize
-        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
         VStack(alignment: .leading, spacing: 2) {
-            layout {
-                Label(approvalInT3Code ? T3CodePermissions.waiting(computer: computer) : Self.text(agent: agent, computer: computer), systemImage: "desktopcomputer")
+            HStack(spacing: 8) {
+                Label(Self.text(agent: agent, computer: computer), systemImage: "desktopcomputer")
                     .font(.caption).foregroundStyle(.secondary)
-                    .lineLimit(stacked ? nil : 2)
-                    .fixedSize(horizontal: false, vertical: stacked)
+                    .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Button("View computer", action: open)
                     .font(.caption.weight(.semibold))
-                    .fixedSize(horizontal: false, vertical: stacked)
                     .buttonStyle(.borderless)
                     .disabled(unavailable != nil)
                     .accessibilityHint(unavailable ?? "Shows the screen of \(computer) to answer there")
@@ -422,22 +394,20 @@ struct SwitchRow: View {
 /// What Send's hold menu (and its VoiceOver actions) offers while a reply
 /// runs, named for what each does: Send now puts the message into the running
 /// reply; Take over stops the chat in the app on the computer that holds it
-/// and continues it here; T3 Code's restart starts its reply over there, so it
-/// never says it continues here.
+/// and continues it here.
 enum SendHoldAction: Equatable {
-    case sendNow, takeOver, restartInT3Code
+    case sendNow, takeOver
 
     /// Send now and Take over share the menu's first place: a chat another
     /// app holds can't be steered from here, only taken over.
-    static func offered(takesOver: Bool, restartsT3Code: Bool) -> [SendHoldAction] {
-        [takesOver ? .takeOver : .sendNow] + (restartsT3Code ? [.restartInT3Code] : [])
+    static func offered(takesOver: Bool) -> [SendHoldAction] {
+        [takesOver ? .takeOver : .sendNow]
     }
 
     var title: String {
         switch self {
         case .sendNow: "Send now"
         case .takeOver: "Take over"
-        case .restartInT3Code: "Restart reply in T3 Code"
         }
     }
 
@@ -445,7 +415,6 @@ enum SendHoldAction: Equatable {
         switch self {
         case .sendNow: "arrow.turn.up.right"
         case .takeOver: "arrow.uturn.right"
-        case .restartInT3Code: "arrow.counterclockwise"
         }
     }
 
@@ -453,7 +422,6 @@ enum SendHoldAction: Equatable {
         switch self {
         case .sendNow: "send-now"
         case .takeOver: "send-take-over"
-        case .restartInT3Code: "send-restart-t3-code"
         }
     }
 }
@@ -494,45 +462,7 @@ struct TakeOverConfirmation: View {
     }
 }
 
-/// Shows its content only once the condition that mounted it has lasted, so a
-/// brief reconnect does not flash a status line.
-struct SettledNotice<Content: View>: View {
-    let delay: Duration
-    @ViewBuilder var content: () -> Content
-    @State private var settled = false
-    var body: some View {
-        Group { if settled { content() } }
-            .task {
-                try? await Task.sleep(for: delay)
-                if !Task.isCancelled { settled = true }
-            }
-    }
-}
 
-/// One quiet retry covers a brief network drop; only a failure that outlasts
-/// it asks the reader to act.
-private struct HistoryRetryNotice: View {
-    let reload: () async -> Void
-    @State private var quietRetryFailed = false
-    var body: some View {
-        Group {
-            if quietRetryFailed {
-                TemporaryNotice(key: "history") {
-                    Button("Couldn’t check for new messages. Try again") { Task { await reload() } }
-                        .font(.caption).frame(minHeight: 44)
-                        .accessibilityIdentifier("native-history-retry")
-                }
-            }
-        }
-        .task {
-            try? await Task.sleep(for: .seconds(4))
-            guard !Task.isCancelled else { return }
-            await reload()
-            // Still mounted means the failure persisted.
-            if !Task.isCancelled { quietRetryFailed = true }
-        }
-    }
-}
 
 /// A composer notice that fades after a short read. A new message (a different
 /// key) shows again; VoiceOver users get longer to reach it.
@@ -614,6 +544,8 @@ extension EnvironmentValues {
     /// How many computers this phone has paired. A conversation names its
     /// computer under the title only when there is more than one.
     @Entry var pairedComputerCount = 1
+    /// Opens pairing from a chat whose computer needs pairing again; nil where no shell offers it.
+    @Entry var pairComputerAgain: (@MainActor () -> Void)? = nil
 }
 private struct InitialConversationTargetFrame: Equatable {
     let id: String
@@ -636,14 +568,43 @@ private struct ConversationRowMarker: View {
     @Environment(\.conversationInitialTarget) private var initialTarget
     var body: some View {
         GeometryReader { geometry in
+            // Read once: each read of a global frame resolves the window's transform, for every row on every scrolled frame.
+            let frame = geometry.frame(in: .global)
             Color.clear.preference(key: LatestReadVisibilityKey.self,
-                value: ReadVisibility.latestEndIsVisible(frame: geometry.frame(in: .global), viewport: viewport) ? receipt : nil)
+                value: receipt != nil && ReadVisibility.latestEndIsVisible(frame: frame, viewport: viewport) ? receipt : nil)
                 .preference(key: VisibleConversationNodesKey.self,
-                    value: geometry.frame(in: .global).intersects(viewport) ? [id] : [])
+                    value: frame.intersects(viewport) ? [id] : [])
                 .preference(key: InitialConversationTargetFrameKey.self,
-                    value: initialTarget == id ? InitialConversationTargetFrame(id: id, frame: geometry.frame(in: .global)) : nil)
+                    value: initialTarget == id ? InitialConversationTargetFrame(id: id, frame: frame) : nil)
         }
     }
+}
+/// The first row on screen. A reference, not the timeline's view state: it
+/// changes at every row boundary while scrolling, and as state each change
+/// built the timeline's body and diffed the whole list again (about 15% of the
+/// main thread's time while scrolling a long chat on an iPhone 11, Time
+/// Profiler). The mini map follows it (`ConversationReadingRowReader`), and
+/// the saved reading position is written once the row has held for a moment.
+@MainActor private final class ConversationReadingRow: ObservableObject {
+    @Published private(set) var id: String?
+    private var saving: Task<Void, Never>?
+
+    func note(_ next: String?, save: @escaping @MainActor () -> Void) {
+        guard next != id else { return }
+        id = next
+        saving?.cancel()
+        saving = Task { @MainActor in
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            save()
+        }
+    }
+    /// The timeline left the screen; it has saved its position itself.
+    func cancelSave() { saving?.cancel(); saving = nil }
+}
+private struct ConversationReadingRowReader<Content: View>: View {
+    @ObservedObject var row: ConversationReadingRow
+    @ViewBuilder let content: (String?) -> Content
+    var body: some View { content(row.id) }
 }
 private struct BottomFrameKey: PreferenceKey {
     static var defaultValue: CGRect? { nil }
@@ -725,6 +686,11 @@ private struct ConversationScrollRequest: Equatable {
     let id: String
     var anchor: UnitPoint? = nil
     var animated = false
+    /// Every request is its own change. A request made in the update that clears the last one
+    /// would otherwise equal the value `onChange` last saw: it was never performed or cleared,
+    /// and every later request for the same row equalled it too (measured on the folded Duo:
+    /// after an approval closed, the chat stayed at its first message while replies arrived).
+    private let serial = UUID()
 }
 
 private struct ConversationScrollPosition: ViewModifier {
@@ -1060,7 +1026,7 @@ private struct ConversationScroller<Content: View>: View {
     var headerClearance: CGFloat = 0
     @Binding var requestedScrollID: String?
     @ViewBuilder let content: Content
-    @State private var position: String?
+    @State private var readingRow = ConversationReadingRow()
     @State private var scrollRequest: ConversationScrollRequest?
     @State private var restored = false
     @State private var initialTarget: String?
@@ -1082,7 +1048,7 @@ private struct ConversationScroller<Content: View>: View {
     private let bottomID = "conversation-bottom"
 
     private var showsScrollToBottom: Bool { restored && !bottomVisible && !entries.isEmpty && readViewport.height >= 240 }
-    private var readingPosition: String? { restored ? (bottomVisible ? bottomID : position) : nil }
+    private var readingPosition: String? { restored ? (bottomVisible ? bottomID : readingRow.id) : nil }
     private var waitingForPosition: Bool { !restored && !nodeIDs.isEmpty }
 
     private var visibleReadReceipt: VisibleReadReceipt? {
@@ -1132,7 +1098,7 @@ private struct ConversationScroller<Content: View>: View {
                 pinBottom()
                 return
             }
-            if let anchor = ChatFeedNode.survivingAnchor(for: position, entries: entries, nodeIDs: nodeIDs, nodeOwners: nodeOwners), anchor != position {
+            if let anchor = ChatFeedNode.survivingAnchor(for: readingRow.id, entries: entries, nodeIDs: nodeIDs, nodeOwners: nodeOwners), anchor != readingRow.id {
                 scrollRequest = ConversationScrollRequest(id: anchor)
             }
             return
@@ -1180,9 +1146,9 @@ private struct ConversationScroller<Content: View>: View {
             .accessibilityIdentifier("conversation-scroll")
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            // Override the app's hard edge for the floating conversation title.
-            // The system fades only the content that scrolls beneath its bar.
-            .scrollEdgeEffectStyle(.soft, for: .top)
+            // No top edge effect: only the title pill floats, and messages stay
+            // fully visible as they scroll behind and beside it.
+            .scrollEdgeEffectHidden(true, for: .top)
             // The mini map shows where the reader is; the system bar would sit on top of it.
             .scrollIndicators(.hidden)
             .environment(\.defaultMinListRowHeight, 0)
@@ -1209,7 +1175,9 @@ private struct ConversationScroller<Content: View>: View {
                 if visibleLatestReceipt != receipt { visibleLatestReceipt = receipt }
             }
             .onPreferenceChange(VisibleConversationNodesKey.self) { visibleIDs in
-                if let first = nodeIDs.first(where: visibleIDs.contains), first != position { position = first }
+                if let first = nodeIDs.first(where: visibleIDs.contains) {
+                    readingRow.note(first) { model.savePosition(readingPosition, chat: chat.id) }
+                }
                 #if WONDER_DIAGNOSTICS
                 if DiagnosticTestDriver.requested { DiagnosticTestDriver.shared.visibleTimeline[chat.id] = visibleIDs }
                 #endif
@@ -1300,10 +1268,12 @@ private struct ConversationScroller<Content: View>: View {
             .overlay(alignment: .trailing) {
                 if restored, minimap.marks.count > 1, !isCovered, minimapEnabled {
                     let height = minimap.layout(spacing: ConversationMinimapStyle.spacing).railHeight(viewportHeight: readViewport.height)
-                    ConversationMinimap(projection: minimap, position: position.map { nodeOwners[$0] ?? $0 }, atBottom: bottomVisible,
-                                        scrolling: userScrolling, height: height,
-                                        searchTarget: model.searchFocus?.scrollID, onSelect: scrollToMinimapMark)
-                        .frame(width: ConversationMinimap.hitWidth)
+                    ConversationReadingRowReader(row: readingRow) { position in
+                        ConversationMinimap(projection: minimap, position: position.map { nodeOwners[$0] ?? $0 }, atBottom: bottomVisible,
+                                            scrolling: userScrolling, height: height,
+                                            searchTarget: model.searchFocus?.scrollID, onSelect: scrollToMinimapMark)
+                            .frame(width: ConversationMinimap.hitWidth)
+                    }
                 }
             }
             // A floating icon centred under the timeline, with no fill or shadow. On a Duo whose hinge runs
@@ -1337,7 +1307,10 @@ private struct ConversationScroller<Content: View>: View {
             }
             #if WONDER_DIAGNOSTICS
             .onChange(of: restored) { _, ready in
-                if ready { DiagnosticPerformanceRun.threadVisible(chat.id); LatencyHops.mark("open.visible", chat.id) }
+                if ready {
+                    DiagnosticPerformanceRun.threadVisible(chat.id); LatencyHops.mark("open.visible", chat.id)
+                    LatencyHops.end("open", chat.id, as: "perf.open.visible", count: nodeIDs.count)
+                }
             }
             #endif
             .onChange(of: model.snapshots[chat.id]?.lastSequence) { _, _ in
@@ -1369,6 +1342,7 @@ private struct ConversationScroller<Content: View>: View {
             }
             .onDisappear {
                 model.savePosition(readingPosition, chat: chat.id)
+                readingRow.cancelSave()
                 #if WONDER_DIAGNOSTICS
                 DiagnosticTestDriver.shared.visibleTimeline[chat.id] = nil
                 #endif
@@ -1418,69 +1392,6 @@ struct ConversationColumn: ViewModifier {
     }
 }
 
-/// Notices work started, progressing or finished in another app on the Mac
-/// (Claude or Codex desktop, a terminal, another Agent SDK app) while this
-/// Project chat is open: a cheap activity check as soon as the Mac says the
-/// chat's files changed, or every few seconds as the fallback, and a coalesced
-/// history reload on notices, activity changes or periodically while running.
-/// While Cupola's own reply runs, only which app on the Mac has the chat open
-/// is checked, and the full check runs again as soon as that reply ends. What
-/// the last check said is forgotten when checking stops.
-private struct RunningElsewhereRefresh: ViewModifier {
-    @ObservedObject var model: ConnectionModel
-    let chat: ChatSummary
-    let readOnly: Bool
-    @Environment(\.scenePhase) private var phase
-    private var watching: Bool { !readOnly && phase == .active && model.isProject(chat) }
-    func body(content: Content) -> some View {
-        content.task(id: chat.id + ":" + String(watching)) {
-            guard watching else { return }
-            // Nothing checks the holder once this ends: don't show its last answer.
-            defer { model.forgetNativeHolder(chat.id) }
-            var lastReload = ContinuousClock.now
-            _ = model.takeNativeWake(chat.id)
-            // The baseline a wake-up is compared with (and the Mac's notices at once).
-            _ = await model.nativeActivityChanged(chat, holderOnly: !model.shouldPollNativeActivity(chat.id))
-            while !Task.isCancelled {
-                let running = model.turnRunsElsewhere(chat.id)
-                // Cupola's own reply: wake-ups are its own writes, so only the
-                // interval checks the holder, and the reply ending checks at once.
-                let paused = !model.shouldPollNativeActivity(chat.id)
-                // The Mac wakes the check when another app writes this chat;
-                // the interval stays as the fallback (and for older Macs). A
-                // live event stream carries those wake-ups, so it rarely needs it.
-                // Otherwise the wait sleeps until either; it does not poll.
-                let deadline = ContinuousClock.now + .seconds(running ? 3 : model.eventStreamLive ? 15 : 5)
-                var woken = false
-                if paused {
-                    // Cupola's own reply: its writes wake the chat, so wake-ups
-                    // don't count; check again at the interval or as soon as
-                    // the reply ends (a light poll only while it runs).
-                    while ContinuousClock.now < deadline, !model.shouldPollNativeActivity(chat.id) {
-                        do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-                    }
-                    _ = model.takeNativeWake(chat.id)
-                } else {
-                    woken = await model.waitForNativeWake(chat.id, until: deadline)
-                }
-                guard !Task.isCancelled else { return }
-                guard model.shouldPollNativeActivity(chat.id) else {
-                    _ = await model.nativeActivityChanged(chat, holderOnly: true)
-                    continue
-                }
-                let changed = await model.nativeActivityChanged(chat)
-                guard !Task.isCancelled else { return }
-                // Claude can update an existing message without changing the
-                // latest turn, status or item count. The native notice itself
-                // invalidates history; the activity summary is not a revision.
-                if woken || changed || (model.turnRunsElsewhere(chat.id) && ContinuousClock.now - lastReload >= .seconds(8)) {
-                    lastReload = .now
-                    model.requestNativeHistoryRefresh(chat, urgent: changed && model.nativeHistoryNeedsPromptRefresh(chat.id), activityChanged: changed)
-                }
-            }
-        }
-    }
-}
 
 private struct ComposerUsageMonitor: ViewModifier {
     @ObservedObject var model: ConnectionModel
@@ -1546,6 +1457,7 @@ struct ToolPresentation {
             case .files: .files(WorkspaceBrowserRequest())
             case .agentTask: saved.targetID.flatMap(task).map(CompanionTool.agentTask)
             case .replyChanges: saved.targetID.map { .replyChanges(turnID: $0) }
+            case .codeChanges: .codeChanges
             }
         }
         expanded = layout == .regular && tool != nil && saved?.expanded == true
@@ -1642,6 +1554,7 @@ private struct ConversationHeaderFoldPlacement: ViewModifier {
 }
 
 struct ConversationView: View {
+    @Environment(\.pairComputerAgain) private var pairComputerAgain
     @Environment(\.voiceScene) private var voiceScene
     @Environment(\.compactVoiceBarVisible) private var compactVoiceBarVisible
     @State private var composerControlWidth: CGFloat = 0
@@ -1666,6 +1579,9 @@ struct ConversationView: View {
     /// Where the bar's title and trailing button sit, so the title fits between
     /// the bar's buttons. Changes only when the window or the bar's items change.
     @State private var headerGeometry = ProjectConversationHeader.BarGeometry()
+    /// Where the title pill sits when the navigation bar also spans the sidebar.
+    @State private var columnPlacement = ColumnTitlePlacement()
+    @Environment(\.shellSidebarBeside) private var sidebarBeside
     @ObservedObject var model: ConnectionModel
     let chat: ChatSummary
     let rootChat: ChatSummary?
@@ -1715,6 +1631,8 @@ struct ConversationView: View {
     @State private var autoOpenedRequests: Set<String> = []
     /// This Mac's chat detail per provider, mirrored from the project library like plan mode.
     @State private var chatDetail: ChatDetailSettings?
+    /// This iPhone › Appearance › Agent work in chats (computers that serve T3).
+    @AppStorage(PhoneChatDetail.storageKey) private var phoneChatDetail = PhoneChatDetail.defaultLevel
     /// The page covers the chat without changing its timeline or tool selection.
     @StateObject private var browser = BrowserPresentation()
     #if WONDER_DIAGNOSTICS
@@ -1733,6 +1651,10 @@ struct ConversationView: View {
     @State private var toolPresentationOwner = UUID()
     /// The system shows a vertical bar for toolbar items (iPhone Duo).
     @State private var verticalBar = false
+    /// Whether the open Terminal covers the window (a folded Duo) instead of
+    /// opening as a sheet; kept from opening so a posture change doesn't
+    /// rebuild it. Nil while it is closed.
+    @State private var terminalCover: Bool?
     @Environment(\.shellWindowSize) private var toolWindowSize
     @Environment(\.shellBarEpoch) private var barEpoch
     @Environment(\.shellWindowBounds) private var toolWindowBounds
@@ -1773,10 +1695,8 @@ struct ConversationView: View {
     /// The shell returns to Chats after its saved copy has been deleted.
     let deletedConversation: (() -> Void)?
     @State private var archiving = false
-    @State private var confirmingArchive = false
     @State private var confirmingDelete = false
     @State private var deleting = false
-    @AppStorage(ActionConfirmation.archiveKey) private var confirmArchive = ActionConfirmation.archiveDefault
     @State private var composerPhoto: ComposerAttachment?
     @State private var annotationEdit: ComposerAttachment?
     @State private var imagePasteTask: Task<Void, Never>?
@@ -1902,7 +1822,7 @@ struct ConversationView: View {
                                     acceptance: row.isUser && row.id.hasPrefix("user-") ? model.awaitingAcceptance[chat.id]?[String(row.id.dropFirst(5))]?.label : nil,
                                     canRetry: !readOnly && !model.accessEnded && !model.previewMode && model.macConnected != false,
                                     retry: { Task { await model.deliver(chat) } },
-                                    retryUndelivered: readOnly ? nil : { [model, chat] id in try await model.retryUndelivered(chat, messageID: id) },
+                                    retryUndelivered: nil,
                                     attachments: messageAttachments,
                                     imagePreviews: model.imagePreviews,
                                     imagePreviewScope: model.imagePreviewScope,
@@ -1919,13 +1839,6 @@ struct ConversationView: View {
                                     openDocument: { showFiles(WorkspaceBrowserRequest(attachmentIDs: row.attachmentIds)) },
                                     forkFromHere: forkTurnID(for: row).map { turn in { fork(from: turn) } },
                                     editFromHere: rewindTurnID(for: row, isPending: isPending).map { turn in { askToRewind(row, turnID: turn) } },
-                                    draftNativeReply: readOnly || model.accessEnded ? nil : { text in
-                                        switch model.fillEmptyDraft(text, chat: chat.id) {
-                                        case .saved: return nil
-                                        case .occupied: return "Your draft is already in use. Finish it before adding this reply."
-                                        case .saveFailed(let explanation): return explanation
-                                        }
-                                    },
                                     finishedAt: !row.isUser && row.settledCommentary == false && finishedTurn?.status == "completed"
                                         ? finishedTurn?.completedAt ?? row.timestamp : nil,
                                     providerNote: providerNotes[row.id])
@@ -2022,11 +1935,6 @@ struct ConversationView: View {
             await model.send(chat)
         }
     }
-    /// Project history belongs to the provider, so it is re-read alongside the
-    /// saved copy that is already on screen. Send waits for the re-read.
-    private func refreshNativeHistory() async {
-        if model.isProject(chat), !readOnly { await model.reloadNativeHistoryIfBehind(chat) }
-    }
     var body: some View {
         #if WONDER_DIAGNOSTICS
         let timelineStart = ProcessInfo.processInfo.systemUptime
@@ -2064,7 +1972,7 @@ struct ConversationView: View {
             : prepared.feedIndex.placing(model.asyncQuestions[chat.id] ?? [], now: UInt64(Date().timeIntervalSince1970 * 1000))
         let feed = feedPresenter.output(for: prepared, disclosure: activityDisclosure,
             searchFocusRowID: model.searchFocus?.conversationID == chat.id ? model.searchFocus?.rowID : nil,
-            chosenDetail: chatDetail?.detail(for: model.agentFamily(chat), chat: chat.id) ?? .everything,
+            chosenDetail: PhoneChatDetail.level(chatDetail, family: model.agentFamily(chat), chat: chat.id, t3: model.t3Active, phone: phoneChatDetail),
             expandedCommandRuns: expandedCommandRuns, openDetails: expandedDetails, questions: questions.byEntry)
         let expandedActivityIDs = feed.expandedActivityIDs
         let nodes = feed.nodes
@@ -2148,10 +2056,10 @@ struct ConversationView: View {
                                     AsyncQuestionRow(model: model, chat: chat, question: question)
                                 case .compaction(let row):
                                     if row.isTaskNotification { TaskNotificationRow(row: row) }
+                                    else if let notice = row.threadNotice { ThreadNoticeRow(id: row.id, notice: notice) }
                                     else { ContextCompactionMarker(row: row, isProjectConversation: model.isProject(chat)) }
                                 case .file(let file): ToolFilePreview(model: model, chat: chat, file: file)
                                 case .gallery(let files): ToolImageGallery(model: model, chat: chat, files: files)
-                                case .updatedPage(let file): UpdatedPageNotice(model: model, chat: chat, file: file)
                                 case .entry(let entry):
                                 entryContent(
                                     entry,
@@ -2222,7 +2130,7 @@ struct ConversationView: View {
         PreparedConversationLayout {
             transcript
             // `http://localhost:5173/…` in a reply is the computer's page, not the phone's.
-            .modifier(LoopbackLinkRouting(open: model.previewEndpoint(chat) == nil ? nil : { openLoopbackLink($0) }))
+            .modifier(LoopbackLinkRouting(open: { openLoopbackLink($0) }))
             .task(id: phase == .active ? agentComputer.nextExpiration : nil) {
                 guard phase == .active else { return }
                 computerActivityTime = .now
@@ -2348,6 +2256,16 @@ struct ConversationView: View {
         // Only the width: the phone sidebar drag offsets the whole card every
         // frame, and window coordinates would rebuild this view on each one.
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { headerGeometry.bar = 0...max(0, $0) }
+        // Beside a sidebar under one window-wide bar, the column's extent in the bar's
+        // coordinates, which its title item and buttons report in.
+        .background {
+            if sidebarBeside == .sharedBar {
+                ColumnBarExtent { columnPlacement.column = $0 }.accessibilityHidden(true)
+            }
+        }
+        .onChange(of: sidebarBeside == .sharedBar) { _, shared in if !shared { columnPlacement.column = nil } }
+        .onChange(of: toolWindowSize?.width, initial: true) { _, width in columnPlacement.bar = width }
+        .onChange(of: headerGeometry.trailingItem, initial: true) { _, item in columnPlacement.trailingItem = item }
         .toolbar {
             if !shellChatsCoverConversation {
                 conversationToolbar(replyEdits: replyTimeline.latestReplyEdits, lastReplyChanged: replyTimeline.lastReplyChanged)
@@ -2357,6 +2275,7 @@ struct ConversationView: View {
         .toolbar(companion != nil && companionExpanded && !pillsInBar ? .hidden : .automatic, for: .navigationBar)
         .environment(\.composerPillsInBar, pillsInBar)
         .readsVerticalBar($verticalBar)
+        .onChange(of: verticalBar, initial: true) { _, bar in headerGeometry.buttonsInRail = bar }
         .onChange(of: model.rewindResolutions[chat.id], initial: true) { _, text in
             // History decided an edit the Mac never confirmed: say so, once.
             guard let text else { return }
@@ -2409,13 +2328,6 @@ struct ConversationView: View {
                     Button("Cancel", role: .cancel) {}
                 } message: {
                     Text("Deletes this chat’s saved messages, activity, attachment records and scheduled tasks from Cupola. Provider history, project and downloaded files, other chats and unsent drafts are kept. This can’t be undone.")
-                }
-                .confirmationDialog("Archive “\(chat.title)”?", isPresented: $confirmingArchive, titleVisibility: .visible) {
-                    Button("Archive", role: .destructive) { archive() }
-                        .accessibilityIdentifier("archive-conversation-confirm")
-                    Button("Cancel", role: .cancel) {}
-                } message: {
-                    Text(archiveConsequence)
                 }
                 // The dialog's presenting strip must fit the same usable
                 // display as its title pill, keeping buttons off the fold.
@@ -2509,6 +2421,7 @@ struct ConversationView: View {
                 file: attachment.remoteFile
             )
         }
+        // A computer that serves T3 takes pictures only, so Files offers only those.
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             guard importScope == model.assignmentScope, !model.accessEnded else { return }
             if case .success(let urls) = result {
@@ -2522,11 +2435,21 @@ struct ConversationView: View {
         }
         // Opens at half height over the conversation and can be pulled up. Each
         // opening reattaches to the shell, which outlives the sheet on the computer.
-        .pillSheet(isPresented: phonePresentation(.terminal), wide: toolLayout == .regular) {
+        .pillSheet(isPresented: terminalPresentation(cover: false), wide: toolLayout == .regular) {
             TerminalSheet(model: TerminalSessionModel(conversationID: chat.id,
                                                       folderName: model.projectDetail(chat)?.workingFolderName ?? "Project",
                                                       transport: model.terminalTransport()))
                 .modifier(PillSheet(wide: toolLayout == .regular))
+        }
+        // A folded Duo's sheet would dim and cover the chat's rail, so the
+        // Terminal covers the window and carries its own rail button instead.
+        .fullScreenCover(isPresented: terminalPresentation(cover: true)) {
+            TerminalSheet(model: TerminalSessionModel(conversationID: chat.id,
+                                                      folderName: model.projectDetail(chat)?.workingFolderName ?? "Project",
+                                                      transport: model.terminalTransport()))
+        }
+        .onChange(of: showingTerminal, initial: true) { _, showing in
+            terminalCover = showing ? terminalCover ?? pillsInBar : nil
         }
         // Presented from here, not from the pill, so it stays live (and open)
         // whether the pill sits in the row or in a folded Duo's vertical bar.
@@ -2534,7 +2457,11 @@ struct ConversationView: View {
             codeChangesSheet(replyEdits: replyTimeline.latestReplyEdits, lastReplyChanged: replyTimeline.lastReplyChanged)
         }
         .pillSheet(item: replyChangesPresentation, wide: toolLayout == .regular) { request in
-            ReplyChangesView(edits: replyTimeline.replyChanges(turnID: request.turnID))
+            ReplyChangesView(edits: replyTimeline.replyChanges(turnID: request.turnID),
+                             loadPatches: model.t3TurnPatches(chat.id, turnID: request.turnID), computer: model.macName)
+        }
+        .pillSheet(isPresented: phonePresentation(.codeChanges), wide: toolLayout == .regular) {
+            T3CodeChangesView(model: model, chatID: chat.id)
         }
         trackingToolPresentation(AnyView(presented))
         .navigationBarTitleDisplayMode(.inline)
@@ -2633,17 +2560,11 @@ struct ConversationView: View {
         }
         // The Mac sends thinking text only at the Thinking level, so a chat that
         // starts showing it reads its history again.
-        .onChange(of: chatDetail?.detail(for: model.agentFamily(chat), chat: chat.id) == .thinking) { _, shows in
-            guard shows, !readOnly, model.isProject(chat) else { return }
-            Task { await model.reloadNativeHistory(chat) }
-        }
         .onReceive(model.projects.$supportsModes) { supported in
             if supportsModes != supported { supportsModes = supported }
         }
         .task(id: chat.id) {
-            async let history: Void = refreshNativeHistory()
             await model.open(chat, root: rootChat, readOnly: readOnly)
-            await history
             if model.previewMode, ProcessInfo.processInfo.arguments.contains("-preview-document") { showFiles(WorkspaceBrowserRequest()) }
             #if WONDER_DIAGNOSTICS
             // Opens a tool beside the chat at launch, so the layout can be captured
@@ -2657,6 +2578,9 @@ struct ConversationView: View {
             else if arguments.contains("-diagnostics-companion-computer") { openTool(.computer) }
             else if arguments.contains("-diagnostics-companion-simulators") { openTool(.simulators) }
             else if arguments.contains("-diagnostics-companion-pull-requests") { openTool(.pullRequests) }
+            else if arguments.contains("-diagnostics-companion-code-changes") { openTool(.codeChanges) }
+            // The diffs fixture's second reply (T3DiffsRecipe: two turns, `run:<chat>:2`); the view reads its files as they arrive.
+            else if arguments.contains("-diagnostics-companion-reply-changes") { openTool(.replyChanges(turnID: "run:\(chat.id):2")) }
             else if arguments.contains("-diagnostics-companion-details") { openTool(.details) }
             else if arguments.contains("-diagnostics-companion-agent-task") {
                 await model.loadProjectSubagents(chat)
@@ -2668,15 +2592,6 @@ struct ConversationView: View {
             }
             if arguments.contains("-diagnostics-companion-expanded") { changeTools(.expand(true)) }
             #endif
-        }
-        .modifier(RunningElsewhereRefresh(model: model, chat: chat, readOnly: readOnly))
-        .task(id: chat.id + ":" + (model.agentFamily(chat)?.rawValue ?? "") + ":" + String(phase == .active)) {
-            guard phase == .active, !readOnly, model.isProject(chat), model.capabilities(chat)?.goals == true else { return }
-            while !Task.isCancelled {
-                await model.loadGoal(chat)
-                // A running goal moves on by itself; one set on the Mac shows within 15 s.
-                try? await Task.sleep(for: .seconds(model.goals[chat.id]?.status == "active" ? 5 : 15))
-            }
         }
         .task(id: chat.id + String(phase == .active)) {
             guard phase == .active, !readOnly, model.isProject(chat) else { return }
@@ -2767,7 +2682,6 @@ struct ConversationView: View {
                 case .compaction(let row): rows = [row]
                 case .file(let file): return ["id": node.id, "type": "file", "name": file.name]
                 case .gallery(let files): return ["id": node.id, "type": "gallery", "names": files.map(\.name)]
-                case .updatedPage(let file): return ["id": node.id, "type": "updatedPage", "name": file.name]
                 case .outcome(let outcome):
                     return ["id": node.id, "type": "outcome", "label": outcome.label(isProjectConversation: model.isProject(chat)),
                             "reason": outcome.reason ?? ""]
@@ -2779,7 +2693,7 @@ struct ConversationView: View {
             }
             let sheets = [(showingCamera, "camera"),
                           (selectingPhoto, "photos"), (importing, "files"), (showingComputer, "computer"), (showingSimulators, "simulators"),
-                          (showingTerminal, "terminal"), (showingChanges, "changes"), (replyChangesRequest != nil, "reply-changes"), (showingDetails, "details"),
+                          (showingTerminal, "terminal"), (showingChanges, "changes"), (replyChangesRequest != nil, "reply-changes"), (showingCodeChanges, "code-changes"), (showingDetails, "details"),
                           (showingContextUsage, "context-usage"), (showingGoal, "goal"), (selectedProjectSubagent != nil, "subagent"),
                           (composerPhoto != nil || messagePhotoGallery != nil, "photo-viewer"),
                           (showingProjectSubagents, "agent-tasks"),
@@ -2793,7 +2707,13 @@ struct ConversationView: View {
                 "placeholder": FollowUpBehavior.placeholder(queues: placeholderQueues), "steers": sendGuides,
                 "attachmentCount": intent?.attachmentCount ?? 0,
                 "attachmentHashes": (intent?.stagedFiles ?? []).map(\.sha256),
-                "recovery": model.controlErrors[chat.id] ?? "", "outbox": outbox]
+                "recovery": model.controlErrors[chat.id] ?? "", "outbox": outbox,
+                // Why Send would stop now, from T3's provider list as it stands ("" when it would send).
+                "sendIssue": model.t3 == nil ? "" : model.t3SendIssue(chat) ?? "",
+                // The composer's usage-limit line ("" when none) and the usage windows it was judged from.
+                "usageLimit": model.usageLimitMessage(chat) ?? "",
+                "usageWindows": model.agentFamily(chat).flatMap { model.usageCache[$0]?[model.assignmentScope] }?
+                    .response.windows.map(\.id) ?? [String]()]
             return ["route": "conversation", "thread": ["id": chat.id, "title": chat.title], "timeline": items,
                     "voice": model.voice.diagnosticState,
                     "voiceRail": ["enabled": voiceRailPrototypeEnabled, "panelOpen": false],
@@ -2829,7 +2749,7 @@ struct ConversationView: View {
                 case .files: id = "conversation-files-pill"
                 case .terminal: id = "conversation-terminal-pill"
                 case .agentTask: id = "project-subagent-status-pill"
-                case .pullRequests, .details, .replyChanges: return []
+                case .pullRequests, .details, .replyChanges, .codeChanges: return []
                 }
                 return [.init(id: id, label: pill.title, value: "Open", tap: closeCompanion)]
             }
@@ -2848,8 +2768,8 @@ struct ConversationView: View {
             var controls = [DiagnosticTestDriver.Control(id: "message-draft", label: "Message \(chat.title)",
                                 value: model.composers[chat.id]?.draft ?? "", enabled: !readOnly)] + voiceControls
             if let notice = composerHostNotice { controls.append(.init(id: notice.id, label: notice.text)) }
-            if offlineNoticeShown != nil {
-                controls.append(.init(id: "composer-reconnect", label: "Reconnect", enabled: !model.checkingConnection,
+            if offlineNoticeShown != nil, model.away?.action == .tryAgain {
+                controls.append(.init(id: "composer-reconnect", label: "Try again", enabled: !model.checkingConnection,
                                       tap: { Task { await model.check(renew: true, userInitiated: true) } }))
             }
             if let error = model.controlErrors[chat.id] { controls.append(.init(id: "composer-action-issue", label: error)) }
@@ -2924,7 +2844,7 @@ struct ConversationView: View {
                                    ("web", "https://example.com")] {
                     controls.append(.init(id: "fixture-link-" + id, label: text, tap: {
                         guard let url = URL(string: text) else { return }
-                        LoopbackLinkRouting.route(url, open: model.previewEndpoint(chat) == nil ? nil : { openLoopbackLink($0) },
+                        LoopbackLinkRouting.route(url, open: { openLoopbackLink($0) },
                                                   openWebLink: { openWebLink($0) })
                     }))
                 }
@@ -2984,8 +2904,10 @@ struct ConversationView: View {
                     // Navigation-bar titles stop scaling at large sizes, as the system's do;
                     // at the largest accessibility size the name would truncate to a few letters.
                     .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    .modifier(ColumnTitleFrame(enabled: sidebarBeside == .sharedBar, bar: columnPlacement.bar,
+                                               layout: columnPlacement.layout) { columnPlacement.item = $0 })
                 }
-                // The title pill draws its own glass (TitleSurface); the system's shared
+                // The title pill draws its own glass; the system's shared
                 // background would sit behind it as a second layer, and behind a read-only title.
                 .sharedBackgroundVisibility(.hidden)
             }
@@ -3011,8 +2933,10 @@ struct ConversationView: View {
                             }
                             #endif
                             if model.showsContextButton(chat) {
-                                ContextUsageButton(usage: model.nativeContextUsage[chat.id], showing: $showingContextUsage, inRail: true)
+                                // The horizontal bar's ring on the same round glass as the Chats button above it.
+                                ContextUsageButton(usage: model.nativeContextUsage[chat.id], showing: $showingContextUsage)
                                     { contextUsagePanel }
+                                    .modifier(HeaderGlassButton())
                                     .id("rail-context")
                             }
                             if composerShowsPills {
@@ -3131,9 +3055,8 @@ struct ConversationView: View {
         return ConversationRewind.turnID(of: row, isPending: isPending)
     }
     /// Asks before rewinding, saying exactly what changes. File restore is
-    /// offered only where the provider restores files and its backups are on;
-    /// until the Mac says, the confirmation says it is checking (or that it
-    /// could not), never that backups are off.
+    /// offered only where the provider restores files: T3 keeps a restore
+    /// point for each turn, so there is no backup setting to read.
     private func askToRewind(_ row: ReadRow, turnID: String) {
         guard !rewinding else { return }
         if model.unconfirmedRewind(chat.id) != nil {
@@ -3148,37 +3071,8 @@ struct ConversationView: View {
         let restores = model.capabilities(chat)?.restoresFilesOnRewind == true && family != nil
         let request = RewindRequest(turnID: turnID, body: row.text, attachmentIDs: row.attachmentIds,
                                     agent: family?.title ?? "Agent", family: family, canRestoreFiles: restores,
-                                    backups: restores ? .loading : .disabled)
-        guard restores else { rewindRequest = request; return }
-        let scope = model.assignmentScope
-        Task { await presentRewind(request, scope: scope) }
-    }
-    /// What the backup read has said so far; written and read on the main actor.
-    private final class BackupRead { var result: FileBackups? }
-    /// Shows the confirmation with the backup setting. A read that answers within
-    /// a moment is shown as it is; a slower one opens as "checking" and is shown
-    /// again with its answer (an open confirmation keeps what it was shown with).
-    private func presentRewind(_ base: RewindRequest, scope: String) async {
-        guard let family = base.family else { rewindRequest = base; return }
-        let read = BackupRead()
-        let reading = Task {
-            do { read.result = FileBackups(settings: try await model.projects.fileRestoreSettings(), family: family) }
-            catch is CancellationError {}
-            catch { read.result = .failed }
-        }
-        try? await Task.sleep(for: .milliseconds(450))
-        guard scope == model.assignmentScope, !model.accessEnded else { reading.cancel(); return }
-        var request = base
-        request.backups = read.result ?? .loading
+                                    backups: restores ? .enabled : .disabled)
         rewindRequest = request
-        guard read.result == nil else { return }
-        await reading.value
-        guard scope == model.assignmentScope, var updated = rewindRequest, updated.id == request.id, let result = read.result else { return }
-        updated.backups = result
-        rewindRequest = nil
-        try? await Task.sleep(for: .milliseconds(600))
-        guard rewindRequest == nil, !rewinding, scope == model.assignmentScope, !model.accessEnded else { return }
-        rewindRequest = updated
     }
     private func rewindChoiceID(_ choice: ConversationRewind.Choice) -> String {
         switch choice {
@@ -3193,11 +3087,8 @@ struct ConversationView: View {
     private func performRewind(_ request: RewindRequest, choice: ConversationRewind.Choice) {
         guard !rewinding else { return }
         if choice == .checkBackups {
-            // The dialog closes with the tap; show it again, checking.
-            let scope = model.assignmentScope
-            var again = request
-            again.backups = .loading
-            Task { await presentRewind(again, scope: scope) }
+            // The dialog closes with the tap; show it again.
+            rewindRequest = request
             return
         }
         rewinding = true; notice = nil
@@ -3265,17 +3156,8 @@ struct ConversationView: View {
             }
         }
     }
-    /// What archiving changes, named for the provider when it archives there too.
-    private var archiveConsequence: String {
-        let restore = " You can restore it right away from this screen, or later from Archived chats."
-        if let family = model.projectDetail(chat)?.family, let alsoIn = model.projects.archiveAlsoIn(family) {
-            return "Cupola will also ask the \(alsoIn) app to archive it when it uses your computer’s account." + restore
-        }
-        return "It will be archived in Cupola only." + restore
-    }
     private func archive() {
         guard !archiving, let archiveConversation else { return }
-        // The thread may have started working while the confirmation was open.
         guard !model.archiveWaitsForWork(chat.id) else {
             notice = "The chat is working. Archive it when it finishes."
             return
@@ -3339,7 +3221,12 @@ struct ConversationView: View {
         model.projectDetail(chat) == nil ? "" : "On " + model.macName
     }
     /// Native menu choices keep selection beside the action, without a second dialog.
-    private var notificationsSection: some View {
+    @ViewBuilder private var notificationsSection: some View {
+        // A computer with no per-chat choice offers none. A row saying so pushed
+        // Delete below the fold of the iPhone's menu, where nothing shows it is there.
+        if !model.chatNotificationsUnavailable { notificationsMenu }
+    }
+    private var notificationsMenu: some View {
         let level = model.chatNotifications.level(chat.id)
         return Section {
             Menu {
@@ -3376,9 +3263,10 @@ struct ConversationView: View {
     /// and conditionals) are not walked together on the physical phone's main stack.
     private func conversationTitleMenu(replyEdits: ResponseEditedFiles?, lastReplyChanged: Bool) -> some View {
         ConversationTitleMenuView(items: AnyView(conversationTitleMenuItems), pill: AnyView(conversationTitlePill),
+                                  titleOnly: sidebarBeside == nil ? nil : AnyView(conversationTitleOnlyPill),
                                   accessibilityLabel: conversationTitleAccessibilityLabel,
                                   accessibilityValue: model.currentStep(chat.id) ?? conversationPlaceValue,
-                                  besideRail: pillsInBar)
+                                  room: sidebarBeside == nil ? nil : columnTitleRoom)
     }
 
     @ViewBuilder private var conversationTitleMenuItems: some View {
@@ -3405,6 +3293,11 @@ struct ConversationView: View {
                 }
                 .accessibilityIdentifier("open-pull-requests")
             }
+            // A T3 chat's own changes, its folder's uncommitted work and its branch.
+            if model.offersT3CodeChanges(chat) {
+                Button("Code changes", systemImage: "plus.forwardslash.minus") { openTool(.codeChanges, toggle: true) }
+                    .accessibilityIdentifier("open-code-changes")
+            }
             }
             Section {
             Button("Copy as Markdown", systemImage: "doc.on.doc") { copyAsMarkdown() }
@@ -3422,7 +3315,7 @@ struct ConversationView: View {
             // isn't working, and its computer is connected.
             if archiveConversation != nil, !chat.isArchived {
                 Button("Archive", systemImage: "archivebox") {
-                    if confirmArchive { confirmingArchive = true } else { archive() }
+                    archive()
                 }
                 .disabled(archiving || deleting || model.archiveWaitsForWork(chat.id) || model.macConnected != true
                           || model.accessEnded || model.previewMode)
@@ -3436,10 +3329,40 @@ struct ConversationView: View {
             }
     }
 
+    /// The title alone, for a pill beside the sidebar too narrow for the whole title and
+    /// its Project line: the line goes first, then the title ends in an ellipsis.
+    private var conversationTitleOnlyPill: some View {
+        HStack(spacing: 5) {
+            Text(model.projectDetail(chat)?.title ?? chat.title).font(.headline).lineLimit(1)
+            Image(systemName: "chevron.down")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+        }
+    }
+    /// The widest the title pill may be beside the sidebar: the column's room between
+    /// its buttons (`ColumnTitlePlacement`, or the bar's own measure on iPad), capped
+    /// where the header caps a long title.
+    private var columnTitleRoom: CGFloat {
+        let cap = (conversationSizeClass == .regular ? 420 : 240) + ProjectConversationHeader.BarGeometry.menuChrome + 24
+        let room = sidebarBeside == .sharedBar ? (columnPlacement.layout?.room ?? 0) : headerGeometry.titleRoom
+        return min(room, cap)
+    }
+
     private var conversationTitlePill: some View {
         HStack(spacing: 5) {
             // Keep the menu's tap area and chevron inside the measured room.
-            conversationHeader(room: max(0, headerGeometry.titleRoom - ProjectConversationHeader.BarGeometry.menuChrome - 24))
+            if sidebarBeside == nil {
+                conversationHeader(room: max(0, headerGeometry.titleRoom - ProjectConversationHeader.BarGeometry.menuChrome - 24))
+            } else {
+                // Beside the sidebar the whole pill shows only when its title fits whole:
+                // this hidden copy makes the pill's ideal width the untruncated title's.
+                ZStack {
+                    Text(model.projectDetail(chat)?.title ?? chat.title).font(.headline).lineLimit(1)
+                        .fixedSize().hidden().accessibilityHidden(true)
+                    conversationHeader(room: .infinity)
+                }
+            }
             Image(systemName: "chevron.down")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
@@ -3454,7 +3377,6 @@ struct ConversationView: View {
     private var sendGuides: Bool {
         FollowUpBehavior.plainSendSteers(choice: followUp, offersTakeOver: model.offersTakeOver(chat), canGuide: model.canSteerReply(chat))
     }
-    private var sendWouldWait: Bool { model.sendWaits(chat) || model.offersT3TakeOver(chat) }
     /// The placeholder follows `sendQueues` once it holds for a moment: the Mac's
     /// activity readings (T3 holder, background commands) can blip while nothing
     /// changes on screen, and Message/Queue must not flicker. Our own running
@@ -3470,7 +3392,7 @@ struct ConversationView: View {
         if !Task.isCancelled { settledQueues = queues }
     }
     private var sendQueues: Bool {
-        FollowUpBehavior.queuesMessage(choice: followUp, waits: sendWouldWait,
+        FollowUpBehavior.queuesMessage(choice: followUp, waits: model.sendWaits(chat),
                                        offersTakeOver: model.offersTakeOver(chat), canSteer: model.canSteerReply(chat))
     }
     /// Steer is chosen but this running reply's provider has no steer (OpenCode,
@@ -3486,7 +3408,7 @@ struct ConversationView: View {
     }
     /// Send's hold menu, in order, before the plain Send or Queue.
     private var sendHoldActions: [SendHoldAction] {
-        SendHoldAction.offered(takesOver: model.offersTakeOver(chat), restartsT3Code: model.offersT3TakeOver(chat))
+        SendHoldAction.offered(takesOver: model.offersTakeOver(chat))
             .filter { $0 != .sendNow || !sendGuides }
     }
     private func canPerformHold(_ action: SendHoldAction) -> Bool {
@@ -3501,8 +3423,6 @@ struct ConversationView: View {
         // warning unless turned off.
         case .takeOver:
             if warnBeforeTakeOver { confirmingTakeOver = true } else { Task { await model.send(chat, takeOver: true) } }
-        // T3 Code stops its reply there and starts on this message.
-        case .restartInT3Code: Task { await model.send(chat, takeOver: true) }
         }
     }
     /// What sending ends on the Mac, for VoiceOver: Claude's reply there (the
@@ -3642,16 +3562,21 @@ struct ConversationView: View {
                 stagePullRequestTask: { [model, chat] prompt in model.stagePullRequestTask(prompt, chat: chat) })
     }
 
-    /// Tall windows open a native sheet instead of dividing a short chat above
-    /// or below the tool. The whole window, not the keyboard's remaining area,
-    /// decides; landscape retains the split at the physical fold.
+    /// A tall unfolded Duo (its halves stacked at the hinge) opens a native sheet
+    /// instead of dividing a short chat above or below the tool. The whole window,
+    /// not the keyboard's remaining area, decides; landscape retains the split at
+    /// the physical fold, and an iPad keeps its pane in portrait too.
     private var toolLayout: ToolPresentation.Layout {
         guard conversationSizeClass == .regular else { return .compact }
         // A live computer or simulator view stays where it opened while the window
         // turns: moving it between the pane and the full-screen cover would rebuild
         // it, ending control and sending the simulator view back to its list.
         if let open = tools.tool?.kind, open == .computer || open == .simulators, layoutSizeClass == .regular { return tools.layout }
-        guard let window = toolWindowBounds ?? toolWindowSize else { return .regular }
+        // Only an iPad skips the shape rule. A Duo unfolding turns regular while
+        // the shell still has its folded window and no fold yet; that tall frame
+        // keeps an open computer in its cover, whose actions go on the rail.
+        let skipsShapeRule = !hasDisplayFold && UIDevice.current.userInterfaceIdiom == .pad
+        guard !skipsShapeRule, let window = toolWindowBounds ?? toolWindowSize else { return .regular }
         return CompanionPaneLayout.direction(window: window) == .sideBySide ? .regular : .compact
     }
 
@@ -3662,7 +3587,8 @@ struct ConversationView: View {
     private var showingComputer: Bool { tools.phone?.kind == .computer }
     private var showingSimulators: Bool { tools.phone?.kind == .simulators }
     private var showingTerminal: Bool { tools.phone?.kind == .terminal }
-    private var showingChanges: Bool { tools.phone?.kind == .pullRequests }
+    private var showingChanges: Bool { tools.phone?.kind == .pullRequests || tools.phone?.kind == .codeChanges }
+    private var showingCodeChanges: Bool { tools.phone?.kind == .codeChanges }
     private var showingDetails: Bool { tools.phone?.kind == .details }
     private var workspaceRequest: WorkspaceBrowserRequest? {
         if case .files(let request) = tools.phone { return request }
@@ -3684,6 +3610,12 @@ struct ConversationView: View {
         return Binding(get: { tools.phone?.kind == kind }, set: { showing in
             if !showing, let identity { changeTools(.dismiss(presentation: identity)) }
         })
+    }
+
+    private func terminalPresentation(cover: Bool) -> Binding<Bool> {
+        let shown = phonePresentation(.terminal)
+        let covers = terminalCover ?? pillsInBar
+        return Binding(get: { covers == cover && shown.wrappedValue }, set: { shown.wrappedValue = $0 })
     }
 
     private func phoneItem<Item>(_ extract: @escaping (CompanionTool) -> Item?) -> Binding<Item?> {
@@ -3907,7 +3839,10 @@ struct ConversationView: View {
         case .details:
             if model.isProject(chat) { ProjectConversationDetailsView(model: model, library: model.projects, chat: chat, title: threadTitle) }
         case .replyChanges(let turnID):
-            ReplyChangesView(edits: replyChanges(turnID))
+            ReplyChangesView(edits: replyChanges(turnID), loadPatches: model.t3TurnPatches(chat.id, turnID: turnID),
+                             computer: model.macName)
+        case .codeChanges:
+            T3CodeChangesView(model: model, chatID: chat.id)
         }
     }
 
@@ -3927,9 +3862,14 @@ struct ConversationView: View {
     /// A reply's link to a page on the computer: opens it in the browser when
     /// this chat serves that port (reading the list again if it isn't there
     /// yet, as when the agent just started the server), otherwise says where
-    /// the page runs.
+    /// the page runs. Without a preview (any paired computer today) it only
+    /// says where the page runs; it never opens the phone's own localhost.
     private func openLoopbackLink(_ link: LoopbackLink) {
         loopbackLinkTask?.cancel()
+        guard model.previewEndpoint(chat) != nil else {
+            notice = LoopbackLink.notServedMessage(computer: model.macName, previewAvailable: false)
+            return
+        }
         let scope = model.assignmentScope
         let conversationID = chat.id
         loopbackLinkTask = Task {
@@ -3947,14 +3887,7 @@ struct ConversationView: View {
 
     @ViewBuilder private var goalDock: some View {
         if let goal = model.goals[chat.id], offersGoal {
-            GoalDock(goal: goal, error: model.goalErrors[chat.id], isPresented: $showingGoal,
-                save: { objective, budget, timeBudget in
-                    await model.updateGoal(chat, objective: objective,
-                                           tokenBudget: budget, timeBudgetSeconds: timeBudget)
-                },
-                pause: { await model.pauseGoal(chat) },
-                resume: { await model.resumeGoal(chat) },
-                clear: { await model.clearGoal(chat) }, contentTypeSize: typeSize)
+            GoalDock(goal: goal, isPresented: $showingGoal, contentTypeSize: typeSize)
         }
     }
 
@@ -3973,7 +3906,9 @@ struct ConversationView: View {
                 isPresented: $showingProjectSubagents,
                 paneIsPresented: companion?.kind == .agentTask, closePane: closeCompanion,
                 loadOlder: { Task { await model.loadOlderProjectSubagents(chat) } },
-                stop: { child in Task { await model.stopProjectSubagent(parent: chat, child: child) } }) { child in
+                stop: { child in Task { await model.stopProjectSubagent(parent: chat, child: child) } },
+                backgroundStop: model.backgroundStop(chat.id),
+                stopBackground: { Task { await model.stopBackgroundWork(chat) } }) { child in
                 showingProjectSubagents = false
                 Task { @MainActor in
                     await Task.yield()
@@ -3986,19 +3921,11 @@ struct ConversationView: View {
     /// One chat, one status line. A current event stream disproves blanket
     /// offline wording; the connection owner still decides recovery and writes.
     private var composerHostNotice: (text: String, id: String)? {
-        if let holder = model.nativeHolders[chat.id], holder.t3Code != nil {
-            if let text = OpenOnMacNotice.text(holder: holder, computer: model.macName, t3CodeLimit: model.t3CodeLimit(chat.id)) {
-                return (text, "open-elsewhere")
-            }
-        } else if model.nativeOpenElsewhere.contains(chat.id), !model.turnRunsElsewhere(chat.id) {
+        if model.nativeOpenElsewhere.contains(chat.id), !model.turnRunsElsewhere(chat.id) {
             if let text = OpenOnMacNotice.text(holder: model.nativeHolders[chat.id], computer: model.macName),
                model.snapshots[chat.id]?.hasUnassignedPreTurnWork == true {
                 return (text, "open-elsewhere")
             }
-        } else if let limit = model.nativeT3CodeCantSend[chat.id] {
-            return (T3CodeNote.cantSend(limit: limit, computer: model.macName), "t3-code-cant-send")
-        } else if model.nativeRunsWithoutT3Code.contains(chat.id) {
-            return (T3CodeNote.runsWithout(computer: model.macName), "t3-code-runs-without")
         } else if let holder = model.nativeHolders[chat.id], holder.kind == "desktop", !holder.waits,
                   model.projects.details[chat.id]?.family == .codex, // provider identity
                   let text = OpenOnMacNotice.text(holder: holder, computer: model.macName, relayed: true),
@@ -4022,8 +3949,6 @@ struct ConversationView: View {
             UnconfirmedRewindNotice(computer: model.macName, checking: checkingRewind) { Task { await checkUnconfirmedRewind() } }
         } else if (model.composers[chat.id]?.draft.utf8.count ?? 0) > 65536 {
             Text("Message too long").font(.caption).foregroundStyle(.secondary)
-        } else if model.nativeHistoryFailures.contains(chat.id) {
-            HistoryRetryNotice { await model.reloadNativeHistory(chat) }
         } else if !readOnly, let kept = model.orphanedDrafts.first {
             OrphanedDraftNotice(draft: kept, more: model.orphanedDrafts.count - 1, error: model.orphanedDraftError,
                 move: { _ = model.moveOrphanedDraft(kept.id, to: chat) }, discard: { model.discardOrphanedDraft(kept.id) })
@@ -4041,15 +3966,26 @@ struct ConversationView: View {
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     .accessibilityHint("Messages you send now stay on this device and go out in order when your computer is back.")
                     .accessibilityIdentifier("composer-mac-unreachable")
-                Button("Reconnect") { Task { await model.check(renew: true, userInitiated: true) } }
-                    .font(.caption).foregroundStyle(Color(uiColor: .systemBlue)).frame(minHeight: 44)
-                    .disabled(model.checkingConnection)
-                    .accessibilityIdentifier("composer-reconnect")
+                // One action at most: Try again for a computer out of reach (it is
+                // also tried by itself), Pair again when only pairing recovers.
+                switch model.away?.action {
+                case .tryAgain?:
+                    Button("Try again") { Task { await model.check(renew: true, userInitiated: true) } }
+                        .font(.caption).foregroundStyle(Color(uiColor: .systemBlue)).frame(minHeight: 44)
+                        .disabled(model.checkingConnection)
+                        .accessibilityIdentifier("composer-reconnect")
+                case .pairAgain?:
+                    if let pairComputerAgain {
+                        Button("Pair again") { pairComputerAgain() }
+                            .font(.caption).foregroundStyle(Color(uiColor: .systemBlue)).frame(minHeight: 44)
+                            .accessibilityIdentifier("composer-pair-again")
+                    }
+                case nil: EmptyView()
+                }
             }
             }
         } else if !readOnly, model.waitsOnComputer(chat, waitsOnMac: threadWaitsOnMac) {
             ComputerWaitingNotice(agent: computerAgentName, computer: model.macName,
-                approvalInT3Code: model.projects.details[chat.id]?.t3CodePermissions != nil || model.nativeHolders[chat.id]?.app == "T3 Code",
                 checkIdentity: model.assignmentScope + ":" + String(describing: model.macConnected),
                 check: { [model] in await model.computerViewUnavailable() }) { openTool(.computer) }
         } else if let note = composerHostNotice {
@@ -4085,7 +4021,9 @@ struct ConversationView: View {
                 DictationControls(controller: model.dictation, model: model, chat: chat)
                 if composerShowsPills {
                     composerStatus
-                    if let failure = model.uploadFailures[chat.id], !model.uploading.contains(chat.id) {
+                    // A refusal about one staged file is said on its chip, with Retry there.
+                    if let failure = model.uploadFailures[chat.id], !model.uploading.contains(chat.id),
+                       !attachments.contains(where: { $0.id == model.uploadFailedFiles[chat.id] }) {
                         HStack {
                             Text(failure).font(.caption).foregroundStyle(.secondary)
                             Button("Retry") { Task { await model.retryUpload(chat) } }
@@ -4122,7 +4060,11 @@ struct ConversationView: View {
                             loadRemoteData: { [model, chat] file in try await model.thumbnail(file, chat: chat, size: .chip) },
                             openPhoto: { composerPhoto = $0 },
                             remove: { model.removeStaged($0, chat: chat.id) },
-                            editAnnotation: { annotationEdit = $0 }
+                            editAnnotation: { annotationEdit = $0 },
+                            failure: model.uploading.contains(chat.id) ? nil : model.uploadFailedFiles[chat.id].flatMap { id in
+                                model.uploadFailures[chat.id].map { ComposerAttachmentFailure(fileID: id, sentence: $0) }
+                            },
+                            retry: { Task { await model.retryUpload(chat) } }
                         )
                     }
                     // A provider whose Plan is a permission mode shows it in the shield menu.
@@ -4215,8 +4157,8 @@ struct ConversationView: View {
                                     .disabled(!canPerformHold(action))
                                     .accessibilityIdentifier(action.accessibilityID)
                             }
-                            Button(sendWouldWait ? "Queue" : "Send",
-                                   systemImage: sendWouldWait ? "text.line.last.and.arrowtriangle.forward" : "arrow.up") { Task { await model.send(chat) } }
+                            Button(model.sendWaits(chat) ? "Queue" : "Send",
+                                   systemImage: model.sendWaits(chat) ? "text.line.last.and.arrowtriangle.forward" : "arrow.up") { Task { await model.send(chat) } }
                                 .accessibilityIdentifier("send-queue")
                                 .disabled(!model.canSend(chat))
                         } label: {
@@ -4370,7 +4312,8 @@ struct ConversationView: View {
                 imagePasteTask?.cancel()
                 imagePasteTask = Task { await model.stagePastedImages(providers, chat: chat, scope: scope) }
             },
-            completion: completes ? completion : nil)
+            completion: completes ? completion : nil,
+            returnSends: { primarySend() })
             .frame(maxWidth: .infinity)
             .accessibilityLabel("Message \(chat.title)")
             .accessibilityIdentifier("message-draft")
@@ -4383,18 +4326,9 @@ struct ConversationView: View {
             }
             .onChange(of: model.composerCompletionContext(chat), initial: true) { _, context in
                 completion.configure(context,
-                    loadCommands: { [model] in try await model.loadComposerCommands($0, family: $1, inT3Code: $2) },
+                    loadCommands: { [model] in try await model.loadComposerCommands($0, family: $1) },
                     searchFiles: { [model] in try await model.searchComposerFiles($0, query: $1, family: $2) },
                     searchThreads: { [model] in try await model.searchComposerThreads($0, query: $1) })
-                #if WONDER_DIAGNOSTICS
-                if let text = DiagnosticSubagentFixture.composerPreviewText {
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(400))
-                        model.typeDraft(text, chat: chat.id)
-                        completion.editorChanged(text: text, selection: NSRange(location: (text as NSString).length, length: 0))
-                    }
-                }
-                #endif
             }
             .onDisappear { completion.reset() }
     }
@@ -4483,27 +4417,125 @@ private struct ConversationComposerDock: ViewModifier {
     }
 }
 
-/// The title pill's fill matches the buttons beside it: the system's glass, in the
-/// navigation bar and in a Duo header whose sidebar button is glass too; the theme
-/// surface where the Duo's side rail holds surface-filled buttons.
-private struct TitleSurface: ViewModifier {
-    let beside: Bool
-    @Environment(\.wonderTheme) private var theme
-    func body(content: Content) -> some View {
-        if beside { content.background(theme.surface, in: Capsule()) }
-        else { content.glassEffect(.regular.interactive(), in: .capsule) }
+/// Where the title pill goes when one navigation bar spans the sidebar and the
+/// conversation (the phone shell on an unfolded Duo). The bar lays its title item out
+/// between its buttons, which put the pill across the sidebar's edge. Here the item asks
+/// for the whole bar, so the bar gives it all the room between its buttons (where that
+/// room is never depends on the item), and the pill sits inside it over the column:
+/// centred on the column where the buttons allow, clear of the sidebar's edge and of
+/// the buttons and the system bar at the trailing end.
+struct ColumnTitlePlacement: Equatable {
+    /// The navigation bar's width; it spans the window.
+    var bar: CGFloat?
+    /// The conversation column's extent, in the bar's coordinates.
+    var column: ClosedRange<CGFloat>?
+    /// The trailing button (the context ring), when the bar shows it.
+    var trailingItem: ClosedRange<CGFloat>?
+    /// Where the bar placed the title item: all the room between its buttons.
+    var item: ClosedRange<CGFloat>?
+
+    /// Clear space kept from the sidebar's edge and the trailing button.
+    static let gap: CGFloat = 12
+
+    struct Layout: Equatable {
+        /// From the item's leading edge to the pill's room.
+        var leading: CGFloat
+        /// The widest the pill may be.
+        var room: CGFloat
+    }
+
+    var layout: Layout? {
+        guard let column, let item, item.upperBound > item.lowerBound else { return nil }
+        let start = max(column.lowerBound + Self.gap, item.lowerBound)
+        var end = min(column.upperBound, item.upperBound)
+        if let trailingItem { end = min(end, trailingItem.lowerBound - Self.gap) }
+        guard end > start else { return Layout(leading: max(0, start - item.lowerBound), room: 0) }
+        // Centred on the column where the buttons allow; else centred in what is left.
+        let middle = (column.lowerBound + column.upperBound) / 2
+        let half = min(middle - start, end - middle)
+        let (from, room) = half > 0 && 2 * half >= (end - start) / 2
+            ? (middle - half, 2 * half) : (start, end - start)
+        return Layout(leading: from - item.lowerBound, room: room)
     }
 }
+
+/// Reports the conversation column's horizontal extent in its navigation bar's
+/// coordinates (`NavigationBarItemExtent` reports the bar's items in the same ones).
+/// The bar is the navigation controller's, found through the responder chain.
+private struct ColumnBarExtent: UIViewRepresentable {
+    let report: (ClosedRange<CGFloat>?) -> Void
+    func makeUIView(context: Context) -> ProbeView {
+        let view = ProbeView()
+        view.report = report
+        return view
+    }
+    func updateUIView(_ view: ProbeView, context: Context) {
+        view.report = report
+        view.setNeedsLayout()
+    }
+
+    final class ProbeView: UIView {
+        var report: ((ClosedRange<CGFloat>?) -> Void)?
+        private var last: ClosedRange<CGFloat>?
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            isAccessibilityElement = false
+        }
+        required init?(coder: NSCoder) { nil }
+        override func didMoveToWindow() { super.didMoveToWindow(); read() }
+        override func layoutSubviews() { super.layoutSubviews(); read() }
+        private func read() {
+            var responder: UIResponder? = self
+            while let next = responder, !(next is UIViewController) { responder = next.next }
+            guard let bar = (responder as? UIViewController)?.navigationController?.navigationBar, bar.window != nil else { return }
+            let frame = convert(bounds, to: bar)
+            let extent = frame.minX...max(frame.minX, frame.maxX)
+            guard extent != last else { return }
+            last = extent
+            // Not from inside layout: the change lands on the next turn.
+            Task { @MainActor [weak self] in self?.report?(extent) }
+        }
+    }
+}
+
+/// Asks the bar for all its room for the principal title item and puts the pill
+/// in it at `ColumnTitlePlacement`'s place; hidden until that is measured.
+private struct ColumnTitleFrame: ViewModifier {
+    let enabled: Bool
+    let bar: CGFloat?
+    let layout: ColumnTitlePlacement.Layout?
+    let placed: (ClosedRange<CGFloat>?) -> Void
+    func body(content: Content) -> some View {
+        if enabled, let bar {
+            Group {
+                if let layout {
+                    content.frame(width: layout.room).padding(.leading, layout.leading)
+                } else {
+                    content.hidden()
+                }
+            }
+            .frame(minWidth: 0, idealWidth: bar, maxWidth: .infinity, alignment: .leading)
+            .modifier(NavigationBarItemExtent(report: placed))
+        } else {
+            content
+        }
+    }
+}
+
 
 /// The header's title pill with its chat-actions menu. Takes the menu items and
 /// the pill as erased views, so this body's type stays shallow.
 private struct ConversationTitleMenuView: View {
     let items: AnyView
     let pill: AnyView
+    /// Beside the sidebar: the title without its Project line, used once the whole pill
+    /// does not fit `room`; it truncates last.
+    let titleOnly: AnyView?
     let accessibilityLabel: String
     let accessibilityValue: String
-    /// The Duo's side rail is showing, with its surface-filled buttons.
-    let besideRail: Bool
+    /// The widest the pill may be, padding included; nil leaves it to the bar.
+    let room: CGFloat?
 
     var body: some View {
         Menu {
@@ -4511,11 +4543,18 @@ private struct ConversationTitleMenuView: View {
         } label: {
             ViewThatFits(in: .horizontal) {
                 pill.fixedSize(horizontal: true, vertical: false)
-                pill
+                if let titleOnly {
+                    titleOnly.fixedSize(horizontal: true, vertical: false)
+                    titleOnly
+                } else {
+                    pill
+                }
             }
+            .frame(maxWidth: room.map { max(0, $0 - 24) })
             .padding(.horizontal, 12).padding(.vertical, 4)
             .frame(minHeight: 44)
-            .modifier(TitleSurface(beside: besideRail))
+            // One glass capsule everywhere: navigation bar, Duo header and rail, iPad split.
+            .glassEffect(.regular.interactive(), in: .capsule)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)

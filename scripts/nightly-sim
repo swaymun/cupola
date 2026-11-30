@@ -5,9 +5,6 @@
   scripts/nightly-sim run --dry-run       # one device, one scenario, no GitHub issues
   scripts/nightly-sim run --dry-run --only first-launch --only /path/to/failing.wctl
   scripts/nightly-sim run --device duo --only add-project --output .local/hid-qualification
-  scripts/nightly-sim run --no-status-truth            # the simulator host (Mac mini)
-  scripts/nightly-sim status-truth --sim-host second-mac # this Mac: Rust table + the host's report
-  scripts/nightly-sim cli-codex                         # only the Mac-without-ChatGPT check
   scripts/nightly-sim xctests [--check | --lane iphone]  # the app's XCTest manifest, per lane
 
 Installed by scripts/setup-nightly-sim, which writes a standalone launcher under
@@ -24,10 +21,7 @@ and execs this script there, independent of the main checkout's scripts. Each ni
    iPad (IPAD_TAG); the Duo stays on its cover input canary until cover/inner input,
    explicit posture scenarios and a final-candidate full map are qualified (DUO_ISSUE);
    full runs also measure iPhone scroll and streaming smoothness against
-   apps/ios/control/smoothness-baseline.json (fixtures only), check live toy-Project
-   edits and Stop, capped at four sends per day, run the host as on a Mac without
-   ChatGPT, with the current public Codex CLI from PATH (scripts/check-cli-codex), and
-   measure the host status truth table (no simulator, no model work); full runs also
+   apps/ios/control/smoothness-baseline.json (fixtures only); full runs also
    build the app's XCTests once and run the offline lanes of apps/ios/control/xctests.txt
    on the iPhone and iPad (XCTEST_RUN_LANES), one row and issue per failing, skipped or
    missing test;
@@ -41,16 +35,14 @@ report.md); <main checkout>/.local/nightly/latest.md is a copy of the newest rep
 A dry run writes under .local/nightly/dry-run/ instead and never touches GitHub.
 Focused runs (--device or --only) write under .local/nightly/qualifications/<run>/.
 --output DIR writes directly to DIR. Neither updates the real nightly's latest.md;
-qualification runs do not update the worktree, run live checks or touch GitHub.
+qualification runs do not update the worktree or touch GitHub.
 """
 import argparse
-import ast
 import datetime as dt
 import fcntl
 import importlib.machinery
 import json
 import os
-import plistlib
 import re
 import shlex
 import shutil
@@ -858,226 +850,7 @@ def smoothness_markdown(results):
     return "\n".join(lines)
 
 
-# 4. Bounded live provider checks.
-
-def fixture_process(command, report, log_path=None, seconds=600):
-    """Leave the runner time to archive its threads and remove its auth copy."""
-    log("$ " + shlex.join(str(c) for c in command))
-    previous = report.stat().st_mtime_ns if report.exists() else None
-    log_path = log_path or report.with_suffix(".log")
-    descriptor = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    os.fchmod(descriptor, 0o600)
-    with os.fdopen(descriptor, "w") as output:
-        process = subprocess.Popen([str(c) for c in command], cwd=ROOT, stdin=subprocess.DEVNULL,
-                                   stdout=output, stderr=subprocess.STDOUT)
-        try:
-            process.wait(timeout=seconds)
-        except (subprocess.TimeoutExpired, KeyboardInterrupt):
-            process.terminate()
-            try:
-                process.wait(timeout=90)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=10)
-            # A report written before termination cannot establish this run's result.
-            raise RuntimeError("Live fixture interrupted; saved ownership requires recovery")
-    if process.returncode not in (0, 1) or not report.is_file() or report.stat().st_mtime_ns == previous:
-        raise RuntimeError(f"Live fixture exited {process.returncode} without a report")
-    data = json.loads(report.read_text())
-    if not isinstance(data, dict):
-        raise ValueError("Live fixture report is not an object")
-    return data
-
-
-# The isolated live-fixture daemon comes from a signed host bundle, never this checkout's
-# build. A nightly-owned copy (staged with scripts/wonderctl stage-host) wins over the
-# installed app, so a Mac whose own host is older still checks the current release; the
-# Oct 16 Wonder.app on the mini predates the phone-code pairing contract the probe enforces.
-LIVE_HOSTS = [Path.home() / ".wonder/nightly/host/Cupola.app", Path("/Applications/Cupola.app"),
-              Path("/Applications/Wonder.app")]
-
-
-def live_host(candidates=None):
-    """The first present host bundle: its daemon, resources and version."""
-    override = os.environ.get("WONDER_NIGHTLY_HOST_APP")
-    for app in [Path(override)] if override else (candidates or LIVE_HOSTS):
-        # Cupola.app keeps wonderd beside the cupola CLI; the old Wonder.app kept it in Resources.
-        for daemon in (app / "Contents/MacOS/wonderd", app / "Contents/Resources/wonderd"):
-            if daemon.is_file():
-                try:
-                    with (app / "Contents/Info.plist").open("rb") as info:
-                        version = plistlib.load(info).get("CFBundleVersion")
-                except (OSError, plistlib.InvalidFileException):
-                    version = None
-                return {"app": str(app), "daemon": str(daemon), "resources": str(app / "Contents/Resources"),
-                        "version": version}
-    raise RuntimeError("No host bundle for live checks: stage one with scripts/wonderctl --mini stage-host, "
-                       "or set WONDER_NIGHTLY_HOST_APP")
-
-
-def run_live_fixtures(main, out):
-    """Two small tasks per provider, one daily budget, and recovery before more work."""
-    state = main / ".local/nightly/live-fixtures"
-    state.mkdir(mode=0o700, parents=True, exist_ok=True)
-    pending = state / "pending.json"
-    budget = out / "live-budget.json"
-    python = main / ".local/nightly/venv/bin/python"
-    results = []
-
-    def failure(name, error):
-        return {"name": name, "device": "paired-host", "passed": False, "seconds": 0,
-                "shot": None, "failure": str(error), "output": "", "kind": "live-provider",
-                "result": "infrastructure_failed", "repro": "Read the saved live fixture report and recover its exact owned threads; do not reset the daily budget."}
-
-    try:
-        host = live_host()
-        common = [python, ROOT / "scripts/run-live-fixtures.py",
-                  "--daemon", host["daemon"], "--resources", host["resources"],
-                  "--codex", CODEX, "--public-checkout", main / ".local/public-source/public-checkout"]
-        if not python.is_file():
-            raise RuntimeError("Live fixture environment missing; run scripts/setup-nightly-sim")
-        # Import the event client before reserving recovery state or creating fixtures.
-        # --help alone never loaded the lazy WebSocket import.
-        run([python, ROOT / "scripts/run-live-fixtures.py", "--check-dependencies"],
-            cwd=ROOT, check=True, quiet=True, timeout=30)
-        if pending.exists():
-            owned = json.loads(pending.read_text())
-            previous = Path(owned["output"])
-            previous_budget = Path(owned["budget"])
-            # Only this scheduler's private descendants can be recovered automatically.
-            for path in (previous, previous_budget):
-                path.resolve().relative_to((main / ".local/nightly").resolve())
-            command = common + ["--output", previous, "--budget", previous_budget, "--recover"]
-            recovered = fixture_process(command, previous / "recovery-report.json")
-            if recovered.get("result") != "recovered" or recovered.get("cleanupErrors"):
-                raise RuntimeError("Prior live fixture cleanup remains incomplete: " + str(previous))
-            pending.unlink()
-        for scenario in ("edit", "stop"):
-            output = out / ("live-" + scenario + "-" + uuid.uuid4().hex[:8])
-            # Persist before launch, so a crash cannot lose the exact run to recover.
-            temporary = pending.with_suffix(".tmp")
-            with temporary.open("w") as saved:
-                os.chmod(temporary, 0o600)
-                saved.write(json.dumps({"output": str(output), "budget": str(budget)}))
-                saved.flush()
-                os.fsync(saved.fileno())
-            os.replace(temporary, pending)
-            directory = os.open(state, os.O_RDONLY)
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
-            command = common + ["--output", output, "--budget", budget, "--provider", "all",
-                                "--scenario", scenario, "--turn-cap", "4", "--execute"]
-            started = time.monotonic()
-            # The runner requires a fresh output directory; its log lives beside it.
-            report = output / "report.json"
-            data = fixture_process(command, report, out / (output.name + "-process.log"))
-            owned_file = output / "owned-threads.json"
-            owned_ids = set(json.loads(owned_file.read_text())) if owned_file.exists() else set()
-            cleaned_ids = {item["conversationId"] for item in data.get("cleanupOutcomes", [])
-                           if item.get("state") in ("archived", "no_provider_session")}
-            if (data.get("cleanupErrors") or owned_ids != cleaned_ids
-                    or data.get("result") not in ("passed", "failed", "infrastructure_failed")):
-                raise RuntimeError("Live fixture cleanup remains incomplete: " + str(output))
-            pending.unlink()
-            for provider in ("codex", "claude"):
-                measured = data.get("providers", {}).get(provider, {})
-                outcome = measured.get("result", "infrastructure_failed")
-                if outcome == "available":
-                    # The catalog offered the model but the run ended before its turn
-                    # (pairing, daemon start): the check never ran, so it cannot read as available.
-                    outcome = "infrastructure_failed"
-                passed = outcome == "passed" and data.get("result") in ("passed", "failed", "infrastructure_failed")
-                results.append({"name": f"live-{provider}-{scenario}", "device": "paired-host",
-                    "kind": "live-provider", "result": outcome, "passed": passed,
-                    "seconds": time.monotonic() - started, "shot": None,
-                    "failure": "" if passed else (measured.get("error") or data.get("error") or "Provider check did not pass; inspect its report"),
-                    "output": json.dumps({"report": str(report), "host": host, "daemonSha256": data.get("daemonSha256"),
-                        "modelTurnAttempts": data.get("modelTurnAttempts"), "budgetAttemptsTotal": data.get("budgetAttemptsTotal"),
-                        "provider": measured}),
-                    "repro": "Inspect " + str(report) + "; reuse " + str(budget) + " for any authorized rerun."})
-    except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
-        results.append(failure("live-fixture-infrastructure", error))
-    return results
-
-
-def run_cli_codex(main, out):
-    """A Mac without ChatGPT: the Codex CLI on PATH, a fresh HOME and data directory, no model work.
-
-    Returns (results, markdown): one result, so one issue, with its own table. Never raises."""
-    report = out / "cli-codex/cli-codex.json"
-    report.unlink(missing_ok=True)
-    command = [sys.executable, ROOT / "scripts/check-cli-codex", "--out", report.parent,
-               "--target-dir", main / ".local/build/rust"]
-    started = time.monotonic()
-    log("$ " + shlex.join(str(c) for c in command))
-    try:
-        code, output = run(command, quiet=True, timeout=5400)
-        (out / "cli-codex.log").write_text(output)
-        data, markdown = json.loads(report.read_text()), report.with_suffix(".md").read_text()
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
-        code, data = None, {"result": "infrastructure_failed", "error": f"the check did not report: {error}"}
-        markdown = data["error"] + "; see cli-codex.log.\n"
-    return cli_codex_results(data, code, time.monotonic() - started), markdown
-
-
-def cli_codex_results(data, code, seconds):
-    failing = [f"{c['name']}: {c['detail']}" for c in data.get("checks", []) if not c.get("pass")]
-    result = data.get("result", "infrastructure_failed")
-    passed = result == "passed" and code == 0 and not failing
-    return [{"name": "cli-codex", "device": "cli-only-mac", "kind": "cli-codex", "result": result,
-             "passed": passed, "seconds": seconds, "shot": None, "output": "",
-             "failure": "" if passed else ("; ".join(failing) or data.get("error") or f"exited {code}")[:1000],
-             "repro": "scripts/check-cli-codex --out .local/cli-codex"}]
-
-
-def status_truth_results(data, code):
-    """One result per status-table row; a failing row is reported like a failing scenario."""
-    results = []
-    for row in data.get("rows", []):
-        failing = [f"{c['surface']}: expected {json.dumps(c['expected'])}, observed {json.dumps(c['observed'])}"
-                   + (f" after {c['delayMs']} ms" if c.get("delayMs") is not None else "")
-                   for phase in row.get("phases", []) for c in phase.get("checks", []) if not c.get("pass")]
-        results.append({"name": "status-truth: " + row["name"], "device": "host", "kind": "status-truth",
-                        "result": "passed" if row.get("pass") else "failed", "passed": bool(row.get("pass")),
-                        "seconds": row.get("seconds", 0), "shot": None, "output": "",
-                        "failure": "" if row.get("pass") else (row.get("error") or "; ".join(failing))[:1000],
-                        "repro": f"WONDER_STATUS_TABLE_ONLY={row['name']} WONDER_STATUS_TABLE=/tmp/status-truth.json "
-                                 "cargo test -p wonderd --lib status_truth_table -- --ignored --nocapture"})
-    if code != 0 and not any(row.get("error") for row in data.get("rows", [])):
-        results.append({"name": "status-truth-infrastructure", "device": "host", "kind": "status-truth",
-                        "result": "infrastructure_failed", "passed": False, "seconds": 0, "shot": None,
-                        "output": "", "failure": f"Status truth table exited {code}; see status-truth.log",
-                        "repro": "cargo test -p wonderd --lib status_truth_table -- --ignored --nocapture"})
-    return results
-
-
-def run_status_truth(main, out):
-    """The host status truth table: real host loops around fake runtimes, no simulator.
-
-    Returns (results, markdown). It runs after the simulator phases and never raises."""
-    report = out / "status-truth.json"
-    for stale in (report, report.with_suffix(".md")):
-        stale.unlink(missing_ok=True)
-    cargo = shutil.which("cargo") or str(Path.home() / ".cargo/bin/cargo")
-    env = dict(os.environ, WONDER_STATUS_TABLE=str(report), CARGO_TARGET_DIR=str(main / ".local/build/rust"))
-    command = [cargo, "test", "-p", "wonderd", "--lib", "status_truth_table", "--", "--ignored", "--nocapture"]
-    log("$ " + shlex.join(command))
-    try:
-        with (out / "status-truth.log").open("w") as output:
-            code = subprocess.run(command, cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=output,
-                                  stderr=subprocess.STDOUT, timeout=2400).returncode
-        markdown = report.with_suffix(".md").read_text()
-        return status_truth_results(json.loads(report.read_text()), code), markdown
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
-        return [{"name": "status-truth-infrastructure", "device": "host", "kind": "status-truth",
-                 "result": "infrastructure_failed", "passed": False, "seconds": 0, "shot": None, "output": "",
-                 "failure": f"Status truth table did not report: {error}",
-                 "repro": "cargo test -p wonderd --lib status_truth_table -- --ignored --nocapture"}], None
-
-
-# 5. Triage with Codex.
+# 4. Triage with Codex.
 
 PROMPT = """You are triaging tonight's automated iOS simulator run of the Wonder app.
 Read {out}/results.json: one entry per scenario and device. Devices run: {devices}
@@ -1098,16 +871,6 @@ say they may be related, never that this scenario crashed. The scenarios are in 
 in {checkout}/apps/ios, and apps/ios/CONTROL.md explains wonderctl. The tested commit is
 {commit}. You may read anything; write only inside {out}. Do not run simulators or builds.
 
-Entries with kind=live-provider are paired HTTP/WebSocket checks against the installed
-Mac daemon, not simulator scenarios. Their output names a private report with the daemon
-hash, exact models and send count. Preserve infrastructure_failed versus failed, use
-their supplied repro, and do not invent a screenshot or a .wctl scenario. Do not run
-model work, retry sends, reset budgets or perform cleanup while triaging.
-
-Entries with kind=status-truth are rows of the host status truth table, already reported
-in {out}/status-truth.md and appended to the report after you. Do not write sections or
-findings for them.
-
 Write two files:
 1. {out}/report.md, concise Markdown: a one-line summary (passed/failed per device), then
    one section per failing scenario headed `## <scenario>` with: devices, the failing step
@@ -1123,8 +886,8 @@ Write two files:
 
 
 def scenario_failures(results):
-    """Failures Codex triages; status-truth and cli-codex rows carry their own table."""
-    return [r for r in results if not r["passed"] and r.get("kind") not in ("status-truth", "smoothness", "cli-codex", "xctest")]
+    """Failures Codex triages; smoothness and app test rows carry their own table."""
+    return [r for r in results if not r["passed"] and r.get("kind") not in ("smoothness", "xctest")]
 
 
 def triage(results, out, checkout, commit, devices):
@@ -1380,45 +1143,20 @@ def run_nightly(args, main):
     finally:
         delete_nightly_simulators()
 
-    live_enabled = not (args.dry_run or qualification(args) or args.no_live)
-    if live_enabled:
-        results += run_live_fixtures(main, out)
-    cli_enabled = ((getattr(args, "cli_codex", False) or not (args.dry_run or args.only or args.device))
-                   and not getattr(args, "no_cli_codex", False))
-    cli_markdown = None
-    if cli_enabled:
-        log("== Mac without ChatGPT ==")
-        cli_results, cli_markdown = run_cli_codex(main, out)
-        results += cli_results
-        log(f"cli-codex: {cli_results[0]['result']}")
-    status_enabled = ((getattr(args, "status_truth", False) or not (args.dry_run or args.only or args.device))
-                      and not getattr(args, "no_status_truth", False))
-    status_markdown = None
-    if status_enabled:
-        status_results, status_markdown = run_status_truth(main, out)
-        results += status_results
-    reported_devices = (devices + (["paired-host"] if live_enabled else []) + (["cli-only-mac"] if cli_enabled else [])
-                        + (["host"] if status_enabled else []))
-    note = triage(results, out, ROOT, commit, reported_devices)
+    note = triage(results, out, ROOT, commit, devices)
     failures = scenario_failures(results)
-    live_note = ("Live checks use the installed Mac daemon; its hash and attempted sends are in each private report."
-                 if live_enabled else "Live provider checks were not requested for this dry, focused or --no-live run.")
     duo_note = (f"The Duo is out of the feature map pending cover/inner input qualification, posture checks "
                 f"and a full map on the final candidate (#{DUO_ISSUE}); "
                 f"tonight's canary {duo_canary[1]}.\n\n" if duo_canary else "")
-    header = (f"# {title} {date}\n\nCommit `{commit[:10]}`; {summary_line(results, reported_devices)}. "
-              f"Files: `{out}`.\n\n{live_note}\n\n{ipad_note}{duo_note}")
+    header = (f"# {title} {date}\n\nCommit `{commit[:10]}`; {summary_line(results, devices)}. "
+              f"Files: `{out}`.\n\n{ipad_note}{duo_note}")
     if not failures:
-        body = "Every simulator scenario and live check passed.\n"
+        body = "Every simulator scenario passed.\n"
     elif note:
         log(note)
         body = fallback_report(results, note)
     else:
         body = (out / "report.md").read_text()
-    if cli_markdown:
-        body += "\n\n## Mac without ChatGPT (Codex CLI)\n\n" + cli_markdown
-    if status_markdown:
-        body += "\n\n## Status truth table\n\n" + status_markdown
     if smoothness := smoothness_markdown(results):
         body += "\n\n## Smoothness (simulator)\n\n" + smoothness
     if review := review_markdown(results, commit):
@@ -1445,109 +1183,6 @@ def run_nightly(args, main):
     return 0
 
 
-# Split nights: a simulator host (the Mac mini) runs `run --no-status-truth`; this Mac
-# measures only the Rust status truth table, then folds the host's report into its own.
-
-def remote_main(host):
-    """The simulator host's main checkout, read from its installed launcher."""
-    code, output = run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host,
-                        "sed -n 's/^MAIN = //p' ~/.wonder/nightly/launcher"], quiet=True, timeout=60)
-    if code != 0 or not output.strip():
-        raise RuntimeError(f"{host} has no nightly launcher (run scripts/setup-nightly-sim --role sims there): "
-                           + output.strip()[-200:])
-    return ast.literal_eval(output.strip().splitlines()[0])
-
-
-def remote_finished(host, night):
-    """The host's report is final once its run logged `done` or it wrote a skipped report."""
-    script = (f"test -f {shlex.quote(night)}/report.md && "
-              f"(head -1 {shlex.quote(night)}/report.md | grep -q ': skipped$' || "
-              f"tail -1 {shlex.quote(night)}/run.log | grep -q '] done$')")
-    code, _ = run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, script], quiet=True, timeout=60)
-    return code == 0
-
-
-def combined_report(date, host, sim_report, status_markdown, status_results, commit):
-    """The simulator host's report with this Mac's status truth table appended."""
-    passed = sum(r["passed"] for r in status_results)
-    status = (f"\n\n## Status truth table (this Mac, `{commit[:10]}`; host {passed}/{len(status_results)})\n\n"
-              + (status_markdown or "The status truth table did not report; see status-truth.log."))
-    if sim_report is None:
-        sim_report = (f"# Nightly simulator run {date}\n\nThe simulator host `{host}` did not finish a report "
-                      "before the deadline; read its `~/Library/Logs/wonder-nightly-sim.log`.\n")
-    return sim_report.rstrip("\n") + status
-
-
-def cmd_status_truth(args):
-    global LOG
-    main = main_checkout()
-    state = main / ".local/nightly"
-    state.mkdir(parents=True, exist_ok=True)
-    with (state / ".lock").open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            log("another nightly run is in progress; exiting")
-            return 0
-        if not args.no_update and os.environ.get("WONDER_NIGHTLY_UPDATED") != "1":
-            update_checkout(main)
-        now = dt.datetime.now()
-        date = f"{now:%Y-%m-%d}"
-        out = state / date
-        out.mkdir(parents=True, exist_ok=True)
-        LOG = out / "status-run.log"
-        commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True, capture_output=True).stdout.strip()
-        hour, minute = map(int, args.deadline.split(":"))
-        deadline = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-        log(f"status truth at {commit[:10]}; simulator host {args.sim_host}, deadline {deadline:%H:%M}")
-        status_results, status_markdown = run_status_truth(main, out)
-
-        sim_report = None
-        try:
-            night = f"{remote_main(args.sim_host)}/.local/nightly/{date}"
-            while not remote_finished(args.sim_host, night):
-                if dt.datetime.now() + dt.timedelta(seconds=args.poll) > deadline:
-                    log(f"{args.sim_host} has not finished tonight's run at the {deadline:%H:%M} deadline")
-                    break
-                log(f"waiting for {args.sim_host}; checking again in {args.poll}s")
-                time.sleep(args.poll)
-            else:
-                # Keep this Mac's status files; the host's names never collide with them.
-                code, output = run(["rsync", "-a", "--exclude", "/status-*", f"{args.sim_host}:{night}/", f"{out}/"],
-                                   timeout=1800)
-                if code == 0:
-                    shutil.copy(out / "report.md", out / "sim-report.md")
-                    sim_report = (out / "sim-report.md").read_text()
-                else:
-                    log(f"copying {args.sim_host}'s report failed: {output.strip()[-300:]}")
-        except (OSError, ValueError, SyntaxError, RuntimeError) as error:
-            log(f"simulator host report unavailable: {error}")
-
-        (out / "report.md").write_text(combined_report(date, args.sim_host, sim_report, status_markdown,
-                                                       status_results, commit))
-        shutil.copy(out / "report.md", state / "latest.md")
-        log(f"report: {out / 'report.md'}")
-        if not args.no_issues:
-            # Only status-truth issue titles are touched; the host files and closes its own.
-            sync_issues(status_results, out, date, commit, full_run=True, dry_run=False)
-        log("done")
-        return 0
-
-
-def cmd_cli_codex(args):
-    """The nightly's Mac-without-ChatGPT step alone: no simulator, worktree update or GitHub."""
-    global LOG
-    main = main_checkout()
-    out = explicit_output(args, main) or main / ".local/nightly/dry-run" / f"cli-codex-{dt.datetime.now():%Y-%m-%d}"
-    out.mkdir(parents=True, exist_ok=True)
-    LOG = out / "run.log"
-    results, markdown = run_cli_codex(main, out)
-    (out / "results.json").write_text(json.dumps(results, indent=2))
-    (out / "report.md").write_text("# Mac without ChatGPT (Codex CLI)\n\n" + markdown)
-    print(markdown, end="")
-    return 0 if results[0]["passed"] else 1
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1556,7 +1191,7 @@ def main():
                    help="iphone and first-launch only (unless given), 2-minute idle deadline, 15 s polls, "
                         "output under .local/nightly/dry-run, no GitHub issues, no worktree update")
     r.add_argument("--output", type=Path, metavar="DIR",
-                   help="qualification output directory; never update nightly latest.md, the worktree or GitHub, or run live checks")
+                   help="qualification output directory; never update nightly latest.md, the worktree or GitHub")
     r.add_argument("--device", action="append", choices=["iphone", "iphone-27", "duo", "ipad"])
     r.add_argument("--only", action="append", metavar="SCENARIO", help="scenario name or .wctl path; repeatable")
     r.add_argument("--deadline", help="HH:MM today after which a busy Mac skips the run (default 10:00)")
@@ -1565,14 +1200,6 @@ def main():
                    help="report signs of simulator use but run anyway (for testing this script)")
     r.add_argument("--no-update", action="store_true", help="test this checkout as it is")
     r.add_argument("--no-issues", action="store_true", help="do not open, update or close GitHub issues")
-    r.add_argument("--no-live", action="store_true", help="omit live provider checks; dry and focused runs already omit them")
-    r.add_argument("--status-truth", action="store_true",
-                   help="also measure the host status truth table on a dry or focused run (full runs always do)")
-    r.add_argument("--no-status-truth", action="store_true",
-                   help="leave the Rust status truth table to the Mac running `status-truth` (simulator host)")
-    r.add_argument("--cli-codex", action="store_true",
-                   help="also run the Mac-without-ChatGPT check on a dry or focused run (full runs always do)")
-    r.add_argument("--no-cli-codex", action="store_true", help="omit the Mac-without-ChatGPT check")
     r.add_argument("--smoothness", action="store_true",
                    help="also measure iPhone scroll and streaming smoothness on a dry or focused run (full runs always do)")
     r.add_argument("--xctests", action="store_true",
@@ -1581,18 +1208,8 @@ def main():
     x = sub.add_parser("xctests", help="list or check the app's XCTest manifest (apps/ios/control/xctests.txt)")
     x.add_argument("--check", action="store_true", help="fail when a test is unclassified, stale or excluded without a reason")
     x.add_argument("--lane", choices=XCTEST_RUN_LANES + XCTEST_EXCLUDED_LANES, help="print that lane's -only-testing arguments")
-    s = sub.add_parser("status-truth",
-                       help="measure the status truth table here and fold in the simulator host's report")
-    s.add_argument("--sim-host", required=True, help="SSH host running `run --no-status-truth`, e.g. second-mac")
-    s.add_argument("--deadline", default="11:00", help="HH:MM today to stop waiting for the host (default 11:00)")
-    s.add_argument("--poll", type=int, default=300, help="seconds between checks of the host (default 300)")
-    s.add_argument("--no-update", action="store_true", help="test this checkout as it is")
-    s.add_argument("--no-issues", action="store_true", help="do not open, update or close GitHub issues")
-    c = sub.add_parser("cli-codex", help="run only the Mac-without-ChatGPT check (scripts/check-cli-codex)")
-    c.add_argument("--output", type=Path, metavar="DIR",
-                   help="default .local/nightly/dry-run/cli-codex-DATE; never the real nightly's state")
     args = parser.parse_args()
-    commands = {"status-truth": cmd_status_truth, "cli-codex": cmd_cli_codex, "xctests": cmd_xctests}
+    commands = {"xctests": cmd_xctests}
     return commands.get(args.command, cmd_run)(args)
 
 

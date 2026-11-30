@@ -1,0 +1,256 @@
+{
+  "comment": "Phone references to routes the host no longer serves, still being moved (scripts/check-phone-routes). Each entry: the literal as the check prints it, how many times each file names it, and the fix. Remove or lower an entry when you fix it; never add one (a new reference must use a served route).",
+  "entries": [
+    {
+      "kind": "http",
+      "name": "/api/v1/approvals",
+      "fix": "Dead: the host never puts an approval in a push preview (clients/t3/cupola/modules/push/src/delivery.ts approval: Option.none()). Delete the notification Allow/Deny path.",
+      "files": {
+        "apps/ios/Wonder/PushNotifications.swift": 1
+      }
+    },
+    {
+      "kind": "http",
+      "name": "/api/v1/conversations/",
+      "fix": "Fixture handler for a retired route: delete it with the phone call it answers (port the scenario to -diagnostics-t3-wire first).",
+      "files": {
+        "apps/ios/Wonder/DiagnosticScenarios.swift": 3
+      }
+    },
+    {
+      "kind": "http",
+      "name": "/api/v1/conversations/{\u2026}/repos",
+      "fix": "Fixture handler for a retired route: delete it with the phone call it answers (port the scenario to -diagnostics-t3-wire first).",
+      "files": {
+        "apps/ios/Wonder/DiagnosticScenarios.swift": 1
+      }
+    },
+    {
+      "kind": "http",
+      "name": "/api/v1/conversations/{\u2026}/repos/actions",
+      "fix": "Fixture handler for a retired route: delete it with the phone call it answers (port the scenario to -diagnostics-t3-wire first).",
+      "files": {
+        "apps/ios/Wonder/DiagnosticScenarios.swift": 1
+      }
+    },
+    {
+      "kind": "http",
+      "name": "/api/v1/conversations/{\u2026}/repos/pull-request",
+      "fix": "Fixture handler for a retired route: delete it with the phone call it answers (port the scenario to -diagnostics-t3-wire first).",
+      "files": {
+        "apps/ios/Wonder/DiagnosticScenarios.swift": 1
+      }
+    },
+    {
+      "kind": "http",
+      "name": "/api/v1/conversations/{\u2026}/workspace/git/status",
+      "fix": "Fixture handler for a retired route: delete it with the phone call it answers (port the scenario to -diagnostics-t3-wire first).",
+      "files": {
+        "apps/ios/Wonder/DiagnosticScenarios.swift": 1
+      }
+    },
+    {
+      "kind": "http",
+      "name": "/api/v1/settings/chat-detail",
+      "fix": "Retired Settings route (modules/settings was deleted): the T3 page uses server.getConfig / server.updateSettings; delete this !t3Active path and its legacy Settings UI.",
+      "files": {
+        "apps/native/Sources/WonderPairing/ChatDetailLevel.swift": 1
+      }
+    },
+    {
+      "kind": "http",
+      "name": "/api/v1/settings/custom-instructions",
+      "fix": "Retired Settings route (modules/settings was deleted): the T3 page uses server.getConfig / server.updateSettings; delete this !t3Active path and its legacy Settings UI.",
+      "files": {
+        "apps/native/Sources/WonderPairing/AgentInstructionSettings.swift": 1
+      }
+    },
+    {
+      "kind": "http",
+      "name": "/api/v1/settings/default-models/{\u2026}",
+      "fix": "Retired Settings route (modules/settings was deleted): the T3 page uses server.getConfig / server.updateSettings; delete this !t3Active path and its legacy Settings UI.",
+      "files": {
+        "apps/native/Sources/WonderPairing/DefaultModels.swift": 1
+      }
+    },
+    {
+      "kind": "http",
+      "name": "/api/v1/settings/file-restore",
+      "fix": "Retired Settings route (modules/settings was deleted): the T3 page uses server.getConfig / server.updateSettings; delete this !t3Active path and its legacy Settings UI.",
+      "files": {
+        "apps/native/Sources/WonderPairing/Protocol.swift": 1
+      }
+    },
+    {
+      "kind": "http",
+      "name": "/api/v1/settings/projects",
+      "fix": "Retired Settings route (modules/settings was deleted): the T3 page uses server.getConfig / server.updateSettings; delete this !t3Active path and its legacy Settings UI.",
+      "files": {
+        "apps/native/Sources/WonderPairing/Projects.swift": 1
+      }
+    },
+    {
+      "kind": "http",
+      "name": "/api/v1/settings/provider-runtime",
+      "fix": "Retired Settings route (modules/settings was deleted): the T3 page uses server.getConfig / server.updateSettings; delete this !t3Active path and its legacy Settings UI.",
+      "files": {
+        "apps/native/Sources/WonderPairing/ProviderRuntimeSettings.swift": 1
+      }
+    },
+    {
+      "kind": "http",
+      "name": "/api/v1/approvals/",
+      "fix": "Retired chat route: T3 serves chats (orchestration.* tags in tests/fixtures/t3-socket/allow-list.json); delete this !t3Active path once its scenarios run on -diagnostics-t3-wire.",
+      "files": {
+        "apps/native/Sources/WonderPairing/Attention.swift": 2,
+        "apps/native/Sources/WonderPairing/Protocol.swift": 1
+      }
+    },
+    {
+      "kind": "http",
+      "name": "/api/v1/conversations/",
+      "fix": "Retired chat route: T3 serves chats (orchestration.* tags in tests/fixtures/t3-socket/allow-list.json); delete this !t3Active path once its scenarios run on -diagnostics-t3-wire.",
+      "files": {
+        "apps/native/Sources/WonderPairing/ChatDetailLevel.swift": 1,
+        "apps/native/Sources/WonderPairing/Protocol.swift": 12
+      }
+    },
+    {
+      "kind": "http",
+      "name": "/api/v1/conversations/{\u2026}",
+      "fix": "Retired chat route: T3 serves chats (orchestration.* tags in tests/fixtures/t3-socket/allow-list.json); delete this !t3Active path once its scenarios run on -diagnostics-t3-wire.",
+      "files": {
+        "apps/ios/Wonder/ConnectionModel.swift": 2
+      }
+    },
+    {
+      "kind": "http",
+      "name": "/api/v1/conversations/{\u2026}/history?before={\u2026}",
+      "fix": "Retired chat route: T3 serves chats (orchestration.* tags in tests/fixtures/t3-socket/allow-list.json); delete this !t3Active path once its scenarios run on -diagnostics-t3-wire.",
+      "files": {
+        "apps/ios/Wonder/ConnectionModel.swift": 1
+      }
+    },
+    {
+      "kind": "http",
+      "name": "/api/v1/conversations/{\u2026}/items/{\u2026}/output?turnId={\u2026}",
+      "fix": "Retired chat route: T3 serves chats (orchestration.* tags in tests/fixtures/t3-socket/allow-list.json); delete this !t3Active path once its scenarios run on -diagnostics-t3-wire.",
+      "files": {
+        "apps/native/Sources/WonderPairing/ToolOutput.swift": 1
+      }
+    },
+    {
+      "kind": "http",
+      "name": "/api/v1/conversations/{\u2026}/notifications",
+      "fix": "Retired chat route: T3 serves chats (orchestration.* tags in tests/fixtures/t3-socket/allow-list.json); delete this !t3Active path once its scenarios run on -diagnostics-t3-wire.",
+      "files": {
+        "apps/ios/Wonder/ConnectionModel.swift": 2
+      }
+    },
+    {
+      "kind": "http",
+      "name": "/api/v1/conversations/{\u2026}/questions/{\u2026}",
+      "fix": "Retired chat route: T3 serves chats (orchestration.* tags in tests/fixtures/t3-socket/allow-list.json); delete this !t3Active path once its scenarios run on -diagnostics-t3-wire.",
+      "files": {
+        "apps/ios/Wonder/ConnectionModel.swift": 1
+      }
+    },
+    {
+      "kind": "http",
+      "name": "/api/v1/conversations/{\u2026}/repos",
+      "fix": "Retired chat route: T3 serves chats (orchestration.* tags in tests/fixtures/t3-socket/allow-list.json); delete this !t3Active path once its scenarios run on -diagnostics-t3-wire.",
+      "files": {
+        "apps/native/Sources/WonderPairing/ThreadRepositories.swift": 1
+      }
+    },
+    {
+      "kind": "http",
+      "name": "/api/v1/conversations/{\u2026}/usage-resume",
+      "fix": "Retired chat route: T3 serves chats (orchestration.* tags in tests/fixtures/t3-socket/allow-list.json); delete this !t3Active path once its scenarios run on -diagnostics-t3-wire.",
+      "files": {
+        "apps/ios/Wonder/ProjectsModel.swift": 1
+      }
+    },
+    {
+      "kind": "http",
+      "name": "/api/v1/conversations/{\u2026}/workspace/{\u2026}",
+      "fix": "Retired chat route: T3 serves chats (orchestration.* tags in tests/fixtures/t3-socket/allow-list.json); delete this !t3Active path once its scenarios run on -diagnostics-t3-wire.",
+      "files": {
+        "apps/ios/Wonder/ConnectionModel.swift": 1
+      }
+    },
+    {
+      "kind": "http",
+      "name": "/api/v1/project-conversations/",
+      "fix": "Retired chat route: T3 serves chats (orchestration.* tags in tests/fixtures/t3-socket/allow-list.json); delete this !t3Active path once its scenarios run on -diagnostics-t3-wire.",
+      "files": {
+        "apps/native/Sources/WonderPairing/Protocol.swift": 4
+      }
+    },
+    {
+      "kind": "http",
+      "name": "/api/v1/project-conversations/{\u2026}/pull-requests",
+      "fix": "Retired chat route: T3 serves chats (orchestration.* tags in tests/fixtures/t3-socket/allow-list.json); delete this !t3Active path once its scenarios run on -diagnostics-t3-wire.",
+      "files": {
+        "apps/native/Sources/WonderPairing/PullRequests.swift": 1
+      }
+    },
+    {
+      "kind": "http",
+      "name": "/api/v1/project-conversations/{\u2026}/subagents",
+      "fix": "Retired chat route: T3 serves chats (orchestration.* tags in tests/fixtures/t3-socket/allow-list.json); delete this !t3Active path once its scenarios run on -diagnostics-t3-wire.",
+      "files": {
+        "apps/native/Sources/WonderPairing/Projects.swift": 1
+      }
+    },
+    {
+      "kind": "http",
+      "name": "/api/v1/projects",
+      "fix": "Retired chat route: T3 serves chats (orchestration.* tags in tests/fixtures/t3-socket/allow-list.json); delete this !t3Active path once its scenarios run on -diagnostics-t3-wire.",
+      "files": {
+        "apps/native/Sources/WonderPairing/Protocol.swift": 1
+      }
+    },
+    {
+      "kind": "http",
+      "name": "/api/v1/projects/",
+      "fix": "Retired chat route: T3 serves chats (orchestration.* tags in tests/fixtures/t3-socket/allow-list.json); delete this !t3Active path once its scenarios run on -diagnostics-t3-wire.",
+      "files": {
+        "apps/native/Sources/WonderPairing/Protocol.swift": 2
+      }
+    },
+    {
+      "kind": "http",
+      "name": "/api/v1/projects/{\u2026}/threads",
+      "fix": "Retired chat route: T3 serves chats (orchestration.* tags in tests/fixtures/t3-socket/allow-list.json); delete this !t3Active path once its scenarios run on -diagnostics-t3-wire.",
+      "files": {
+        "apps/ios/Wonder/ProjectsModel.swift": 1
+      }
+    },
+    {
+      "kind": "http",
+      "name": "/api/v1/providers",
+      "fix": "Retired providers route: T3 lists providers in server.getConfig and updates them with server.updateProvider / server.refreshProviders; delete this !t3Active path.",
+      "files": {
+        "apps/native/Sources/WonderPairing/Protocol.swift": 1
+      }
+    },
+    {
+      "kind": "http",
+      "name": "/api/v1/providers/",
+      "fix": "Retired providers route: T3 lists providers in server.getConfig and updates them with server.updateProvider / server.refreshProviders; delete this !t3Active path.",
+      "files": {
+        "apps/native/Sources/WonderPairing/Protocol.swift": 2
+      }
+    },
+    {
+      "kind": "http",
+      "name": "/api/v1/secret-requests/",
+      "fix": "Retired secrets route: T3 answers secret requests with secrets.answerRequest; delete this !t3Active path.",
+      "files": {
+        "apps/native/Sources/WonderPairing/Attention.swift": 2,
+        "apps/native/Sources/WonderPairing/Protocol.swift": 1
+      }
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+# On a computer that serves T3, a search that finds fewer matches than T3's 50-match limit ends with no limit row; scripted T3 server only
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-row:project:fixture:cupola --timeout 20
+tap --id sidebar-search
+type "bulk8"
+wait --id sidebar-message-results --timeout 15
+wait --contains "bulk8 message number 8" --timeout 15
+wait --id sidebar-message-search-limit --gone --timeout 10
+shot t3-search-under-limit

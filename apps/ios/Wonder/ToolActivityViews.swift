@@ -94,6 +94,48 @@ struct TaskNotificationRow: View {
     }
 }
 
+/// A notice, fork, started chat, secret or link request, or answered question
+/// (`ThreadNotice`): the same quiet line as a task report, with the agent's
+/// reason or the answers under it.
+struct ThreadNoticeRow: View {
+    let id: String
+    let notice: ThreadNotice
+    @ScaledMetric(relativeTo: .subheadline) private var iconWidth: CGFloat = 18
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: notice.symbol)
+                .font(.caption.weight(.semibold))
+                .frame(width: iconWidth)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(notice.title)
+                    .font(.subheadline)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let detail = notice.detail {
+                    Text(detail)
+                        .font(.footnote)
+                        .lineLimit(12)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .contextMenu {
+            Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = copied }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(notice.accessibilityLabel)
+        .accessibilityAction(named: Text("Copy")) { UIPasteboard.general.string = copied }
+        .accessibilityIdentifier("thread-notice:" + id)
+    }
+
+    private var copied: String { notice.detail.map { notice.title + "\n\n" + $0 } ?? notice.title }
+}
+
 private struct CommandDisclosureLabel: View {
     let summary: CommandSummary
     let symbol: String
@@ -704,35 +746,6 @@ private struct ToolTextView: UIViewRepresentable {
 }
 
 
-/// A visual that a later one in this conversation updates
-/// (`wonder_show_visual` with `replace`): one line where it was.
-/// Tapping it opens the replaced version in Files.
-struct UpdatedPageNotice: View {
-    let model: ConnectionModel
-    let chat: ChatSummary
-    let file: ConversationFile
-    @Environment(\.wonderTheme) private var theme
-    @Environment(\.wonderTypography) private var typography
-    @State private var showingPrevious = false
-    var body: some View {
-        Button { showingPrevious = true } label: {
-            Label {
-                Text(PublishedPageView.title(of: file)).fontWeight(.medium) + Text(" · Updated below")
-            } icon: {
-                Image(systemName: "arrow.down.doc")
-            }
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .font(typography.font(.footnote))
-        .foregroundStyle(theme.secondaryText)
-        .accessibilityHint("Opens the earlier version.")
-        .accessibilityIdentifier("html-render-updated")
-        .sheet(isPresented: $showingPrevious) { PreviewDeck(model: model, chat: chat, initialFile: file) }
-    }
-}
-
 struct ToolFilePreview: View {
     let model: ConnectionModel
     let chat: ChatSummary
@@ -752,9 +765,8 @@ struct ToolFilePreview: View {
     var body: some View {
         if file.mimeType?.lowercased() == "image/svg+xml" {
             InlineSVGPreview(model: model, chat: chat, file: file)
-        } else if ConversationFile.publishedPageTypes.contains(file.mimeType?.lowercased() ?? "") {
-            // Only a published page (T3's html_render, Cupola's
-            // wonder_show_visual) is an HTML or wonder-ui tool file.
+        } else if file.isPublishedPage {
+            // Only a published page (T3's html_render) is an HTML tool file.
             PublishedPageView(model: model, chat: chat, file: file)
         } else if file.isPlayableMedia {
             InlineMediaPlayer(model: model, chat: chat, file: file)
@@ -1089,6 +1101,15 @@ struct ReplyChangesRow: View {
 struct ReplyChangesView: View {
     /// Nil once the reply's edits are no longer in the loaded conversation.
     let edits: ResponseEditedFiles?
+    /// Reads the reply's patches when its edits name files without them
+    /// (T3's checkpoints: `orchestration.getTurnDiff`); nil keeps the saved ones.
+    var loadPatches: (@MainActor () async throws -> [T3Diffs.FilePatch])? = nil
+    var computer = "Your computer"
+    @State private var fetched: [String: String]?
+    @State private var fetchFailure: String?
+    @State private var fetching = false
+    /// Diagnostics: open this file (1-based) once the reply's files are listed; T3's arrive after the view opens.
+    @State private var opensFile: Int?
     private let dismiss = ToolDismiss()
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.companionPane) private var pane
@@ -1102,14 +1123,19 @@ struct ReplyChangesView: View {
     private struct FileTarget: Hashable { let path: String }
 
 
-    init(edits: ResponseEditedFiles?) {
+    init(edits: ResponseEditedFiles?, loadPatches: (@MainActor () async throws -> [T3Diffs.FilePatch])? = nil,
+         computer: String = "Your computer") {
         self.edits = edits
+        self.loadPatches = loadPatches
+        self.computer = computer
         #if WONDER_DIAGNOSTICS
         // Opens the Nth file's diff at launch, where a scenario can't tap (the unfolded Duo, #387).
         let arguments = ProcessInfo.processInfo.arguments
         if let flag = arguments.firstIndex(of: "-diagnostics-reply-changes-open"), flag + 1 < arguments.count,
-           let number = Int(arguments[flag + 1]), let files = edits?.files, files.indices.contains(number - 1) {
-            _path = State(initialValue: [FileTarget(path: files[number - 1].path)])
+           let number = Int(arguments[flag + 1]) {
+            _opensFile = State(initialValue: number)
+        } else if arguments.contains("-diagnostics-reply-changes-open-first") {
+            _opensFile = State(initialValue: 1)
         }
         #endif
     }
@@ -1148,8 +1174,11 @@ struct ReplyChangesView: View {
             }
             .modifier(paneHeader("Changed files"))
             .navigationDestination(for: FileTarget.self) { target in
-                if let file = edits?.files.first(where: { $0.path == target.path }) {
-                    ReplyFileDiffView(file: file, measured: measured)
+                if let file = edits?.files.first(where: { $0.path == target.path }).map(resolved) {
+                    ReplyFileDiffView(file: file, measured: measured, loading: file.patches.isEmpty && (fetching || needsFetch),
+                                      failure: file.patches.isEmpty ? fetchFailure : nil,
+                                      retry: loadPatches == nil ? nil : { fetchFailure = nil; Task { await fetch() } })
+                        .task { if needsFetch { await fetch() } }
                         // One header row: back, the file's relative path with its language and counts, the layout menu.
                         .modifier(paneHeader(file.path, showsBack: true,
                                              showsDiffLayout: !file.patches.isEmpty,
@@ -1164,6 +1193,11 @@ struct ReplyChangesView: View {
         }
         .readsVerticalBar($verticalBar)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { measured.width = $0 }
+        .onChange(of: edits?.files.map(\.path) ?? [], initial: true) { _, paths in
+            guard let number = opensFile, paths.indices.contains(number - 1) else { return }
+            opensFile = nil
+            path = [FileTarget(path: paths[number - 1])]
+        }
     }
 
     private var doneButton: some View {
@@ -1187,6 +1221,32 @@ struct ReplyChangesView: View {
 
     private func row(_ file: ResponseEditedFile) -> some View {
         ChangedFileRow(file: file)
+    }
+
+    /// The reply has files without patches, and they can still be read.
+    private var needsFetch: Bool {
+        loadPatches != nil && fetched == nil && fetchFailure == nil && (edits?.files.contains { $0.patches.isEmpty } ?? false)
+    }
+
+    /// The file with the patch read for it, when its saved edits have none.
+    private func resolved(_ file: ResponseEditedFile) -> ResponseEditedFile {
+        guard file.patches.isEmpty, let patch = fetched?[file.path], !patch.isEmpty else { return file }
+        var read = file
+        read.patches = [patch]
+        return read
+    }
+
+    private func fetch() async {
+        guard let loadPatches, !fetching else { return }
+        fetching = true
+        defer { fetching = false }
+        do {
+            let files = try await loadPatches()
+            fetched = Dictionary(files.map { ($0.path, $0.editedFile.patches.first ?? "") }, uniquingKeysWith: { first, _ in first })
+        } catch {
+            guard !(error is CancellationError) else { return }
+            fetchFailure = T3Diffs.failure(error, computer: computer)
+        }
     }
 }
 
@@ -1320,9 +1380,16 @@ private struct ChangedFileSubtitle: View {
 
 /// One file's saved patches from a reply, parsed off the main thread when
 /// opened, in the shared diff renderer.
-private struct ReplyFileDiffView: View {
+struct ReplyFileDiffView: View {
     let file: ResponseEditedFile
     let measured: ChangedFilesWidth
+    /// The patch is being read from the computer.
+    var loading = false
+    /// Why the patch couldn't be read, with a way to try again.
+    var failure: String? = nil
+    var retry: (() -> Void)? = nil
+    /// Said under the diff (a whole file shown with its changes, a cut patch).
+    var note: String? = nil
     @State private var prepared: PreparedDiff?
     @AppStorage("wonder.diff.layout") private var layout = DiffLayout.automatic
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -1332,7 +1399,19 @@ private struct ReplyFileDiffView: View {
 
     var body: some View {
         Group {
-            if file.patches.isEmpty {
+            if file.patches.isEmpty, loading {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityIdentifier("changes-diff-loading")
+            } else if file.patches.isEmpty, let failure {
+                ContentUnavailableView {
+                    Label("Couldn’t read this diff", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(failure)
+                } actions: {
+                    if let retry { Button("Try again", action: retry).accessibilityIdentifier("changes-diff-retry") }
+                }
+                .accessibilityIdentifier("changes-diff-message")
+            } else if file.patches.isEmpty {
                 ContentUnavailableView {
                     Label("No diff saved", systemImage: "doc.text.magnifyingglass")
                 } description: {
@@ -1342,7 +1421,7 @@ private struct ReplyFileDiffView: View {
             } else if let prepared {
                 DiffDocument(sections: [DiffDocument.Section(id: file.path, title: file.path,
                     additions: file.additions, deletions: file.deletions, expanded: true, diff: prepared,
-                    note: file.partial ? "Only the first part of this diff was saved. Review the full change on your computer." : nil,
+                    note: note ?? (file.partial ? "Only the first part of this diff was saved. Review the full change on your computer." : nil),
                     identifier: "changes-diff-file")], split: layout.split(sizeClass) && measured.canSplit, showsHeaders: false) { _ in }
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1361,12 +1440,350 @@ private struct ReplyFileDiffView: View {
                 ToolbarItem(placement: .primaryAction) { DiffLayoutPicker(layout: $layout, split: layout.split(sizeClass)) }
             }
         }
-        .task(id: file.path) {
-            guard prepared == nil, !file.patches.isEmpty else { return }
+        .task(id: file.patches) {
+            guard !file.patches.isEmpty else { return }
             let patches = file.patches, path = file.path
             let result = await Task.detached(priority: .userInitiated) { PreparedDiff(patches: patches, path: path) }.value
             guard !Task.isCancelled else { return }
             prepared = result
+        }
+    }
+}
+
+/// Code changes in a chat on T3, read-only: what this chat changed from its
+/// first turn to its latest (`orchestration.getFullThreadDiff`), the folder's
+/// uncommitted work and its branch against the base with the branch's commits
+/// (`review.*`). Each file opens in the shared diff page; a file's whole text
+/// with its changes marked is a tap away. Committing stays on the computer.
+struct T3CodeChangesView: View {
+    @ObservedObject var model: ConnectionModel
+    let chatID: String
+
+    enum Scope: String, CaseIterable, Identifiable {
+        case chat = "This chat", uncommitted = "Uncommitted", branch = "Branch"
+        var id: Self { self }
+        var key: String {
+            switch self {
+            case .chat: "chat"
+            case .uncommitted: T3Diffs.SourceKind.workingTree.rawValue
+            case .branch: T3Diffs.SourceKind.branchRange.rawValue
+            }
+        }
+    }
+    /// A list: one of the scopes, or a commit (`commit:<sha>`).
+    struct FileTarget: Hashable { let list: String; let path: String }
+    struct CommitTarget: Hashable { let sha: String }
+
+    /// A list as read: its files and, for the review's lists, T3's source.
+    struct Loaded: Equatable {
+        var files: [T3Diffs.FilePatch]
+        var source: T3Diffs.Source?
+    }
+
+    @State private var scope: Scope
+    @State private var path = NavigationPath()
+    @State private var lists: [String: Loaded] = [:]
+    @State private var failures: [String: String] = [:]
+    @State private var commits: T3Diffs.BranchCommits?
+    @State private var commitsFailure: String?
+    @State private var measured = ChangedFilesWidth()
+    @State private var verticalBar = false
+    private let dismiss = ToolDismiss()
+    @Environment(\.companionPane) private var pane
+    @Environment(\.toolHasGestureDismissal) private var gestureDismissal
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var inlineHeader: Bool { CompanionPaneChrome.usesInlineHeader(pane, verticalBar: verticalBar) }
+
+    init(model: ConnectionModel, chatID: String) {
+        self.model = model
+        self.chatID = chatID
+        var initial = Scope.chat
+        #if WONDER_DIAGNOSTICS
+        // Opens on a scope at launch, where a scenario can't tap (the unfolded Duo, #387).
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-diagnostics-code-changes-uncommitted") { initial = .uncommitted }
+        if arguments.contains("-diagnostics-code-changes-branch") { initial = .branch }
+        #endif
+        _scope = State(initialValue: initial)
+    }
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            WonderList {
+                Section {
+                    Picker("Changes", selection: $scope) {
+                        ForEach(Scope.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("code-changes-scope")
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                }
+                list(scope.key, empty: emptyText(scope), header: scope == .branch ? lists[scope.key]?.source.map(branchTitle) : nil)
+                if scope == .branch { commitSection }
+            }
+            .environment(\.defaultMinListHeaderHeight, 0)
+            .contentMargins(.top, 8, for: .scrollContent)
+            .refreshable { await reload(scope) }
+            .accessibilityIdentifier("code-changes")
+            .navigationTitle("Code changes")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if !inlineHeader && (pane != nil || !gestureDismissal) {
+                    ToolbarItem(placement: .confirmationAction) {
+                        HStack {
+                            ToolCloseControl { doneButton }
+                            CompanionExpandButton()
+                        }
+                    }
+                }
+            }
+            .modifier(paneHeader("Code changes"))
+            .navigationDestination(for: CommitTarget.self) { target in
+                let commit = commits?.commits.first { $0.sha == target.sha }
+                WonderList { list("commit:" + target.sha, empty: "This commit changed no files.", header: nil) }
+                    .environment(\.defaultMinListHeaderHeight, 0)
+                    .contentMargins(.top, 8, for: .scrollContent)
+                    .navigationTitle(commit?.subject ?? "Commit")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .accessibilityIdentifier("code-changes-commit")
+                    .modifier(paneHeader(commit?.subject ?? "Commit", showsBack: true))
+                    .task { await load("commit:" + target.sha) }
+            }
+            .navigationDestination(for: FileTarget.self) { target in
+                if let file = lists[target.list]?.files.first(where: { $0.path == target.path }) {
+                    T3ChangedFileView(model: model, chatID: chatID, file: file, source: lists[target.list]?.source,
+                                      measured: measured, inlineHeader: inlineHeader, back: goBack, done: AnyView(doneButton))
+                } else {
+                    WonderList { Text("This file is no longer listed.") }
+                        .navigationTitle("Code changes")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .modifier(paneHeader("Code changes", showsBack: true))
+                }
+            }
+        }
+        .readsVerticalBar($verticalBar)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { measured.width = $0 }
+        .task(id: scope) {
+            await load(scope.key)
+            if scope == .branch, commits == nil { await loadCommits() }
+        }
+    }
+
+    @ViewBuilder private func list(_ key: String, empty: String, header: String?) -> some View {
+        if let loaded = lists[key] {
+            if loaded.files.isEmpty {
+                Text(empty).font(.subheadline).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("code-changes-empty")
+            } else {
+                Section {
+                    ForEach(loaded.files) { file in
+                        NavigationLink(value: FileTarget(list: key, path: file.path)) { ChangedFileRow(file: file.editedFile) }
+                            .accessibilityIdentifier("code-changes-file:" + file.path)
+                    }
+                } header: {
+                    if let header { Text(header) }
+                } footer: {
+                    if loaded.source?.truncated == true {
+                        Text("\(model.macName) sent part of this diff. Open a file to read the rest of it.")
+                    }
+                }
+            }
+        } else if let failure = failures[key] {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(failure).foregroundStyle(.secondary)
+                Button("Try again") { Task { await reload(key) } }.accessibilityIdentifier("code-changes-retry")
+            }
+            .accessibilityIdentifier("code-changes-failure")
+        } else {
+            HStack { Spacer(); ProgressView(); Spacer() }.frame(minHeight: 44)
+                .accessibilityIdentifier("code-changes-loading")
+        }
+    }
+
+    @ViewBuilder private var commitSection: some View {
+        if let commits, !commits.commits.isEmpty {
+            Section {
+                ForEach(commits.commits) { commit in
+                    NavigationLink(value: CommitTarget(sha: commit.sha)) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(commit.subject).lineLimit(2)
+                            Text(([commit.shortSha, Self.date(commit.committedAt)] as [String?]).compactMap { $0 }.joined(separator: " · "))
+                                .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                    .accessibilityIdentifier("code-changes-commit:" + commit.shortSha)
+                }
+            } header: {
+                Text("Commits")
+            } footer: {
+                if commits.truncated { Text("The newest commits are shown. The rest are on \(model.macName).") }
+            }
+        } else if let commitsFailure {
+            Section("Commits") { Text(commitsFailure).foregroundStyle(.secondary) }
+        }
+    }
+
+    private func branchTitle(_ source: T3Diffs.Source) -> String {
+        if let base = source.baseRef, let head = source.headRef { return "\(head) against \(base)" }
+        return source.title
+    }
+
+    private func emptyText(_ scope: Scope) -> String {
+        switch scope {
+        case .chat: "This chat hasn’t changed any files yet."
+        case .uncommitted: "Nothing is waiting to be committed."
+        case .branch: "This branch has no changes from its base."
+        }
+    }
+
+    private static func date(_ iso: String) -> String? {
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        guard let date = parser.date(from: iso) ?? ISO8601DateFormatter().date(from: iso) else { return nil }
+        return date.formatted(date: .abbreviated, time: .shortened)
+    }
+
+    private func reload(_ scope: Scope) async {
+        await reload(scope.key)
+        if scope == .branch { await loadCommits() }
+    }
+
+    private func reload(_ key: String) async {
+        failures[key] = nil
+        await load(key, again: true)
+    }
+
+    private func load(_ key: String, again: Bool = false) async {
+        guard again || (lists[key] == nil && failures[key] == nil) else { return }
+        do {
+            let loaded: Loaded
+            switch key {
+            case "chat":
+                loaded = Loaded(files: try await model.t3ChatPatches(chatID), source: nil)
+            case let commit where commit.hasPrefix("commit:"):
+                let source = try await model.t3ReviewSource(chatID, kind: .commit, commit: String(commit.dropFirst("commit:".count)))
+                loaded = Loaded(files: source.map(T3Diffs.files) ?? [], source: source)
+            default:
+                let kind = T3Diffs.SourceKind(rawValue: key) ?? .workingTree
+                let source = try await model.t3ReviewSource(chatID, kind: kind)
+                loaded = Loaded(files: source.map(T3Diffs.files) ?? [], source: source)
+            }
+            guard !Task.isCancelled else { return }
+            lists[key] = loaded
+            failures[key] = nil
+        } catch {
+            guard !Task.isCancelled, !(error is CancellationError) else { return }
+            if lists[key] == nil { failures[key] = T3Diffs.failure(error, computer: model.macName) }
+        }
+    }
+
+    private func loadCommits() async {
+        do {
+            commits = try await model.t3BranchCommits(chatID)
+            commitsFailure = nil
+        } catch {
+            guard !Task.isCancelled, !(error is CancellationError) else { return }
+            if commits == nil { commitsFailure = T3Diffs.failure(error, computer: model.macName) }
+        }
+    }
+
+    private var doneButton: some View {
+        Button { dismiss() } label: {
+            Text("Close").frame(minWidth: inlineHeader ? 44 : nil, minHeight: inlineHeader ? 44 : nil)
+                .contentShape(Rectangle())
+        }.accessibilityIdentifier("code-changes-done")
+    }
+
+    private func paneHeader(_ title: String, showsBack: Bool = false) -> some ViewModifier {
+        CompanionPaneNavigationHeader(enabled: inlineHeader, title: title, showsBack: showsBack, back: goBack) {
+            ToolCloseControl { doneButton }
+        }
+    }
+
+    private func goBack() {
+        if !path.isEmpty { path.removeLast() }
+    }
+}
+
+/// One file of Code changes: its patch, read on open when its list left it
+/// out, and its whole text with the changes marked (review lists only).
+private struct T3ChangedFileView: View {
+    @ObservedObject var model: ConnectionModel
+    let chatID: String
+    let file: T3Diffs.FilePatch
+    let source: T3Diffs.Source?
+    let measured: ChangedFilesWidth
+    let inlineHeader: Bool
+    let back: () -> Void
+    let done: AnyView
+    @State private var patch: String?
+    @State private var whole: String?
+    @State private var showsWhole = false
+    @State private var failure: String?
+    @State private var loading = false
+
+    private var shown: ResponseEditedFile {
+        var edited = file.editedFile
+        let text = showsWhole ? whole : (file.patch.isEmpty ? patch : file.patch)
+        // Through FilePatch, so a read patch loses git's header lines as a listed one does.
+        edited.patches = text.map { T3Diffs.FilePatch(path: file.path, patch: $0, additions: 0, deletions: 0).editedFile.patches } ?? []
+        return edited
+    }
+
+    /// The whole file needs both sides from Git, so it is offered for the
+    /// review's lists (not the chat's checkpoints) and not for binary files.
+    private var offersWholeFile: Bool { source != nil && !file.binary }
+
+    var body: some View {
+        let edited = shown
+        ReplyFileDiffView(file: edited, measured: measured, loading: loading, failure: failure,
+                          retry: { failure = nil; Task { await read() } },
+                          note: showsWhole ? "The whole file, with this change marked." : nil)
+            // One header row: back, the file's path with its language and counts, the whole-file switch, the layout menu.
+            .modifier(CompanionPaneNavigationHeader(enabled: inlineHeader, title: file.path, showsBack: true, back: back,
+                                                    subtitle: AnyView(ChangedFileSubtitle(file: file.editedFile))) {
+                if offersWholeFile { wholeFileToggle }
+                if !edited.patches.isEmpty { DiffLayoutMenu(measured: measured) }
+                ToolCloseControl { done }
+            })
+            .toolbar {
+                if offersWholeFile, !inlineHeader { ToolbarItem(placement: .primaryAction) { wholeFileToggle } }
+            }
+            .task(id: showsWhole) { await read() }
+    }
+
+    private var wholeFileToggle: some View {
+        Button {
+            showsWhole.toggle()
+        } label: {
+            Label(showsWhole ? "Show changes only" : "Show whole file",
+                  systemImage: showsWhole ? "arrow.down.right.and.arrow.up.left" : "arrow.up.and.down.text.horizontal")
+                .labelStyle(.iconOnly)
+                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("code-changes-whole-file")
+    }
+
+    private func read() async {
+        if showsWhole ? whole != nil : (!file.patch.isEmpty || patch != nil) { return }
+        guard let source else {
+            if !showsWhole { patch = "" }
+            return
+        }
+        loading = true
+        defer { loading = false }
+        do {
+            if showsWhole {
+                whole = try await model.t3WholeFile(chatID, file: file, source: source)
+            } else {
+                patch = try await model.t3ReviewPatch(chatID, file: file, source: source)
+            }
+            failure = nil
+        } catch {
+            guard !Task.isCancelled, !(error is CancellationError) else { return }
+            failure = T3Diffs.failure(error, computer: model.macName)
         }
     }
 }

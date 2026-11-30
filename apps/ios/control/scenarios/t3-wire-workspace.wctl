@@ -1,0 +1,118 @@
+# devices: iphone ipad duo
+# On a computer that serves T3, an open chat's workspace helpers come from T3. Pull requests (title menu) list
+# the pull requests T3 linked to the chat with T3's synced state; the Git summary is T3's status of the chat's own
+# folder (vcs.refreshStatus); no dev server pill, since the host serves the phone no dev-server list or page proxy; the agent task pill lists T3's tasks and the background work it left running (a command, a monitor), a
+# running task stops with subagent.stop and a finished one opens to its brief and result; the chat's notification choice is kept on the computer. An agent task's own thread stays out
+# of the Chats list. Scripted T3 server and the fixture computer only, no model.
+driver on
+launch --fixture t3-wire --fixture notify-fixture --fixture t3-scripted --arg projects,workspace
+assert --path t3wire.live --equals true --timeout 20
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-thread:claude:thread:fixture:workspace --timeout 20
+assert --id "project-thread:claude:thread:fixture:workspace:task" --gone
+tap --id project-thread:claude:thread:fixture:workspace
+driver on
+assert --path t3wire.open.thread:fixture:workspace.pullRequests --equals '["#42 open failing","#38 merged passing"]' --timeout 15
+assert --path t3wire.open.thread:fixture:workspace.git.branch --equals '"feature/onboarding"' --timeout 15
+assert --path t3wire.open.thread:fixture:workspace.git.ahead --equals 2
+assert --path t3wire.open.thread:fixture:workspace.git.files --equals 2
+assert --path t3wire.gitReads --equals '["/Users/fixture/Code/cupola-onboarding"]'
+assert --path t3wire.open.thread:fixture:workspace.devServers --equals '[]' --timeout 15
+assert --path t3wire.open.thread:fixture:workspace.agentTasks --equals '["thread:fixture:workspace:task running stoppable","subagent:fixture:workspace:audit completed","background:bfixturedev running","background:bfixturelog running"]'
+assert --path t3wire.open.thread:fixture:workspace.notifications --equals '"default"' --timeout 15
+driver off
+wait --id project-subagent-status-pill --timeout 10
+assert --id preview-pages-menu --gone
+shot t3-workspace-chat
+
+# Notifications: the computer keeps the chat's choice under T3's thread ID.
+tap --id conversation-title-menu
+wait --label "Notifications: Default" --timeout 10
+tap --label "Notifications: Default"
+wait --label "Follow" --timeout 10
+tap --label "Follow"
+wait --id header-notification-follow --timeout 10
+driver on
+assert --path t3wire.open.thread:fixture:workspace.notifications --equals '"follow"' --timeout 10
+assert --path t3wire.chatRouteRequests --equals '[]'
+driver off
+shot t3-workspace-notifications-follow
+
+# Agent tasks, on a fresh launch (the transcript ends this part on its sheet or pane).
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,workspace
+assert --path t3wire.live --equals true --timeout 20
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-thread:claude:thread:fixture:workspace --timeout 20
+tap --id project-thread:claude:thread:fixture:workspace
+wait --id project-subagent-status-pill --timeout 15
+# Agent tasks: T3's two tasks; the running one stops with subagent.stop.
+tap --id project-subagent-status-pill
+wait --id "project-subagent-roster:thread:fixture:workspace:task" --timeout 10
+wait --id "project-subagent-roster:subagent:fixture:workspace:audit" --timeout 5
+wait --id "project-subagent-stop:thread:fixture:workspace:task" --timeout 5
+# Background work T3 lists for the chat: a command and a monitor, running, with no Stop of their own.
+wait --id "project-subagent-roster:background:bfixturedev" --contains "Onboarding dev server" --timeout 5
+wait --id "project-subagent-roster:background:bfixturedev" --contains "Background command" --timeout 5
+wait --id "project-subagent-roster:background:bfixturelog" --contains "Monitor" --timeout 5
+assert --id "project-subagent-stop:background:bfixturedev" --gone
+shot t3-workspace-tasks
+tap --id "project-subagent-stop:thread:fixture:workspace:task"
+wait --id project-subagent-stop-confirm --timeout 5
+tap --id project-subagent-stop-confirm --nth 0
+wait --id "project-subagent-stop:thread:fixture:workspace:task" --gone --timeout 15
+driver on
+assert --path t3wire.subagentStops --equals '["subagent:fixture:workspace:tests"]' --timeout 10
+assert --path t3wire.open.thread:fixture:workspace.agentTasks --equals '["thread:fixture:workspace:task interrupted","subagent:fixture:workspace:audit completed","background:bfixturedev running","background:bfixturelog running"]' --timeout 10
+driver off
+shot t3-workspace-task-stopped
+# A background command opens to the command and its output so far.
+tap --id "project-subagent-roster:background:bfixturedev"
+wait --contains "npm run dev" --timeout 15
+shot t3-workspace-command-transcript
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,workspace
+assert --path t3wire.live --equals true --timeout 20
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+# The chat's row says the agent waits on the work it left running after the reply.
+wait --id project-thread:claude:thread:fixture:workspace --contains "Waiting on background work" --timeout 20
+shot t3-workspace-row-background
+tap --id project-thread:claude:thread:fixture:workspace
+wait --id project-subagent-status-pill --timeout 15
+tap --id project-subagent-status-pill
+wait --id "project-subagent-roster:thread:fixture:workspace:task" --timeout 10
+# The finished task (no thread of its own) opens to its brief and result; it is past the running rows.
+swipe up --in project-subagent-roster-list
+tap --id "project-subagent-roster:subagent:fixture:workspace:audit"
+wait --contains "All three screens read plainly" --timeout 15
+wait --contains "Check the onboarding copy for jargon and length." --timeout 5
+shot t3-workspace-task-transcript
+
+# A computer that keeps no per-chat choices (no route) says so instead of offering one.
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,workspace
+assert --path t3wire.live --equals true --timeout 20
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-thread:claude:thread:fixture:workspace --timeout 20
+tap --id project-thread:claude:thread:fixture:workspace
+wait --id project-subagent-status-pill --timeout 15
+tap --id conversation-title-menu
+# By its label: iPad and Duo menus do not carry the rows' identifiers.
+wait --label "Chat details" --timeout 10
+wait --contains "Notifications:" --gone --timeout 5
+shot t3-workspace-menu
+# By its text: iPad and Duo menus do not carry the rows' identifiers.
+tap --contains "Pull requests"
+wait --id pull-request-row:42 --timeout 10
+wait --contains "Onboarding: three welcome screens" --timeout 5
+tap --label "All"
+order --ids pull-request-row:42,pull-request-row:38
+shot t3-workspace-pull-requests

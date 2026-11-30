@@ -1,0 +1,120 @@
+diff --git a/apps/web/src/components/onboarding/WelcomePage.tsx b/apps/web/src/components/onboarding/WelcomePage.tsx
+index 5c1b42181..7edd384cf 100644
+--- a/apps/web/src/components/onboarding/WelcomePage.tsx
++++ b/apps/web/src/components/onboarding/WelcomePage.tsx
+@@ -87,6 +87,7 @@ import { readProjects, useProjects, waitForProject } from "../../state/entities"
+ import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
+ import { managedTelemetryOffMessage, useManagedPolicy } from "../../state/managedPolicy";
+ import { useProjectScans } from "../../onboarding/useProjectScans";
++import { welcomeProjectsRows } from "../../onboarding/welcomeExtraRows";
+ import { projectEnvironment } from "../../state/projects";
+ import { serverEnvironment } from "../../state/server";
+ import {
+@@ -818,16 +819,16 @@ function ProjectsSection({
+     setSelectedKeys,
+     visibleImportError,
+   } = projectImport;
+-  if (scan === undefined) return null;
++  if (scan === undefined) return welcomeProjectsRows().length > 0 ? <ProjectsBand /> : null;
+   if (scan.isPending && candidates.length === 0) {
+     return (
+-      <WelcomeSection title={gt("Projects")}>
++      <ProjectsBand>
+         <p className="text-sm leading-10 text-muted-foreground">
+           <T>
+             Looking for projects in your <Var>{importSourcesLabel}</Var> history…
+           </T>
+         </p>
+-      </WelcomeSection>
++      </ProjectsBand>
+     );
+   }
+   const retry = (
+@@ -837,7 +838,7 @@ function ProjectsSection({
+   );
+   if (scan.error !== null && candidates.length === 0) {
+     return (
+-      <WelcomeSection title={gt("Projects")}>
++      <ProjectsBand>
+         <div
+           role="alert"
+           className="flex min-h-10 items-center justify-between gap-3 text-sm text-muted-foreground"
+@@ -845,16 +846,18 @@ function ProjectsSection({
+           <span>{gt("Could not check projects. {error}", { error: scan.error })}</span>
+           {retry}
+         </div>
+-      </WelcomeSection>
++      </ProjectsBand>
+     );
+   }
+   if (candidates.length === 0) {
+     return scan.data?.truncated ? (
+-      <WelcomeSection title={gt("Projects")}>
++      <ProjectsBand>
+         <p className="text-xs leading-10 text-muted-foreground" role="status">
+           {m(SCAN_LIMIT_MESSAGE)}
+         </p>
+-      </WelcomeSection>
++      </ProjectsBand>
++    ) : welcomeProjectsRows().length > 0 ? (
++      <ProjectsBand />
+     ) : null;
+   }
+ 
+@@ -869,7 +872,7 @@ function ProjectsSection({
+     selected.length < candidates.length &&
+     !(selected.length === defaultKeys.length && defaultKeys.every((key) => selectedKeys.has(key)));
+   return (
+-    <WelcomeSection title={gt("Projects")}>
++    <ProjectsBand>
+       <div className="flex min-h-10 items-center gap-3 py-1">
+         <label className="flex min-w-0 flex-1 items-center gap-3">
+           <RowIcon>
+@@ -974,6 +977,19 @@ function ProjectsSection({
+       {visibleImportError ? (
+         <p className="pt-1 pl-8 text-sm text-destructive">{m(visibleImportError)}</p>
+       ) : null}
++    </ProjectsBand>
++  );
++}
++
++// The Projects step's band, with the rows an embedding app registered above the scan's own.
++function ProjectsBand({ children }: { readonly children?: ReactNode }) {
++  const gt = useGT();
++  return (
++    <WelcomeSection title={gt("Projects")}>
++      {welcomeProjectsRows().map(({ id, Row }) => (
++        <Row key={id} />
++      ))}
++      {children}
+     </WelcomeSection>
+   );
+ }
+diff --git a/apps/web/src/onboarding/welcomeExtraRows.ts b/apps/web/src/onboarding/welcomeExtraRows.ts
+new file mode 100644
+index 000000000..522b7b53a
+--- /dev/null
++++ b/apps/web/src/onboarding/welcomeExtraRows.ts
+@@ -0,0 +1,22 @@
++import type { ComponentType } from "react";
++
++/**
++ * Rows an embedding app adds to the welcome page's Projects step, above the project scan's own
++ * row (for example, bringing chats over from another app). Each row renders inside the step's band
++ * and shows the step even when the scan finds nothing. With nothing registered the step is as before.
++ */
++export interface WelcomeProjectsRowDefinition {
++  readonly id: string;
++  readonly Row: ComponentType;
++}
++
++const rows: Array<WelcomeProjectsRowDefinition> = [];
++
++export function registerWelcomeProjectsRow(definition: WelcomeProjectsRowDefinition): void {
++  if (rows.some((row) => row.id === definition.id)) return;
++  rows.push(definition);
++}
++
++export function welcomeProjectsRows(): ReadonlyArray<WelcomeProjectsRowDefinition> {
++  return rows;
++}

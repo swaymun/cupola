@@ -3,6 +3,7 @@
 # computer pairing or notification-service requests.
 launch --fixture ux6-settings-fixture --fixture account-fixture --fixture account-signed-in
 wait --id settings-add-computer --timeout 30
+tap --id settings-notifications-row
 wait --id settings-notifications --gone --timeout 2
 wait --id account-provider --timeout 5
 shot ux6-signed-in-no-computer
@@ -22,6 +23,8 @@ shot ux6-no-computer-signed-out
 
 # Deletion also stays reachable in the same empty-library state.
 launch --fixture ux6-settings-fixture --fixture account-fixture --fixture account-signed-in
+wait --id settings-notifications-row --timeout 30
+tap --id settings-notifications-row
 wait --id account-provider --timeout 30
 tap --id account-provider
 tap --id account-delete

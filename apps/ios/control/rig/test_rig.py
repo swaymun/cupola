@@ -29,8 +29,10 @@ class RigTests(unittest.TestCase):
         # real runner path, using a synthetic binary and disposable receipts
         # rather than depending on (or writing into) a built simulator lane.
         (app / 'Wonder').write_bytes(b'offline rig routing fixture')
+        # The digitizer order depends on the host's Xcode; these contracts are the 27.2 order.
         for context in (patch.object(w, 'DERIVED', derived),
-                        patch.object(w, 'EVIDENCE', root / 'evidence')):
+                        patch.object(w, 'EVIDENCE', root / 'evidence'),
+                        patch.object(w, 'rig_ordinals_swapped', return_value=False)):
             context.start()
             self.addCleanup(context.stop)
 
@@ -53,6 +55,12 @@ class RigTests(unittest.TestCase):
 
     def test_portrait_cover_selected(self):
         self.assertEqual(w.rig_display(self.inventory,466,678), ('cover', 'Portrait', (466,678), 'primary'))
+
+    def test_xcode_27_1_addresses_the_other_digitizer_on_a_two_display_device(self):
+        with patch.object(w, 'rig_ordinals_swapped', return_value=True):
+            self.assertEqual(w.rig_tap(self.inventory, 24, 61, 466, 678)[-2:], ('cover', 1))
+            one = self.inventory.split('Unique ID: cover')[1]
+            self.assertEqual(w.rig_tap('Unique ID: cover' + one, 24, 61, 466, 678)[-2:], ('cover', 0))
 
     def test_unqualified_orientation_or_stale_bounds_posts_nothing(self):
         inventories = [self.inventory.replace('Portrait', value) for value in ('Landscape Left', 'Landscape Right', 'Portrait Upside Down', 'Ambiguous')]
@@ -142,7 +150,7 @@ class RigTests(unittest.TestCase):
                     self.assertEqual(w.rig_input(), override == 'rig')
 
     def test_qualified_scenario_routes_taps_only_on_duo_and_honors_overrides(self):
-        for filename in ('agent-thread-messages.wctl', 'voice-mode.wctl'):
+        for filename in ('computer-trackpad-panel-duo.wctl', 'demo-tour.wctl'):
             script = ROOT / 'apps/ios/control/scenarios' / filename
             for profile in ('duo', 'ipad', 'iphone', 'iphone-27'):
                 for inherited, override in ((None, None), ('axe', None), ('rig', None), ('rig', 'axe'), ('axe', 'rig')):

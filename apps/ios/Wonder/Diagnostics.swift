@@ -236,7 +236,8 @@ final class DiagnosticJournal: @unchecked Sendable {
             if !measuredLaunch {
                 measuredLaunch=true; interaction("launch")
                 // Physical XCTest runs request one bounded capture explicitly.
-                if ProcessInfo.processInfo.environment["WONDER_DIAGNOSTICS_CAPTURE"] == "1" { startCapture() }
+                if ProcessInfo.processInfo.environment["WONDER_DIAGNOSTICS_CAPTURE"] == "1"
+                    || ProcessInfo.processInfo.arguments.contains("-perf-capture") { startCapture() }
             }
         }
         if !value { stopCapture(); pending.removeAll(); for interval in intervals.values { signposter.endInterval("Interaction", interval) }; intervals.removeAll(); link?.isPaused = true }
@@ -259,6 +260,7 @@ final class DiagnosticJournal: @unchecked Sendable {
             guard ticks >= 1 else { return (name,start,ticks+1,count) }
             if let interval = intervals.removeValue(forKey: "\(name)-\(start)") { signposter.endInterval("Interaction", interval) }
             DiagnosticJournal.shared.record(DiagnosticEvent(operation: name, phase: "readiness.proxy", durationMs: (now-start)*1000, count: count))
+            if name == "launch" { LatencyHops.launched("perf.launch.firstFrame") }
             return nil
         }
         if capturing {

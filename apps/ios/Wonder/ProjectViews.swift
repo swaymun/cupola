@@ -5,28 +5,62 @@ import WonderPairing
 // MARK: - Provider identity
 
 /// One provider identity for rows and controls; VoiceOver hears its name.
+/// On a computer that serves T3, an agent without bundled artwork (an ACP
+/// agent, a second instance) shows its initials on T3's accent for it.
 struct ProviderIcon: View {
     let family: AgentFamily
     var size: CGFloat = 16
+    /// T3's record for this agent; read from the environment when not given.
+    var provider: T3ProviderCatalog.Provider? = nil
+    @Environment(\.t3ProviderCatalog) private var catalog
     @ScaledMetric(relativeTo: .subheadline) private var scale: CGFloat = 1
+    private var identity: T3ProviderCatalog.Provider? { provider ?? catalog?.provider(family) }
+    private var mark: ProviderMark {
+        // A second Codex instance still shows Codex's mark.
+        if let identity, case .other = family { return ProviderMark(T3Projection.family(identity.driver)) }
+        return ProviderMark(family)
+    }
+    private var name: String { identity?.name ?? family.title }
     var body: some View {
         // The share extension draws the same `ProviderMark`.
-        switch ProviderMark(family) {
-        case .symbol(let name):
-            // No bundled artwork: a neutral glyph in a tile.
-            Image(systemName: name)
-                .font(.system(size: size * scale * 0.5, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: size * scale, height: size * scale)
-                .background(Color.black.opacity(0.85), in: RoundedRectangle(cornerRadius: size * scale * 0.22, style: .continuous))
-                .accessibilityLabel(family.title)
-        case .artwork(let name):
-            Image(name)
+        switch mark {
+        case .symbol(let symbol):
+            Group {
+                // Initials only for an agent this app has no mark for (an ACP agent).
+                if let identity, !identity.initials.isEmpty, case .other = T3Projection.family(identity.driver) {
+                    Text(identity.initials)
+                        .font(.system(size: size * scale * (identity.initials.count > 1 ? 0.42 : 0.55), weight: .bold))
+                        .minimumScaleFactor(0.5)
+                } else {
+                    // No bundled artwork: a neutral glyph in a tile.
+                    Image(systemName: symbol).font(.system(size: size * scale * 0.5, weight: .bold))
+                }
+            }
+            .foregroundStyle(.white)
+            .frame(width: size * scale, height: size * scale)
+            .background(Self.tile(identity?.accentColor), in: RoundedRectangle(cornerRadius: size * scale * 0.22, style: .continuous))
+            .accessibilityElement()
+            .accessibilityLabel(name)
+        case .artwork(let artwork):
+            Image(artwork)
                 .resizable().interpolation(.high).scaledToFit()
                 .frame(width: size * scale, height: size * scale)
-                .accessibilityLabel(family.title)
+                .accessibilityLabel(name)
         }
     }
+
+    /// T3's accent, darkened enough for white letters; neutral without one.
+    static func tile(_ hex: String?) -> Color {
+        guard let hex, let value = UInt32(hex.dropFirst(), radix: 16) else { return Color.black.opacity(0.85) }
+        let scale = 0.8
+        return Color(red: Double((value >> 16) & 0xff) / 255 * scale, green: Double((value >> 8) & 0xff) / 255 * scale,
+                     blue: Double(value & 0xff) / 255 * scale)
+    }
+}
+
+extension EnvironmentValues {
+    /// The agents of a computer that serves T3, for their names and marks.
+    @Entry var t3ProviderCatalog: T3ProviderCatalog? = nil
 }
 
 // MARK: - Composer controls shared by new chats and threads
@@ -400,24 +434,31 @@ struct ComposerModelLabel: View {
 /// Inputs remain in the bottom action row; no selected value becomes an icon.
 enum ComposerSettingsPlacement { case inline, choices, inputs }
 
-struct ComposerSettingsRow<Access: View, Model: View, Effort: View>: View {
+struct ComposerSettingsRow<Inputs: View, Permissions: View, Model: View, Effort: View>: View {
     var placement: ComposerSettingsPlacement = .inline
-    @ViewBuilder let access: () -> Access
+    /// Dictation and voice: the action row's leading edge.
+    @ViewBuilder let inputs: () -> Inputs
+    /// The shield menu, drawn right beside the model it goes with.
+    @ViewBuilder let permissions: () -> Permissions
     @ViewBuilder let model: () -> Model
     @ViewBuilder let effort: () -> Effort
     @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
         if placement == .choices && typeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 0) {
-                model()
+                HStack(spacing: 0) {
+                    permissions().fixedSize(horizontal: true, vertical: false)
+                    model()
+                }
                 effort()
             }.fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             HStack(spacing: 0) {
-                if placement != .choices { access() }
+                if placement != .choices { inputs() }
                 if placement != .inputs {
                     if placement == .inline { Spacer(minLength: 0) }
+                    permissions().fixedSize(horizontal: true, vertical: false)
                     model()
                     effort()
                     if placement == .choices { Spacer(minLength: 0) }
@@ -833,6 +874,74 @@ struct ComposerModeChip: View {
     }
 }
 
+/// A T3 chat's permissions: the composer's mode icon, beside the model, opens
+/// the permission modes its agent supports and Plan first. The icon is the
+/// mode's own (T3's web composer uses the same set), the plan icon while Plan
+/// first is on; Full access tints it orange, as in the native shield menu. The
+/// menu's value names the mode and Plan first while it plans.
+struct T3PermissionsMenu: View {
+    let modes: T3ThreadModes
+    /// The agent's `runtimeModes` (T3's raw values); nil offers every mode.
+    var supported: [String]? = nil
+    var isDisabled = false
+    /// The menu's accessibility identifier (New chat keeps its own).
+    var identifier = "t3-mode-menu"
+    let choose: (T3ThreadModes) -> Void
+    /// The agent's modes, safest first; the chat's current mode stays listed
+    /// so its checkmark never disappears.
+    private var choices: [T3RuntimeMode] {
+        guard let supported, !supported.isEmpty else { return T3ThreadModes.runtimeChoices }
+        return T3ThreadModes.runtimeChoices.filter { supported.contains($0.rawValue) || $0 == modes.runtimeMode }
+    }
+    var body: some View {
+        Menu {
+            Section {
+                ForEach(choices, id: \.self) { mode in
+                    Button { choose(T3ThreadModes(runtimeMode: mode, interactionMode: modes.interactionMode)) } label: {
+                        Text(T3ThreadModes.title(mode))
+                        Text(T3ThreadModes.detail(mode))
+                        if mode == modes.runtimeMode { Image(systemName: "checkmark") }
+                    }
+                    .tint(mode == .fullAccess ? Color.orange : nil)
+                    // iPhone's menu reads only the title; say what the mode does everywhere.
+                    .accessibilityLabel(T3ThreadModes.title(mode) + ", " + T3ThreadModes.detail(mode))
+                    .accessibilityIdentifier("t3-mode-" + mode.rawValue)
+                }
+            }
+            Section {
+                Button { choose(T3ThreadModes(runtimeMode: modes.runtimeMode, interactionMode: modes.plan ? .default : .plan)) } label: {
+                    Text(T3ThreadModes.planTitle)
+                    Text(T3ThreadModes.planDetail)
+                    if modes.plan { Image(systemName: "checkmark") }
+                }
+                .accessibilityLabel(T3ThreadModes.planTitle + ", " + T3ThreadModes.planDetail)
+                .accessibilityIdentifier("t3-mode-plan")
+            }
+        } label: {
+            ComposerPermissionsLabel(symbol: Self.symbol(modes))
+                .foregroundStyle(modes.isElevated ? Color.orange : Color.primary)
+                .contentShape(Rectangle())
+        }
+        .menuOrder(.fixed)
+        .disabled(isDisabled)
+        .accessibilityLabel("Permissions")
+        .accessibilityValue(modes.plan ? modes.title + ", " + T3ThreadModes.planTitle : modes.title)
+        .accessibilityHint(T3ThreadModes.detail(modes.runtimeMode))
+        .accessibilityIdentifier(identifier)
+    }
+    /// Plan first wins over the permission mode; the menu's value keeps both.
+    static func symbol(_ modes: T3ThreadModes) -> String {
+        if modes.plan { return "list.bullet.clipboard" }
+        switch modes.runtimeMode {
+        case .approvalRequired: return "lock"
+        case .autoAcceptEdits: return "pencil.line"
+        case .auto: return "checkmark.shield"
+        case .fullAccess: return "shield.slash"
+        case .unknown: return "shield"
+        }
+    }
+}
+
 /// Message and sidebar chrome share the palette's secondary text. SwiftUI's
 /// default hierarchical secondary style can wash out on a colored page.
 struct ConversationTextColors: ViewModifier {
@@ -897,8 +1006,10 @@ struct ProjectAccessMenu: View {
 /// Shared by native and T3-held threads, as well as New chat.
 /// The menu owns its full accessibility name and current permission value.
 struct ComposerPermissionsLabel: View {
+    /// T3 chats show their mode's symbol; native chats keep the shield.
+    var symbol = "shield"
     var body: some View {
-        Image(systemName: "shield").font(.system(size: 16))
+        Image(systemName: symbol).font(.system(size: 16))
             .frame(width: 44, height: 44)
             .accessibilityLabel("Permissions")
             .help("Permissions")
@@ -1034,6 +1145,10 @@ extension ProjectConversationHeader {
         var bar: ClosedRange<CGFloat>?
         /// The context button, when the bar shows it: the bar ends one margin after it.
         var trailingItem: ClosedRange<CGFloat>?
+        /// The Duo's vertical bar holds the Chats button and the context ring, so the
+        /// horizontal bar has no button beside the title to keep clear of: without this a
+        /// 22-letter title ended in an ellipsis with empty bar on both sides (folded and unfolded).
+        var buttonsInRail = false
 
         /// Kept clear at the leading end for a button: a 40–44 pt glass button
         /// inside the bar's 16–24 pt margin, plus a gap.
@@ -1051,8 +1166,9 @@ extension ProjectConversationHeader {
             guard let bar, bar.upperBound > bar.lowerBound else { return .infinity }
             let end = trailingItem.map { $0.upperBound + Self.barMargin } ?? bar.upperBound
             let center = (bar.lowerBound + end) / 2
-            let leading = bar.lowerBound + Self.sideClearance
-            let trailing = trailingItem.map { $0.lowerBound - Self.itemGap } ?? end - Self.sideClearance
+            let clearance = buttonsInRail ? Self.barMargin : Self.sideClearance
+            let leading = bar.lowerBound + clearance
+            let trailing = trailingItem.map { $0.lowerBound - Self.itemGap } ?? end - clearance
             return max(0, trailing - leading)
         }
     }
@@ -1128,6 +1244,8 @@ struct HarnessModelPicker<Middle: View, Trailing: View>: View {
     let offered: (AgentFamily) -> Bool
     /// Harnesses that can be chosen; the others are listed as unavailable.
     let canChoose: (AgentFamily) -> Bool
+    /// Why a listed harness cannot be chosen, in brackets after its name.
+    var unavailableNote = "unavailable"
     /// The chosen harness's visible models, already narrowed by any search.
     let models: [AgentOptions.Model]
     /// False when the harness lists no models at all, not only none matching.
@@ -1139,6 +1257,9 @@ struct HarnessModelPicker<Middle: View, Trailing: View>: View {
     let computerName: String
     /// Prefix of the rows' accessibility identifiers ("project", "new-chat").
     let identifier: String
+    /// On a computer that serves T3: its agents, in its order, each
+    /// unavailable one with the reason. Nil lists this app's harnesses.
+    var t3: T3ProviderCatalog? = nil
     let chooseFamily: (AgentFamily) -> Void
     let chooseModel: (AgentOptions.Model) -> Void
     let chooseSpeed: (String) -> Void
@@ -1146,11 +1267,14 @@ struct HarnessModelPicker<Middle: View, Trailing: View>: View {
     @ViewBuilder var trailing: () -> Trailing
     var body: some View {
         Section {
+            if let t3 {
+                ForEach(t3Rows(t3)) { option in t3Row(option, provider: t3.provider(option)) }
+            } else {
             ForEach(AgentFamily.allCases.filter { $0 == family || offered($0) }) { option in
                 Button { chooseFamily(option) } label: {
                     HStack(spacing: 10) {
                         ProviderIcon(family: option, size: 22)
-                        Text(canChoose(option) ? option.title : option.title + " (unavailable)")
+                        Text(canChoose(option) ? option.title : option.title + " (\(unavailableNote))")
                             .lineLimit(canChoose(option) ? 1 : nil).minimumScaleFactor(0.75)
                             .layoutPriority(1)
                         Spacer()
@@ -1160,6 +1284,7 @@ struct HarnessModelPicker<Middle: View, Trailing: View>: View {
                 .foregroundStyle(.primary)
                 .disabled(!canChoose(option))
                 .accessibilityIdentifier("\(identifier)-agent:\(option.rawValue)")
+            }
             }
         } header: {
             // The sheet's first element: the anchor a dismissing swipe starts from.
@@ -1200,6 +1325,34 @@ struct HarnessModelPicker<Middle: View, Trailing: View>: View {
         }
         trailing()
     }
+
+    /// T3's agents, then the chosen one if T3 no longer lists it.
+    private func t3Rows(_ t3: T3ProviderCatalog) -> [AgentFamily] {
+        t3.families + (family.map { chosen in t3.provider(chosen) == nil ? [chosen] : [] } ?? [])
+    }
+
+    private func t3Row(_ option: AgentFamily, provider: T3ProviderCatalog.Provider?) -> some View {
+        let available = provider?.isAvailable ?? false
+        let reason = provider?.unavailableReason ?? (provider == nil ? "No longer offered on \(computerName)." : nil)
+        return Button { chooseFamily(option) } label: {
+            HStack(spacing: 10) {
+                ProviderIcon(family: option, size: 22, provider: provider).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(provider?.name ?? option.title).lineLimit(1).minimumScaleFactor(0.75)
+                    if let reason { Text(reason).font(.footnote).foregroundStyle(.secondary) }
+                }
+                .layoutPriority(1)
+                // The separator starts at the name, not at an initials tile.
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+                Spacer()
+                if option == family { Image(systemName: "checkmark").font(.system(size: 16, weight: .semibold)) }
+            }
+        }
+        .foregroundStyle(.primary)
+        .disabled(!available)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("\(identifier)-agent:\(option.rawValue)")
+    }
 }
 
 /// Model, effort and access for one project thread. The model sheet is New
@@ -1221,6 +1374,8 @@ struct ProjectComposerSettings<Input: View>: View {
     var placement: ComposerSettingsPlacement = .inline
     @Binding var presentation: ComposerModelPresentation
     @ViewBuilder var input: () -> Input
+    /// The Duo's vertical bar is showing (either display).
+    @Environment(\.composerPillsInBar) private var besideBar
     private var detail: ProjectConversationDetail? { library.details[chat.id] }
     private var saving: Bool { model.savingComposerSettings.contains(chat.id) || model.approvalSettingsBlockSending(chat.id) }
     private var accessChange: ProjectAccessChange? { model.projectAccessChanges[chat.id] }
@@ -1253,11 +1408,9 @@ struct ProjectComposerSettings<Input: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ComposerSettingsRow(placement: placement) {
-                HStack(spacing: 0) {
-                    accessMenu
-                        .fixedSize(horizontal: true, vertical: false)
-                    input()
-                }
+                input()
+            } permissions: {
+                accessMenu
             } model: {
                 Button { presentation.showing = true } label: { modelLabel }
                     .disabled(saving || detail == nil)
@@ -1287,7 +1440,6 @@ struct ProjectComposerSettings<Input: View>: View {
                     .accessibilityIdentifier("project-access-error")
             }
         }
-        .task(id: model.assignmentScope + ":" + String(model.macConnected == true)) { if placement != .choices { await library.loadOptions() } }
         // The choice ends once the Mac has moved the thread to it.
         .onChange(of: detail) { _, latest in
             if let pending, ProjectModelPicker.isApplied(pending, to: latest) { model.projectNextModels[chat.id] = nil }
@@ -1304,6 +1456,8 @@ struct ProjectComposerSettings<Input: View>: View {
                         hasModels: !models.isEmpty, query: presentation.search, selectedModel: selected?.id,
                         speeds: selected?.serviceTiers ?? [], speed: serviceTier ?? "default",
                         computerName: model.macName, identifier: "project",
+                        // A T3 chat offers the computer's agents, as New chat does; choosing one moves the chat.
+                        t3: model.t3Active ? library.t3Providers : nil,
                         chooseFamily: chooseFamily,
                         chooseModel: { option in
                             Task {
@@ -1317,12 +1471,18 @@ struct ProjectComposerSettings<Input: View>: View {
                             guard let selected else { return }
                             Task { await chooseSpeed(tier, model: selected) }
                         },
-                        middle: { EmptyView() },
-                        trailing: { if let failure = presentation.failure { FailureDetails("Settings not saved", message: failure) } })
+                        // Under the agents, where it shows without scrolling past a long model list.
+                        middle: { if let failure = presentation.failure { FailureDetails("Settings not saved", message: failure, open: true) } },
+                        trailing: { EmptyView() })
                 }
                 .disabled(saving || model.accessEnded)
-                .pinnedSheetHeader("", search: searchingModels ? SheetSearch(text: $presentation.search, prompt: "Search models", identifier: "project-model-search") : nil) { presentation.showing = false }
-            }.presentationDetents([.medium, .large]).presentationDragIndicator(.hidden)
+                // New chat's sheet has no Done either: a choice or a swipe down closes it, and on the
+                // Duo the button sat away from the corner, beside the vertical bar.
+                .pinnedSheetHeader("", search: searchingModels ? SheetSearch(text: $presentation.search, prompt: "Search models", identifier: "project-model-search") : nil)
+            }
+            // The folded Duo's half sheet ended inside the Agent rows, with every model below its edge.
+            // T3's agents, each with its reason when it can't run, fill a half sheet the same way; New chat's sheet is full height too.
+            .presentationDetents(besideBar || model.t3Active ? [.large] : [.medium, .large]).presentationDragIndicator(.hidden)
         }
         .onChange(of: presentation.showing) { _, showing in if !showing { presentation.search = "" } }
     }
@@ -1334,20 +1494,11 @@ struct ProjectComposerSettings<Input: View>: View {
         let capabilities = library.capabilities(family), modes = library.supportsModes
         let moving = family != current
         let shown = moving ? ProjectModelPicker.access(displayedAccess, movingTo: capabilities) : displayedAccess
-        let permissions = detail?.t3CodePermissions
-        if !model.nativeRunsWithoutT3Code.contains(chat.id), permissions != nil || model.nativeHolders[chat.id]?.app == "T3 Code" {
-            Menu {
-                Text((permissions?.title ?? "Mode unavailable") + " · T3 Code")
-                Text("Change permissions in T3 Code on \(model.macName).")
-            } label: {
-                ComposerPermissionsLabel()
-                    .foregroundStyle(permissions?.runtimeMode == "full-access" ? Color.orange : Color.primary)
-                    .contentShape(Rectangle())
+        if let t3 = model.t3Modes(chat.id) {
+            T3PermissionsMenu(modes: t3, supported: library.t3Providers?.provider(detail?.family)?.runtimeModes,
+                              isDisabled: saving || detail == nil || model.accessEnded) {
+                model.setT3Modes($0, chatID: chat.id)
             }
-            .menuOrder(.fixed)
-            .accessibilityLabel("Permissions")
-            .accessibilityValue((permissions?.title ?? "Mode unavailable") + " in T3 Code")
-            .accessibilityIdentifier("project-composer-access")
         } else {
             ProjectAccessMenu(family: family, capabilities: capabilities, supportsModes: modes, access: shown,
                                  isDisabled: saving || detail == nil || model.accessEnded, identifier: "project-composer-access",
@@ -1368,8 +1519,37 @@ struct ProjectComposerSettings<Input: View>: View {
         guard let detail, family != targetFamily else { return }
         presentation.failure = nil; presentation.search = ""
         let project = library.projects.first(where: { $0.id == detail.projectId })
-        model.projectNextModels[chat.id] = ProjectModelPicker.carried(choosing: family, thread: detail.family,
-                                                                      models: allModels, remembered: project?.lastModel(for: family))
+        let carried = ProjectModelPicker.carried(choosing: family, thread: detail.family,
+                                                 models: allModels, remembered: project?.lastModel(for: family))
+        guard model.t3Active else { model.projectNextModels[chat.id] = carried; return }
+        // T3 moves the chat now (`provider.switch`), on the model last used for that agent or its default.
+        guard let carried else {
+            if family != detail.family { presentation.failure = "\(agentName(family)) lists no models on \(model.macName), so this chat stays on \(agentName(detail.family))." }
+            return
+        }
+        Task { await switchAgent(carried) }
+    }
+    private func agentName(_ family: AgentFamily) -> String { library.t3Providers?.provider(family)?.name ?? family.title }
+    /// The composer shows the new agent at once; a refusal puts the chat's own back and says why.
+    @discardableResult private func switchAgent(_ next: ProjectMessageModel) async -> Bool {
+        guard let detail, !saving else { return false }
+        let scope = model.assignmentScope
+        model.savingComposerSettings.insert(chat.id); presentation.failure = nil
+        model.projectNextModels[chat.id] = next
+        defer { if scope == model.assignmentScope { model.savingComposerSettings.remove(chat.id) } }
+        do {
+            try await library.switchProvider(chat.id, to: next)
+            if scope == model.assignmentScope { model.projectNextModels[chat.id] = nil }
+            return true
+        } catch {
+            guard scope == model.assignmentScope else { return false }
+            model.projectNextModels[chat.id] = nil
+            let stays = "This chat stays on \(agentName(detail.family))."
+            presentation.failure = error is URLError
+                ? "\(model.macName) isn’t answering, so the agent wasn’t changed. \(stays)"
+                : "\(model.macName) didn’t switch this chat to \(agentName(next.family)). \(stays)"
+            return false
+        }
     }
     /// Picking a model starts from that model's default effort.
     private func choose(_ option: AgentOptions.Model, effort: String? = nil) async {
@@ -1382,6 +1562,11 @@ struct ProjectComposerSettings<Input: View>: View {
         }
         switch ProjectModelPicker.choice(current: detail.family, option: option, effort: chosen, serviceTier: option.family == targetFamily ? carriedTier : nil) {
         case .sendWithNextMessage(let carried):
+            // T3 moves the chat to the other agent on this model now.
+            if model.t3Active {
+                if await switchAgent(carried) { library.recordModelChoice(projectID: detail.projectId, family: carried.family, model: carried.model, effort: chosen) }
+                return
+            }
             // Nothing changes on the Mac yet; the next message carries this choice.
             presentation.failure = nil
             model.projectNextModels[chat.id] = carried
@@ -1507,7 +1692,7 @@ struct ProjectComposerSettings<Input: View>: View {
     }
 }
 
-/// Details for a project thread, including exact-ID continuation on the Mac.
+/// Details for a project thread.
 struct ProjectConversationDetailsView: View {
     @ObservedObject var model: ConnectionModel
     @ObservedObject var library: ProjectLibrary
@@ -1518,9 +1703,6 @@ struct ProjectConversationDetailsView: View {
     @Environment(\.companionPane) private var pane
     @State private var verticalBar = false
     private var inlineHeader: Bool { CompanionPaneChrome.usesInlineHeader(pane, verticalBar: verticalBar) }
-    @State private var continuation: DesktopContinuation?
-    @State private var continuationFailure: String?
-    @State private var copied = false
     @State private var editingName = false
     private var detail: ProjectConversationDetail? { library.details[chat.id] }
     var body: some View {
@@ -1549,38 +1731,20 @@ struct ProjectConversationDetailsView: View {
                             HStack(spacing: 6) { ProviderIcon(family: detail.family, size: 16); Text(detail.family.title) }
                         }
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(inT3Code(detail) ? "Worktree" : "Working folder").font(.subheadline)
-                            Text(detail.workingFolder).font(.footnote.monospaced()).foregroundStyle(.secondary)
-                                .lineLimit(2).truncationMode(.middle).textSelection(.enabled)
+                            Text("Working folder").font(.subheadline)
+                            // The home folder reads as ~; a long press copies the whole path.
+                            Text(HomeFolder.abbreviated(detail.workingFolder)).font(.footnote.monospaced()).foregroundStyle(.secondary)
+                                .lineLimit(2).truncationMode(.middle)
+                                .contextMenu {
+                                    Button("Copy path", systemImage: "doc.on.doc") { UIPasteboard.general.string = detail.workingFolder }
+                                }
+                                .accessibilityIdentifier("thread-details-folder")
                         }
                         if !detail.folderInProject {
                             Text("This folder is no longer part of the Project. Add it back in Project settings to continue here.")
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
                         if let notice = detail.notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
-                        if let reason = continuation?.unavailableText ?? continuationFailure {
-                            Text(reason).font(.footnote).foregroundStyle(.secondary)
-                                .accessibilityIdentifier("continuation-unavailable")
-                        }
-                    }
-                    if let option = continuation?.options.first {
-                        Section("Continue on computer") {
-                            HStack(spacing: 12) {
-                                Text(option.command).font(.footnote.monospaced()).lineLimit(1).truncationMode(.middle)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                Button(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") {
-                                    UIPasteboard.general.string = option.command
-                                    copied = true
-                                }
-                                .buttonStyle(.borderless).labelStyle(.titleAndIcon).font(.subheadline)
-                                .accessibilityIdentifier("copy-continuation-" + option.id)
-                            }
-                            .task(id: copied) {
-                                guard copied else { return }
-                                try? await Task.sleep(for: .seconds(2))
-                                if !Task.isCancelled { copied = false }
-                            }
-                        }
                     }
                 } else {
                     ProgressView("Loading chat…")
@@ -1611,36 +1775,35 @@ struct ProjectConversationDetailsView: View {
             .task {
                 _ = try? await library.loadDetail(chat.id)
                 title.show(chat.id, title: detail?.title ?? chat.title)
-                do { continuation = try await library.continuation(chat.id) }
-                catch PairingFailure.response(409) { continuationFailure = "Send the first message before continuing on your computer." }
-                catch { continuationFailure = "Continuation details are unavailable. Check \(model.macName)." }
             }
         }
         .readsVerticalBar($verticalBar)
     }
 
-    private func inT3Code(_ detail: ProjectConversationDetail) -> Bool {
-        !model.nativeRunsWithoutT3Code.contains(chat.id) && (detail.t3CodePermissions != nil || model.nativeHolders[chat.id]?.app == "T3 Code")
-    }
-
     private func permissionDetails(_ detail: ProjectConversationDetail) -> some View {
-        let t3 = detail.t3CodePermissions
-        let inT3 = inT3Code(detail)
         let choice = ProjectAccessChoice.selected(for: detail.access, capabilities: library.capabilities(detail.family), supportsModes: library.supportsModes)
         let ownDetail = choice == .providerSettings ? "Uses \(detail.family.title)’s permissions on \(model.macName)." : choice.detail(for: detail.family)
         let ownLocation = model.nativeHolders[chat.id].map {
             "Approve permission requests in \($0.app) on \(model.macName)."
         } ?? "Answer permission requests here in Cupola."
+        let lines: (mode: String, description: String, location: String)
+        if let modes = model.t3Modes(chat.id) {
+            // A chat the phone reads from T3: its own modes, changed from the composer.
+            lines = (modes.plan ? modes.title + " · " + T3ThreadModes.planTitle : modes.title, modes.detail,
+                     "Change it from the mode above the message box.")
+        } else {
+            lines = (choice.title(for: detail.family, supportsModes: library.supportsModes), ownDetail, ownLocation)
+        }
         return Section("Permissions") {
             VStack(alignment: .leading, spacing: 4) {
-                Text(inT3 ? (t3?.title ?? "Mode unavailable") + " · T3 Code" : choice.title(for: detail.family, supportsModes: library.supportsModes))
+                Text(lines.mode)
                     .font(.subheadline.weight(.medium))
                     .accessibilityIdentifier("thread-permission-mode")
-                Text(inT3 ? t3?.detail ?? "Check this chat’s permission mode in T3 Code on \(model.macName)." : ownDetail)
+                Text(lines.description)
                     .font(.footnote).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("thread-permission-description")
-                Text(inT3 ? T3CodePermissions.approvalLocation(computer: model.macName) : ownLocation)
+                Text(lines.location)
                     .font(.footnote).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("thread-approval-location")
@@ -1677,137 +1840,124 @@ struct ProjectConversationDetailsView: View {
     }
 }
 
-// MARK: - Archived threads
+// MARK: - Archived chats
 
-/// A Project's archived threads with Restore. Codex threads are archived in
-/// Codex itself (from Wonder or the Codex app); Claude Code threads are hidden
-/// in Wonder only, and their sessions stay in Claude Code on the Mac.
+/// Settings › Archive: a computer's archived chats grouped by Project, newest
+/// first, the one place they are listed (T3 mobile's Archived threads).
+/// Swipe a chat to unarchive it (T3's `thread.unarchive`) or delete it.
 struct ArchivedThreadsView: View {
     @ObservedObject var model: ConnectionModel
     @ObservedObject var library: ProjectLibrary
-    let projectID: String
-    let projectName: String
-    /// A page in the chat column, which owns the navigation stack and Back.
-    var embedded = false
-    @Environment(\.dismiss) private var dismiss
-    @State private var page: ArchivedProjectThreadsPage?
+    @State private var chats: ProjectLibrary.ArchivedChats?
     @State private var loadFailure: String?
-    @State private var restoring: String?
+    @State private var busy: String?
     @State private var failure: String?
+    @State private var deleting: ProjectLibrary.ArchivedChats.Row?
 
     var body: some View {
-        if embedded { list } else { NavigationStack { list.toolbar { Button("Done") { dismiss() }.accessibilityIdentifier("archived-threads-done") } } }
-    }
-
-    private var list: some View {
-            WonderList {
-                if let page {
-                    if page.threads.isEmpty {
-                        Text("No archived chats in \(projectName).").foregroundStyle(.secondary)
-                            .accessibilityIdentifier("archived-threads-empty")
-                    }
-                    ForEach(page.threads) { thread in row(thread) }
-                    if !page.partial.isEmpty {
-                        Text(page.partial.map(\.detail).joined(separator: " "))
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    Section {
-                    } footer: {
-                        Text(footer(page))
-                    }
-                } else if computerIsOffline(model) {
-                    ComputerOfflineRow(name: model.macName)
-                } else if let loadFailure {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(loadFailure).foregroundStyle(.secondary)
-                        Button("Try again") { Task { await load() } }
-                            .accessibilityIdentifier("archived-threads-retry")
-                    }
-                } else {
-                    ProgressView("Loading archived chats…").frame(maxWidth: .infinity)
+        WonderList {
+            if let chats {
+                if chats.isEmpty {
+                    Text("No archived chats on \(model.macName).").foregroundStyle(.secondary)
+                        .accessibilityIdentifier("archived-threads-empty")
                 }
-                if let failure { FailureDetails(message: failure) }
+                ForEach(chats.groups) { group in
+                    Section(group.name) {
+                        ForEach(group.rows) { row($0) }
+                    }
+                }
+            } else if computerIsOffline(model) {
+                ComputerOfflineRow(model: model)
+            } else if let loadFailure {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(loadFailure).foregroundStyle(.secondary)
+                    Button("Try again") { Task { await load() } }
+                        .accessibilityIdentifier("archived-threads-retry")
+                }
+            } else {
+                ProgressView().frame(maxWidth: .infinity).accessibilityLabel("Loading archived chats")
             }
-            .navigationTitle("Archived chats").navigationBarTitleDisplayMode(.inline)
-            .task { await load() }
-            .onChange(of: model.macConnected) { _, connected in
-                if connected == true, page == nil { Task { await load() } }
-            }
-            .refreshable { await load() }
+            if let failure { FailureDetails(message: failure) }
+        }
+        .accessibilityIdentifier("archived-threads")
+        .task { await load() }
+        .onChange(of: model.macConnected) { _, connected in
+            if connected == true, chats == nil { Task { await load() } }
+        }
+        .refreshable { await load() }
+        .confirmationDialog("Delete “\(deleting?.thread.title ?? "chat")”?", isPresented: Binding(
+            get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { row in
+            Button("Delete", role: .destructive) { delete(row) }
+                .accessibilityIdentifier("archived-thread-delete-confirm")
+        } message: { _ in
+            Text("Its messages and activity are removed from Cupola. This can’t be undone.")
+        }
     }
 
-    private func row(_ thread: ProjectThreadSummary) -> some View {
-        HStack(spacing: 10) {
-            ProviderIcon(family: thread.family, size: 18)
-                .accessibilityHidden(true)
+    private func row(_ row: ProjectLibrary.ArchivedChats.Row) -> some View {
+        let thread = row.thread
+        return HStack(spacing: 10) {
+            ProviderIcon(family: thread.family, size: 18).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(thread.title).lineLimit(2)
-                Text(archivedWhere(thread))
-                    .font(.caption).foregroundStyle(.secondary)
-                    .accessibilityIdentifier("archived-where:" + thread.reference)
+                if let at = row.archivedAt {
+                    Text("Archived \(at.formatted(.dateTime.month(.abbreviated).day()))")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if restoring == thread.reference {
-                ProgressView().accessibilityLabel("Restoring")
+            if busy == thread.reference {
+                ProgressView().accessibilityLabel("Working")
             } else {
-                Button(restoreLabel(thread)) { restore(thread) }
+                Button("Unarchive") { unarchive(row) }
                     .buttonStyle(.bordered)
-                    .disabled(restoring != nil || model.macConnected != true)
-                    .accessibilityLabel(restoreLabel(thread) + ": " + thread.title)
-                    .accessibilityIdentifier("restore-thread:" + thread.reference)
+                    .disabled(busy != nil || model.macConnected != true)
+                    .accessibilityLabel("Unarchive: " + thread.title)
+                    .accessibilityIdentifier("unarchive-thread:" + thread.reference)
             }
         }
         .frame(minHeight: 44)
+        // Swipe to delete what the owner owns; the question says what goes.
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if library.supportsDelete {
+                Button(role: .destructive) { deleting = row } label: { Label("Delete", systemImage: "trash") }
+                    .disabled(busy != nil || model.macConnected != true)
+                    .accessibilityIdentifier("delete-archived-thread:" + thread.reference)
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("archived-thread:" + thread.reference)
     }
 
-    /// What Restore does, for the kinds of thread listed.
-    private func footer(_ page: ArchivedProjectThreadsPage) -> String {
-        var lines = ["Restoring a Codex chat restores it in Codex too. Claude Code chats are archived in Cupola only; Claude Code on your computer still shows them."]
-        if page.threads.contains(where: { $0.reopensThere == true }) {
-            lines.append("Chats settled, snoozed or archived in T3 Code reopen there too when \(model.macName) is connected to T3 Code; otherwise they show again in Cupola only.")
-        }
-        if page.threads.contains(where: { $0.closedIn != nil && $0.reopensThere != true }) {
-            lines.append("Chats archived in the Claude app or deleted in T3 Code show again in Cupola only; that app keeps them closed.")
-        }
-        return lines.joined(separator: " ")
-    }
-
-    /// A thread its own app keeps closed (archived in the Claude app, deleted in
-    /// T3 Code) only shows again in Cupola, and the button says so.
-    static func restoreLabel(closedIn: String?, reopensThere: Bool?) -> String {
-        closedIn != nil && reopensThere != true ? "Show in Cupola" : "Restore"
-    }
-    private func restoreLabel(_ thread: ProjectThreadSummary) -> String {
-        Self.restoreLabel(closedIn: thread.closedIn, reopensThere: thread.reopensThere)
-    }
-
-    private func archivedWhere(_ thread: ProjectThreadSummary) -> String {
-        if let closed = thread.closedLabel() { return closed }
-        return library.capabilities(thread.family).archive == .provider ? "Archived in \(thread.family.title)" : "Archived in Cupola"
-    }
-
     private func load() async {
         loadFailure = nil
-        do { page = try await library.archivedThreads(projectID) }
+        do { chats = try await library.archivedChats() }
         catch is CancellationError {}
-        catch { if page == nil { loadFailure = "Archived chats couldn’t be loaded. Check \(model.macName) and try again." } }
+        catch { if chats == nil { loadFailure = "Archived chats couldn’t be loaded. Check \(model.macName) and try again." } }
     }
 
-    private func restore(_ thread: ProjectThreadSummary) {
-        restoring = thread.reference; failure = nil
+    private func unarchive(_ row: ProjectLibrary.ArchivedChats.Row) {
+        guard let conversation = row.thread.conversationId else { return }
+        change(row, failed: "The chat couldn’t be unarchived. ") {
+            try await library.unarchive(conversation: conversation, reference: row.thread.reference)
+        }
+    }
+
+    private func delete(_ row: ProjectLibrary.ArchivedChats.Row) {
+        guard let conversation = row.thread.conversationId else { return }
+        change(row, failed: "The chat couldn’t be deleted. ") { try await library.delete(conversation: conversation) }
+    }
+
+    private func change(_ row: ProjectLibrary.ArchivedChats.Row, failed: String, _ work: @escaping () async throws -> Void) {
+        busy = row.thread.reference; failure = nil
         Task {
-            defer { restoring = nil }
+            defer { busy = nil }
             do {
-                try await library.unarchive(projectID, thread: thread)
-                if let current = page {
-                    page = ArchivedProjectThreadsPage(threads: current.threads.filter { $0.reference != thread.reference },
-                                                      partial: current.partial)
-                }
+                try await work()
+                chats = chats?.removing(row.thread.reference)
             } catch is CancellationError {
             } catch {
-                failure = "The chat couldn’t be restored. " + managementError(error)
+                failure = failed + managementError(error)
             }
         }
     }
@@ -1948,15 +2098,19 @@ struct ProjectEditorView: View {
     /// A pending create found among the computer's Projects.
     @State private var notice: String?
     private var frozen: Bool { project == nil && unconfirmed }
+    /// A computer that serves T3 keeps one folder per Project.
+    private var oneFolder: Bool { model.t3Active }
     @State private var nameEdited = false
-    /// This Project's own auto-archive rule; nil follows the computer's.
-    @State private var autoArchive: AutoArchiveRule?
-    private var changed: Bool {
+    /// On a computer that serves T3: the Project's icon, actions and new-chat defaults, as read and as edited.
+    @State private var t3Settings: T3ProjectSettings?
+    @State private var t3SavedSettings: T3ProjectSettings?
+    private var detailsChanged: Bool {
         guard let project else { return true }
         return name != project.name || folders != project.folders.map(\.path)
             || primary != (project.folders.firstIndex(where: \.isPrimary) ?? 0)
-            || autoArchive != project.autoArchive
     }
+    private var settingsChanged: Bool { t3Settings != nil && t3Settings != t3SavedSettings }
+    private var changed: Bool { detailsChanged || settingsChanged }
     private var canSave: Bool {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && name.count <= 120 && !folders.isEmpty && folders.count <= 16 && changed && !saving && !model.accessEnded
     }
@@ -1966,9 +2120,13 @@ struct ProjectEditorView: View {
     private var form: some View {
             WonderForm {
                 if project != nil, computerIsOffline(model) {
-                    Section { ComputerOfflineRow(name: model.macName) }
+                    Section { ComputerOfflineRow(model: model) }
                 }
                 Group { fields }.disabled(saving || frozen)
+                if project != nil, t3Settings != nil {
+                    T3ProjectSettingsSections(settings: Binding(get: { t3Settings ?? T3ProjectSettings() }, set: { t3Settings = $0 }))
+                        .disabled(saving)
+                }
                 if let notice {
                     Section { Text(notice).foregroundStyle(.secondary).accessibilityIdentifier("project-create-notice") }
                 }
@@ -1990,8 +2148,10 @@ struct ProjectEditorView: View {
                 }
             }
             .sheet(isPresented: $browsing) {
-                MacLocationBrowser(model: model, title: "Add folder", foldersOnly: true) { path, isDirectory in
+                MacLocationBrowser(model: model, title: oneFolder && !folders.isEmpty ? "Change folder" : "Add folder", foldersOnly: true) { path, isDirectory in
                     guard isDirectory, !folders.contains(path) else { return }
+                    // A T3 Project has one folder: choosing another replaces it.
+                    if oneFolder { folders = []; primary = 0 }
                     folders.append(path)
                     if project == nil, !nameEdited || name.isEmpty, folders.count == 1 {
                         name = URL(fileURLWithPath: path).lastPathComponent
@@ -2008,13 +2168,10 @@ struct ProjectEditorView: View {
                 name = project.name
                 folders = project.folders.map(\.path)
                 primary = project.folders.firstIndex(where: \.isPrimary) ?? 0
-                autoArchive = project.autoArchive
                 nameEdited = true
-            }
-            .task(id: model.assignmentScope) {
-                guard project != nil else { return }
-                if library.autoArchive == nil || library.continuation == nil { await library.refreshWorktreeSettings() }
-                if library.options == nil { await library.loadOptions() }
+                if model.t3Active, let shell = model.t3ProjectShell(project.id) {
+                    t3SavedSettings = T3ProjectSettings(shell); t3Settings = t3SavedSettings
+                }
             }
             .task {
                 // Adding an existing folder starts by choosing it.
@@ -2043,39 +2200,30 @@ struct ProjectEditorView: View {
                         Text(path).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                     }
                     Spacer()
-                    if index == primary {
+                    if oneFolder {
+                        // One folder: nothing to rank.
+                    } else if index == primary {
                         Text("Primary").font(.caption.weight(.medium)).foregroundStyle(.secondary)
                     } else {
                         Button("Make primary") { primary = index }.font(.caption).buttonStyle(.borderless)
                     }
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityValue(index == primary ? "Primary folder" : "")
+                .accessibilityValue(index == primary && !oneFolder ? "Primary folder" : "")
                 .swipeActions {
                     Button("Remove", role: .destructive) { remove(at: index) }.disabled(folders.count == 1)
                 }
             }
-            Button("Add folder", systemImage: "folder.badge.plus") { browsing = true }
-                .accessibilityIdentifier("project-add-folder")
-        } header: { Text("Folders") } footer: {
-            Text("New chats start in the primary folder. Other folders are available to the agent in this Project.")
-        }
-        // Hosts without auto-archive report no computer rule.
-        if project != nil, let computer = library.autoArchive {
-            Section {
-                Toggle("Own rule for this Project", isOn: Binding(get: { autoArchive != nil }, set: {
-                    autoArchive = $0 ? (autoArchive ?? computer) : nil
-                }))
-                .systemSwitch()
-                .accessibilityIdentifier("project-auto-archive-own")
-                if let rule = autoArchive {
-                    AutoArchiveRuleFields(rule: rule, identifier: "project-auto-archive") { autoArchive = $0 }
-                }
-            } header: { Text("Auto-archive") } footer: {
-                if autoArchive == nil {
-                    Text("Follows \(model.macName): \(AutoArchiveRule.daysLabel(computer.idleDays).lowercased())\(computer.onMerge ? ", and when the pull request merges" : "").")
-                }
+            if oneFolder && !folders.isEmpty {
+                Button("Change folder", systemImage: "folder") { browsing = true }
+                    .accessibilityIdentifier("project-change-folder")
+            } else {
+                Button("Add folder", systemImage: "folder.badge.plus") { browsing = true }
+                    .accessibilityIdentifier("project-add-folder")
             }
+        } header: { Text(oneFolder ? "Folder" : "Folders") } footer: {
+            Text(oneFolder ? "Chats in this Project work in this folder."
+                 : "New chats start in the primary folder. Other folders are available to the agent in this Project.")
         }
     }
     /// Shows a create the computer didn't confirm, as it was sent.
@@ -2113,12 +2261,17 @@ struct ProjectEditorView: View {
         do {
             let saved: ProjectSummary
             if let project {
-                var fields: [String: Any] = ["name": name.trimmingCharacters(in: .whitespacesAndNewlines)]
-                if folders != project.folders.map(\.path) || primary != (project.folders.firstIndex(where: \.isPrimary) ?? 0) {
-                    fields["folders"] = folders; fields["primaryIndex"] = primary; fields["rootsRevision"] = project.rootsRevision
+                if detailsChanged {
+                    var fields: [String: Any] = ["name": name.trimmingCharacters(in: .whitespacesAndNewlines)]
+                    if folders != project.folders.map(\.path) || primary != (project.folders.firstIndex(where: \.isPrimary) ?? 0) {
+                        fields["folders"] = folders; fields["primaryIndex"] = primary; fields["rootsRevision"] = project.rootsRevision
+                    }
+                    saved = try await library.update(project.id, fields: fields)
+                } else { saved = project }
+                if settingsChanged, let next = t3Settings, let current = t3SavedSettings {
+                    try await library.updateT3Settings(project.id, next, from: current)
+                    t3SavedSettings = next
                 }
-                if autoArchive != project.autoArchive { fields["autoArchive"] = AutoArchiveRule.projectField(autoArchive) }
-                saved = try await library.update(project.id, fields: fields)
             } else {
                 guard let drafts = model.managementDrafts else { throw ReadFailure.resync }
                 notice = nil
@@ -2154,10 +2307,6 @@ struct ManageProjectsView: View {
     @State private var deleteFailure: String?
     /// Projects whose delete is running; the row shows progress and takes no second delete.
     @State private var deletingIDs: Set<String> = []
-    /// Beside the Duo's vertical bar the cards run to the bar's margin, so the scroll indicator
-    /// would cut along their edge; a trailing gutter keeps the cards clear and the indicator
-    /// stays visible in it (iPhone and iPad keep it in the screen margin).
-    @State private var verticalBar = false
     var body: some View {
         if embedded { content } else { NavigationStack { content.toolbar { Button("Done") { dismiss() } } } }
     }
@@ -2172,8 +2321,8 @@ struct ManageProjectsView: View {
                                       requestDelete: { deleting = ManageProjectsTarget(model: model, project: $0) })
             }
         }
-        .contentMargins(.trailing, verticalBar ? 12 : 0, for: .scrollContent)
-        .readsVerticalBar($verticalBar)
+        // No trailing content margin of its own: one here replaced the room the system keeps for
+        // the Duo's vertical bar, and the cards ran under the clock and Back (WonderList keeps the gap).
         .searchable(text: $search, prompt: "Search Projects")
         .navigationTitle("Projects").navigationBarTitleDisplayMode(.inline)
         .refreshable { await withTaskGroup(of: Void.self) { group in models.forEach { m in group.addTask { await m.projects.refresh() } } } }
@@ -2230,7 +2379,7 @@ private struct ManageProjectsSection: View {
     }
     var body: some View {
         Section {
-            if computerIsOffline(model) { ComputerOfflineRow(name: model.macName) }
+            if computerIsOffline(model) { ComputerOfflineRow(model: model) }
             ForEach(filtered) { project in
                 HStack(spacing: 12) {
                     // Only the name opens the editor; a row-wide tap
@@ -2321,6 +2470,8 @@ struct AddProjectView: View {
     @State private var added: Set<String> = []
     @State private var addFailure: String?
     @State private var requestIDs: [String: String] = [:]
+    /// On a computer that serves T3: T3 Code's chats to import, in place of folder suggestions.
+    @StateObject private var t3Import = T3ImportOffer()
 
     var body: some View {
         if embedded {
@@ -2353,13 +2504,27 @@ struct AddProjectView: View {
                         choice("Existing folder", detail: nil, icon: "folder")
                     }
                     .accessibilityIdentifier("add-project-existing-folder")
+                    if model.t3Active {
+                        NavigationLink {
+                            CloneRepositoryForm(model: model, library: library) { finish($0) }
+                        } label: {
+                            choice("Clone a repository", detail: nil, icon: "arrow.down.circle")
+                        }
+                        .accessibilityIdentifier("add-project-clone")
+                    }
                 }
+                if model.t3Active {
+                    // T3 suggests no folders; a computer with T3 Code's chats offers them here.
+                    if t3Import.answer?.offered == true {
+                        Section { T3ImportRow(offer: t3Import, model: model) }
+                    }
+                } else {
                 Section {
                     ForEach(candidates.filter { !$0.isIncluded || added.contains($0.id) }) { candidate in
                         suggestion(candidate)
                     }
                     if loading { ProgressView("Looking for Projects…") }
-                    else if computerIsOffline(model) { ComputerOfflineRow(name: model.macName) }
+                    else if computerIsOffline(model) { ComputerOfflineRow(model: model) }
                     else if let loadFailure {
                         Text(loadFailure).foregroundStyle(.secondary)
                         Button("Try again") { Task { await load() } }
@@ -2374,9 +2539,11 @@ struct AddProjectView: View {
                 } header: {
                     Text("Used by Codex or Claude Code")
                 }
+                }
             }
             .navigationTitle("Add Project").navigationBarTitleDisplayMode(.inline)
-            .task { await load() }
+            .task(id: model.assignmentScope) { if model.t3Active { await t3Import.load(model) } else { await load() } }
+            .onDisappear { t3Import.stop() }
     }
     private func choice(_ title: String, detail: String?, icon: String) -> some View {
         HStack(spacing: 12) {
@@ -2468,6 +2635,9 @@ struct NewFolderProjectForm: View {
         WonderForm {
             Section {
                 TextField("Project name", text: $name)
+                    // The name becomes a folder on the computer: keep it as typed.
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
                     .focused($nameFocused)
                     .submitLabel(.done)
                     .onSubmit { if canCreate { Task { await create() } } }
@@ -2583,5 +2753,460 @@ struct ChatDetailMenu: View {
             Label("Show", systemImage: "eye")
         }
         .accessibilityIdentifier("chat-detail-menu")
+    }
+}
+
+// MARK: - Project setup on T3 (clone, settings, where a new chat works)
+
+extension ConnectionModel {
+    /// Every clone on the computer and its progress (`subscribeProjectClones`).
+    func t3ProjectClones() async throws -> T3Stream<[T3ProjectClone.Snapshot]> {
+        guard let t3, !accessEnded else { throw PairingFailure.response(401) }
+        do { return try await t3.stream(T3ProjectClone.subscribeTag, payload: T3ProjectClone.Subscribe(), as: [T3ProjectClone.Snapshot].self) }
+        catch { throw Self.t3Mapped(error) }
+    }
+
+    /// The Project as T3's chat list has it, with its settings.
+    func t3ProjectShell(_ id: String) -> T3ProjectShell? { t3ShellSnapshot?.projects.first { $0.id == id } }
+}
+
+/// Where a new chat works, above New chat's composer on a Git Project:
+/// the Project's folder as it is, a new worktree from a branch, or an
+/// existing worktree (T3's "Current checkout" and "New worktree").
+struct NewChatWorkspaceStrip: View {
+    static let attachmentsNote = "Photos and files can’t start a chat in a worktree. Remove them, or use Current checkout and attach them there."
+    let workspace: T3NewChatWorkspace
+    let refs: T3VcsRefs.Result
+    let root: String
+    let hasAttachments: Bool
+    let isDisabled: Bool
+    let choose: (T3NewChatWorkspace) -> Void
+
+    private var title: String {
+        switch workspace {
+        case .currentCheckout: "Current checkout"
+        case .newWorktree(let base): "New worktree from \(base)"
+        case .existingWorktree(_, let branch): "Worktree: \(branch)"
+        }
+    }
+    private var bases: [T3VcsRefs.Ref] {
+        // The default branch first, then the rest as T3 lists them.
+        refs.refs.sorted { $0.isDefault && !$1.isDefault }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Menu {
+                Picker("Where this chat works", selection: Binding(get: { workspace }, set: choose)) {
+                    Label("Current checkout", systemImage: "folder").tag(T3NewChatWorkspace.currentCheckout)
+                }
+                Menu("New worktree") {
+                    Picker("Start from", selection: Binding(get: { workspace }, set: choose)) {
+                        ForEach(bases, id: \.name) { ref in
+                            Text(ref.isDefault ? "\(ref.name) (default)" : ref.name).tag(T3NewChatWorkspace.newWorktree(base: ref.name))
+                        }
+                    }
+                }
+                .disabled(hasAttachments || bases.isEmpty)
+                .accessibilityIdentifier("new-chat-workspace-new-worktree")
+                let existing = refs.worktrees(excluding: root)
+                if !existing.isEmpty {
+                    Menu("Existing worktree") {
+                        Picker("Worktree", selection: Binding(get: { workspace }, set: choose)) {
+                            ForEach(existing, id: \.name) { ref in
+                                Text(ref.name).tag(T3NewChatWorkspace.existingWorktree(path: ref.worktreePath ?? "", branch: ref.name))
+                            }
+                        }
+                    }
+                    .disabled(hasAttachments)
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: workspace.isWorktree ? "arrow.triangle.branch" : "folder")
+                    Text(title).lineLimit(1).truncationMode(.middle)
+                    Image(systemName: "chevron.up.chevron.down").font(.caption2)
+                }
+                .font(.caption).foregroundStyle(.secondary)
+                .frame(minHeight: 32).contentShape(Rectangle())
+            }
+            .disabled(isDisabled)
+            .accessibilityLabel("Where this chat works")
+            .accessibilityValue(title)
+            .accessibilityIdentifier("new-chat-workspace")
+            if hasAttachments && workspace.isWorktree {
+                Text(Self.attachmentsNote).font(.caption).foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("new-chat-workspace-note")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Clone a repository into a new Project (`projectClone.start`). T3 adds the
+/// Project at once and clones in the background; this page follows the
+/// clone's progress and opens the Project when it is done.
+struct CloneRepositoryForm: View {
+    @ObservedObject var model: ConnectionModel
+    @ObservedObject var library: ProjectLibrary
+    var onCloned: (ProjectSummary) -> Void
+    @State private var remote = ""
+    @State private var name = ""
+    @State private var nameEdited = false
+    /// The name the address suggested last; a different name is the person's own.
+    @State private var suggestedName = ""
+    /// nil is the computer's home folder.
+    @State private var parent: String?
+    @State private var parentChosen = false
+    @State private var browsing = false
+    @State private var starting = false
+    @State private var failure: String?
+    @State private var requestID = UUID().uuidString.lowercased()
+    /// The clone this page started, once T3 accepted it.
+    @State private var started: T3ProjectClone.StartResult?
+    @State private var snapshot: T3ProjectClone.Snapshot?
+    @State private var acting = false
+    @FocusState private var remoteFocused: Bool
+
+    private var trimmedRemote: String { remote.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var nameProblem: String? {
+        if trimmedName.hasPrefix(".") { return "Folder names can’t start with a period." }
+        if trimmedName.contains("/") || trimmedName.contains(":") { return "Folder names can’t contain / or :." }
+        if trimmedName.count > 120 { return "Use a shorter name." }
+        return nil
+    }
+    private var remoteProblem: String? {
+        trimmedRemote.isEmpty || T3ProjectClone.isCloneable(trimmedRemote) ? nil
+            : "Enter a repository address, like https://github.com/owner/name.git."
+    }
+    private var canClone: Bool {
+        !trimmedRemote.isEmpty && remoteProblem == nil && !trimmedName.isEmpty && nameProblem == nil
+            && started == nil && !starting && !model.accessEnded
+    }
+    private var locationName: String { parent.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "Home folder" }
+
+    var body: some View {
+        WonderForm {
+            if started == nil {
+                Section {
+                    TextField("Repository address", text: $remote)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                        .focused($remoteFocused)
+                        .accessibilityIdentifier("clone-remote")
+                } footer: {
+                    if let remoteProblem { Text(remoteProblem).foregroundStyle(.red) }
+                    else { Text("Your computer clones it with its own Git sign-in.") }
+                }
+                Section {
+                    TextField("Project name", text: $name)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        // A name that differs from the address's suggestion is the person's own.
+                        .onChange(of: name) { _, next in nameEdited = !next.isEmpty && next != suggestedName }
+                        .accessibilityIdentifier("clone-name")
+                } footer: {
+                    if let nameProblem { Text(nameProblem).foregroundStyle(.red) } else { Text("The folder gets the same name.") }
+                }
+                Section {
+                    Button { browsing = true } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "folder").foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(locationName).foregroundStyle(.primary)
+                                if let parent { Text(parent).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
+                            }
+                            Spacer()
+                            Text("Change").font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityLabel("Location, \(locationName)")
+                    .accessibilityIdentifier("clone-location")
+                } header: { Text("Location on \(model.macName)") }
+            } else {
+                progressSection
+            }
+            if let failure {
+                Section { Text(failure).foregroundStyle(.secondary).accessibilityIdentifier("clone-failure") }
+            }
+        }
+        .disabled(starting)
+        .navigationTitle("Clone a repository").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                if starting { ProgressView() }
+                else if started == nil {
+                    Button("Clone") { Task { await start() } }.disabled(!canClone).accessibilityIdentifier("clone-start")
+                }
+            }
+        }
+        .sheet(isPresented: $browsing) {
+            MacLocationBrowser(model: model, title: "Location", foldersOnly: true) { path, isDirectory in
+                guard isDirectory else { return }
+                parent = path; parentChosen = true
+            }
+        }
+        .onChange(of: trimmedRemote) { _, next in
+            let suggestion = T3ProjectClone.folderName(for: next)
+            if !nameEdited || name.isEmpty { suggestedName = suggestion; name = suggestion }
+        }
+        // A changed address, name or location is a different clone.
+        .onChange(of: trimmedRemote) { _, _ in if started == nil { requestID = UUID().uuidString.lowercased() } }
+        .onChange(of: trimmedName) { _, _ in if started == nil { requestID = UUID().uuidString.lowercased() } }
+        .onChange(of: parent) { _, _ in if started == nil { requestID = UUID().uuidString.lowercased() } }
+        .onAppear {
+            if !parentChosen, let recent = SidebarProjection.sorted(library.projects).first,
+               let primary = recent.primaryFolder {
+                parent = URL(fileURLWithPath: primary.path).deletingLastPathComponent().path
+            }
+            if started == nil { remoteFocused = true }
+        }
+        .task(id: started?.projectId) { await follow() }
+    }
+
+    @ViewBuilder private var progressSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(started.map { URL(fileURLWithPath: $0.cwd).lastPathComponent } ?? trimmedName).font(.headline)
+                switch snapshot?.phase {
+                case .failed?:
+                    Text("The clone failed.").foregroundStyle(.primary)
+                    if let error = snapshot?.error { Text(error).font(.caption).foregroundStyle(.secondary) }
+                case .cancelled?:
+                    Text("The clone was stopped.").foregroundStyle(.primary)
+                case .done?:
+                    Label("Cloned", systemImage: "checkmark.circle.fill").foregroundStyle(.primary)
+                default:
+                    if let percent = snapshot?.percent { ProgressView(value: Double(percent), total: 100) } else { ProgressView() }
+                    Text(snapshot?.progress ?? "Starting…").font(.caption).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("clone-progress")
+                }
+            }
+            .padding(.vertical, 4)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("clone-status")
+        } header: { Text("On \(model.macName)") }
+        if let started {
+            Section {
+                switch snapshot?.phase {
+                case .failed?, .cancelled?:
+                    Button("Try again") { Task { await act(T3ProjectClone.retryTag, started.projectId) } }
+                        .disabled(acting).accessibilityIdentifier("clone-retry")
+                case .done?:
+                    EmptyView()
+                default:
+                    Button("Stop cloning", role: .destructive) { Task { await act(T3ProjectClone.cancelTag, started.projectId) } }
+                        .disabled(acting).accessibilityIdentifier("clone-cancel")
+                }
+            } footer: {
+                Text("The Project is in your list already. Stopping removes the partly cloned folder.")
+            }
+        }
+    }
+
+    private func start() async {
+        starting = true; failure = nil
+        defer { starting = false }
+        let base: String
+        do {
+            if let parent { base = parent } else { base = try await model.t3Folders(nil, showHidden: false).path }
+        } catch { failure = managementError(error); return }
+        let destination = (base.hasSuffix("/") ? base : base + "/") + trimmedName
+        let input = T3ProjectClone.StartInput(projectId: T3ProjectMutation.projectId(requestId: requestID), title: trimmedName,
+                                              createdAt: ISO8601DateFormatter().string(from: Date()), remoteUrl: trimmedRemote,
+                                              destinationPath: destination)
+        do {
+            started = try await model.t3Call(T3ProjectClone.startTag, payload: input, as: T3ProjectClone.StartResult.self)
+        } catch PairingFailure.hostMessage(_, let message) {
+            failure = message
+        } catch is CancellationError {
+        } catch { failure = managementError(error) }
+    }
+
+    private func act(_ tag: String, _ projectId: String) async {
+        acting = true; failure = nil
+        defer { acting = false }
+        do { _ = try await model.t3Call(tag, payload: T3ProjectClone.Action(projectId: projectId), as: T3ProjectClone.ActionResult.self) }
+        catch PairingFailure.hostMessage(_, let message) { failure = message }
+        catch { failure = managementError(error) }
+    }
+
+    /// Follows the clone until it is done, then opens its Project once the chat list has it.
+    private func follow() async {
+        guard let started else { return }
+        do {
+            for try await clones in try await model.t3ProjectClones() {
+                guard let mine = clones.first(where: { $0.projectId == started.projectId }) else { continue }
+                if mine.sequence >= (snapshot?.sequence ?? -1) { snapshot = mine }
+                if mine.phase == .done { break }
+            }
+        } catch is CancellationError { return }
+        catch { if snapshot?.phase != .done { failure = "Lost track of the clone. It continues on \(model.macName); the Project is in your list." } }
+        guard snapshot?.phase == .done else { return }
+        let deadline = ContinuousClock.now + .seconds(15)
+        while ContinuousClock.now < deadline, !Task.isCancelled {
+            if let shell = model.t3ProjectShell(started.projectId) {
+                let project = T3Projection.project(shell)
+                library.upsert(project)
+                onCloned(project)
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+    }
+}
+
+/// A Project's settings on a computer that serves T3, in Edit Project: its
+/// icon, its actions (T3's project scripts) and the defaults new chats use.
+struct T3ProjectSettingsSections: View {
+    @Binding var settings: T3ProjectSettings
+
+    private static let colors: [T3ProjectIconColor] = [.gray, .red, .orange, .amber, .green, .teal, .blue, .indigo, .violet, .pink]
+
+    var body: some View {
+        Section {
+            Picker("Icon", selection: iconKind) {
+                Text("None").tag(IconKind.none)
+                Text("Emoji").tag(IconKind.emoji)
+                Text("Letters").tag(IconKind.letters)
+                if case .other = settings.icon { Text("Set on the computer").tag(IconKind.other) }
+            }
+            .accessibilityIdentifier("project-icon-kind")
+            switch settings.icon {
+            case .emoji(let emoji):
+                TextField("Emoji", text: Binding(get: { emoji }, set: { settings.icon = .emoji(String($0.prefix(8))) }))
+                    .accessibilityIdentifier("project-icon-emoji")
+            case .letters(let text, let color):
+                TextField("Letters", text: Binding(get: { text }, set: { settings.icon = .letters(String($0.prefix(3)), color: color) }))
+                    .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                    .accessibilityIdentifier("project-icon-letters")
+                Picker("Color", selection: Binding(get: { color }, set: { settings.icon = .letters(text, color: $0) })) {
+                    ForEach(Self.colors, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                }
+                .accessibilityIdentifier("project-icon-color")
+            default: EmptyView()
+            }
+        }
+        Section {
+            ForEach(settings.scripts, id: \.id) { script in
+                NavigationLink {
+                    ProjectActionEditor(script: script, existing: settings.scripts.map(\.id)) { saved in
+                        if let index = settings.scripts.firstIndex(where: { $0.id == script.id }) { settings.scripts[index] = saved }
+                    }
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: Self.symbol(script.icon)).foregroundStyle(.secondary).frame(width: 22)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(script.name).foregroundStyle(.primary)
+                            Text(script.command).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                }
+                .accessibilityIdentifier("project-action:" + script.id)
+                .swipeActions { Button("Delete", role: .destructive) { settings.scripts.removeAll { $0.id == script.id } } }
+            }
+            NavigationLink {
+                ProjectActionEditor(script: nil, existing: settings.scripts.map(\.id)) { settings.scripts.append($0) }
+            } label: { Label("Add action", systemImage: "plus") }
+            .accessibilityIdentifier("project-action-add")
+        } header: { Text("Actions") } footer: {
+            Text("Commands your computer runs in this Project’s folder, like a dev server or tests.")
+        }
+        Section {
+            Picker("Work in", selection: $settings.newChatWorkspace) {
+                Text("Computer’s setting").tag(T3ThreadEnvMode?.none)
+                Text("Current checkout").tag(T3ThreadEnvMode?.some(.local))
+                Text("New worktree").tag(T3ThreadEnvMode?.some(.worktree))
+            }
+            .accessibilityIdentifier("project-new-chat-workspace")
+            Toggle("Pull new commits automatically", isOn: $settings.autoPull).systemSwitch()
+                .accessibilityIdentifier("project-auto-pull")
+        } header: { Text("New chats") } footer: {
+            Text("Pulling runs in the background on your computer and may move the checkout.")
+        }
+    }
+
+    private enum IconKind: Hashable { case none, emoji, letters, other }
+    private var iconKind: Binding<IconKind> {
+        Binding(get: {
+            switch settings.icon {
+            case .none: .none
+            case .emoji: .emoji
+            case .letters: .letters
+            case .other: .other
+            }
+        }, set: { kind in
+            switch kind {
+            case .none: settings.icon = .none
+            case .emoji: if case .emoji = settings.icon {} else { settings.icon = .emoji("📁") }
+            case .letters: if case .letters = settings.icon {} else { settings.icon = .letters("P", color: .blue) }
+            case .other: break
+            }
+        })
+    }
+
+    static func symbol(_ icon: T3ProjectScriptIcon) -> String {
+        switch icon {
+        case .play: "play"
+        case .test: "checkmark.seal"
+        case .lint: "text.magnifyingglass"
+        case .configure: "gearshape"
+        case .build: "hammer"
+        case .debug: "ant"
+        case .unknown: "terminal"
+        }
+    }
+}
+
+/// One action: its name, command, icon, and whether it runs when a worktree is made.
+private struct ProjectActionEditor: View {
+    let script: T3ProjectScript?
+    let existing: [String]
+    let save: (T3ProjectScript) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var command = ""
+    @State private var icon: T3ProjectScriptIcon = .play
+    @State private var onWorktree = false
+    private var canSave: Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+            WonderForm {
+                Section {
+                    TextField("Name", text: $name).accessibilityIdentifier("project-action-name")
+                    TextField("Command", text: $command, axis: .vertical)
+                        .font(.body.monospaced()).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .accessibilityIdentifier("project-action-command")
+                }
+                Section {
+                    Picker("Icon", selection: $icon) {
+                        ForEach([T3ProjectScriptIcon.play, .test, .lint, .configure, .build, .debug], id: \.self) { icon in
+                            Label(icon.rawValue.capitalized, systemImage: T3ProjectSettingsSections.symbol(icon)).tag(icon)
+                        }
+                    }
+                    Toggle("Run when a worktree is created", isOn: $onWorktree).systemSwitch().accessibilityIdentifier("project-action-on-worktree")
+                }
+            }
+            .navigationTitle(script == nil ? "New action" : "Edit action").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(script == nil ? "Add" : "Save") {
+                        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                        var next = script ?? T3ProjectScript(command: "", icon: .play,
+                                                             id: T3ProjectSettings.scriptId(for: trimmedName, existing: existing),
+                                                             name: "", runOnWorktreeCreate: false)
+                        next.name = trimmedName
+                        next.command = command.trimmingCharacters(in: .whitespacesAndNewlines)
+                        next.icon = icon; next.runOnWorktreeCreate = onWorktree
+                        save(next); dismiss()
+                    }
+                    .disabled(!canSave).accessibilityIdentifier("project-action-save")
+                }
+            }
+            .onAppear {
+                guard let script else { return }
+                name = script.name; command = script.command; icon = script.icon; onWorktree = script.runOnWorktreeCreate
+            }
     }
 }

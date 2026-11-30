@@ -88,7 +88,7 @@ public actor SealedRPC {
     private var pending: [Int: Waiting] = [:]
     private var reader: Task<Void, Never>?
     private var sending: Task<Void, Never>?
-    private var ended = false
+    private(set) var ended = false
     private var subscriptions: [String: AsyncThrowingStream<Data, Error>.Continuation] = [:]
     /// Events that arrived before their subscription's stream was made.
     private var early: [String: [Data]] = [:]
@@ -96,6 +96,9 @@ public actor SealedRPC {
     private var subscribing = 0
     private var eventBatches = false
     private var historyCompression = false
+    private var openAgentFamilies = false
+    /// The T3 sockets on this connection (T3RPC/T3SealedSocket.swift).
+    var t3 = T3SocketTable()
     // Bounded frames, each at most `SealedBudget.eventPlaintext`. Overflow
     // ends only that subscription with resync, so a consumer never advances
     // past an event it did not receive and the connection's other calls
@@ -112,7 +115,7 @@ public actor SealedRPC {
     /// deadline, a cancel or the connection closing, removes it and resumes it
     /// once.
     private struct Waiting {
-        let continuation: CheckedContinuation<Data, Error>
+        let resume: (Result<Data, Error>) -> Void
         let deadline: Task<Void, Never>
     }
 
@@ -124,6 +127,12 @@ public actor SealedRPC {
     public var isOpen: Bool { !ended && channel != nil }
     /// The session this connection signed in with.
     public private(set) var sessionToken: String?
+    /// The credential this connection signed in with: a signed action on it
+    /// binds to its CSRF token.
+    private(set) var signedIn: Credential?
+    /// The host's `t3Socket` capability from `initialize`; nil on hosts that
+    /// do not serve T3 sockets, where nothing `t3.*` is sent.
+    public private(set) var t3Socket: T3SocketCapability?
 
     /// The host's code for a device it does not sign in (HTTP 401).
     static let notSignedInCode = -32001
@@ -228,6 +237,7 @@ public actor SealedRPC {
     private func signIn(_ channel: SealedChannel, credential: Credential, sign: Sign) async throws {
         self.channel = channel
         sessionToken = credential.sessionToken
+        signedIn = credential
         reader = Task { await self.read() }
         let challenge = try JSONDecoder().decode(Challenge.self, from: try await call("auth.challenge", params: nil))
         try challenge.validate(origin: origin, hostID: credential.hostInstallationId, deviceID: credential.deviceId)
@@ -241,6 +251,8 @@ public actor SealedRPC {
         let capabilities = object?["capabilities"] as? [String: Any]
         eventBatches = capabilities?["eventBatches"] as? Bool == true
         historyCompression = (capabilities?["historyCompression"] as? [String])?.contains("deflate-raw") == true
+        openAgentFamilies = capabilities?["openAgentFamilies"] as? Bool == true
+        t3Socket = T3SocketCapability(capabilities?["t3Socket"])
     }
 
     /// One call; `params` and the result are JSON. Without an answer by
@@ -248,34 +260,47 @@ public actor SealedRPC {
     /// host may still have run it, and the connection stays up.
     public func call(_ method: String, params: Data?, deadline: Duration = SealedRPC.callDeadline) async throws -> Data {
         guard !ended, channel != nil else { throw SealedRPCFailure.closed }
-        let id = nextID
-        nextID += 1
-        var frame = Data(#"{"jsonrpc":"2.0","id":\#(id),"method":"#.utf8)
-        frame += try JSONSerialization.data(withJSONObject: method, options: .fragmentsAllowed)
-        if let params { frame += Data(#","params":"#.utf8) + params }
-        frame += Data("}".utf8)
+        let (id, frame) = try request(method, params: params)
         return try await withTaskCancellationHandler {
             // Registered on this actor before the call suspends, so a cancel
             // or deadline always finds it.
             try await withCheckedThrowingContinuation { continuation in
-                start(id, frame: frame, deadline: deadline, continuation)
+                // Cancelled before it started: nothing is sealed or sent.
+                guard !Task.isCancelled else { return continuation.resume(throwing: CancellationError()) }
+                start(id, frame: frame, deadline: deadline) { continuation.resume(with: $0) }
             }
         } onCancel: {
             Task { await self.finish(id, .failure(CancellationError())) }
         }
     }
 
+    /// A call that is sealed and queued now, in the order `post` is called,
+    /// without waiting for its answer: `answered` runs on this actor with the
+    /// answer, the deadline's timeout or `.closed`, once.
+    func post(_ method: String, params: Data?, deadline: Duration = SealedRPC.callDeadline,
+              answered: @escaping (Result<Data, Error>) -> Void) {
+        guard !ended, channel != nil, let (id, frame) = try? request(method, params: params) else {
+            return answered(.failure(SealedRPCFailure.closed))
+        }
+        start(id, frame: frame, deadline: deadline, answered)
+    }
+
+    private func request(_ method: String, params: Data?) throws -> (Int, Data) {
+        let id = nextID
+        nextID += 1
+        var frame = Data(#"{"jsonrpc":"2.0","id":\#(id),"method":"#.utf8)
+        frame += try JSONSerialization.data(withJSONObject: method, options: .fragmentsAllowed)
+        if let params { frame += Data(#","params":"#.utf8) + params }
+        frame += Data("}".utf8)
+        return (id, frame)
+    }
+
     /// Seals and queues one frame. Frames open only in the order they were
     /// sealed, so sealing and sending share one queue, and a sealed frame is
     /// always sent, even when its call ended first.
-    private func start(_ id: Int, frame: Data, deadline: Duration, _ continuation: CheckedContinuation<Data, Error>) {
-        // Cancelled before it started: nothing is sealed or sent.
-        guard !Task.isCancelled else {
-            continuation.resume(throwing: CancellationError())
-            return
-        }
+    private func start(_ id: Int, frame: Data, deadline: Duration, _ resume: @escaping (Result<Data, Error>) -> Void) {
         guard !ended, channel != nil, let sealed = try? channel!.seal(frame) else {
-            continuation.resume(throwing: SealedRPCFailure.closed)
+            resume(.failure(SealedRPCFailure.closed))
             return
         }
         let timer = Task { [weak self] in
@@ -283,7 +308,7 @@ public actor SealedRPC {
             guard !Task.isCancelled else { return }
             await self?.finish(id, .failure(URLError(.timedOut)))
         }
-        pending[id] = Waiting(continuation: continuation, deadline: timer)
+        pending[id] = Waiting(resume: resume, deadline: timer)
         let previous = sending, socket = socket
         sending = Task {
             await previous?.value
@@ -295,7 +320,7 @@ public actor SealedRPC {
     private func finish(_ id: Int, _ result: Result<Data, Error>) {
         guard let waiting = pending.removeValue(forKey: id) else { return }
         waiting.deadline.cancel()
-        waiting.continuation.resume(with: result)
+        waiting.resume(result)
     }
 
     public func close() { close(failure: nil) }
@@ -307,11 +332,13 @@ public actor SealedRPC {
         socket.close()
         for stream in subscriptions.values { stream.finish(throwing: failure) }
         subscriptions = [:]; early = [:]; earlyEnded = []
+        // A connection's T3 sockets end with it, without notifications.
+        t3.endAll()
         let waiting = pending
         pending = [:]
         for call in waiting.values {
             call.deadline.cancel()
-            call.continuation.resume(throwing: SealedRPCFailure.closed)
+            call.resume(.failure(SealedRPCFailure.closed))
         }
     }
 
@@ -333,6 +360,10 @@ public actor SealedRPC {
     private func route(_ message: Data) throws {
         guard let object = try JSONSerialization.jsonObject(with: message) as? [String: Any] else { throw SealedChannelFailure.frame }
         if let method = object["method"] as? String, object["id"] == nil {
+            if method == "t3.frame" || method == "t3.closed" {
+                if t3Socket != nil, let params = object["params"] as? [String: Any] { routeT3(method, params) }
+                return
+            }
             guard let params = object["params"] as? [String: Any], let id = params["subscriptionId"] as? String else { return }
             let event = method == "event" ? params["event"]
                 : (method == "events.batch" && eventBatches ? params["events"] : nil)
@@ -429,13 +460,14 @@ public actor SealedRPC {
                                      "compact": request.value(forHTTPHeaderField: PairingAPI.compactViewHeader) != nil]
         if let body = request.httpBody { params["body"] = String(decoding: body, as: UTF8.self) }
         if historyCompression { params["responseCompression"] = "deflate-raw" }
+        if openAgentFamilies, request.value(forHTTPHeaderField: PairingAPI.agentFamiliesHeader) != nil { params["openFamilies"] = true }
         // The host reads calls up to 256 KiB; a larger message would end the
         // connection. JSON escaping can double a body, so the encoded call is measured.
         let encoded = try JSONSerialization.data(withJSONObject: params)
         guard encoded.count <= SealedBudget.request else {
             throw PairingFailure.hostMessage(413, "Large files send on the home network or Tailscale. Connect there, then try again.")
         }
-        struct Answer: Decodable { let status: Int; let contentType: String?; let errorCode: String?; let previewSha256: String?; let body: String; let bodyEncoding: String?; let uncompressedBytes: Int? }
+        struct Answer: Decodable { let status: Int; let contentType: String?; let errorCode: String?; let previewSha256: String?; let sha256: String?; let body: String; let bodyEncoding: String?; let uncompressedBytes: Int? }
         let answer = try JSONDecoder().decode(Answer.self, from: try await call("http.request", params: encoded,
                                                                                     deadline: .seconds(deadline ?? request.timeoutInterval)))
         guard let encoded = Data(base64Encoded: answer.body) else { throw SealedChannelFailure.frame }
@@ -444,10 +476,35 @@ public actor SealedRPC {
         headers["Content-Type"] = answer.contentType
         headers[PairingAPI.errorCodeHeader] = answer.errorCode
         headers[PairingAPI.previewSha256Header] = answer.previewSha256
+        headers[T3Assets.sha256Header] = answer.sha256
         guard let response = HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1", headerFields: headers) else {
             throw SealedChannelFailure.frame
         }
         return (data, response)
+    }
+    /// One chunk of an attachment upload to T3's signed link: `http.request`
+    /// with `upload` (docs/protocol/RPC.md, "HTTP through `http.request`",
+    /// Uploads). `path` is the sealed path with the link's query; the answer
+    /// says how many bytes the computer holds (`staged`).
+    public func upload(path: String, chunk: Data, offset: Int, totalBytes: Int, sha256: String, contentType: String,
+                       deadline: Duration = .seconds(90)) async throws -> T3Upload.Answer {
+        guard chunk.count <= T3Upload.chunkBytes else { throw PairingFailure.response(413) }
+        struct Params: Encodable {
+            struct Upload: Encodable { let offset: Int; let totalBytes: Int; let sha256: String; let contentType: String }
+            let method = "POST"
+            let path: String
+            let body: String
+            let upload: Upload
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        let encoded = try encoder.encode(Params(path: path, body: chunk.base64EncodedString(),
+            upload: .init(offset: offset, totalBytes: totalBytes, sha256: sha256, contentType: contentType)))
+        guard encoded.count <= SealedBudget.request else { throw PairingFailure.response(413) }
+        struct Answer: Decodable { let status: Int; let errorCode: String?; let staged: Int?; let body: String? }
+        let answer = try JSONDecoder().decode(Answer.self, from: try await call("http.request", params: encoded, deadline: deadline))
+        return T3Upload.Answer(status: answer.status, staged: answer.staged, errorCode: answer.errorCode,
+                               body: answer.body.flatMap { Data(base64Encoded: $0) } ?? Data())
     }
     /// Apple Compression's ZLIB algorithm consumes raw RFC 1951 DEFLATE,
     /// not an RFC 1950 wrapper. Bound allocation before decoding any frame.

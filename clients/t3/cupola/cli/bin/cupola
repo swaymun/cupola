@@ -1,0 +1,4 @@
+#!/bin/sh
+# `cupola`: Cupola's host command (src/main.ts), run by the Node on PATH or CUPOLA_NODE.
+here=$(cd "$(dirname "$0")" && pwd)
+exec "${CUPOLA_NODE:-node}" "$here/../src/main.ts" "$@"

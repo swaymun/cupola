@@ -39,26 +39,6 @@ final class ProjectsTests: XCTestCase {
         }
     }
 
-    // Contract: the auto-archive rule reads from the computer's Project
-    // settings and a Project summary (absent on older hosts and on Projects
-    // following the computer), and saving it sends only the rule, or null to
-    // return a Project to the computer's rule.
-    func testAutoArchiveRuleWireShape() throws {
-        let host = try JSONDecoder().decode(ProjectDiscoverySettings.self, from: Data(#"{"includeWorktrees":true,"autoArchive":{"idleDays":3,"onMerge":true}}"#.utf8))
-        XCTAssertEqual(host.autoArchive, AutoArchiveRule(idleDays: 3, onMerge: true))
-        XCTAssertNil(try JSONDecoder().decode(ProjectDiscoverySettings.self, from: Data(#"{"includeWorktrees":false}"#.utf8)).autoArchive)
-        let body = try JSONSerialization.jsonObject(with: JSONEncoder().encode(AutoArchiveSettingsUpdate(AutoArchiveRule(idleDays: 0, onMerge: false)))) as? NSDictionary
-        XCTAssertEqual(body, ["autoArchive": ["idleDays": 0, "onMerge": false]])
-        let project = #"{"id":"p","name":"P","isIncluded":true,"isPinned":false,"rootsRevision":1,"folders":[{"id":"r","path":"/w","name":"w","isPrimary":true,"isAvailable":true}],"lastFamily":null,"lastUsedAt":null,"createdAt":"now""#
-        XCTAssertNil(try JSONDecoder().decode(ProjectSummary.self, from: Data((project + "}").utf8)).autoArchive)
-        XCTAssertEqual(try JSONDecoder().decode(ProjectSummary.self, from: Data((project + #","autoArchive":{"idleDays":14,"onMerge":false}}"#).utf8)).autoArchive,
-                       AutoArchiveRule(idleDays: 14, onMerge: false))
-        XCTAssertTrue(AutoArchiveRule.projectField(nil) is NSNull)
-        XCTAssertEqual(AutoArchiveRule.projectField(AutoArchiveRule(idleDays: 7, onMerge: true)) as? NSDictionary, ["idleDays": 7, "onMerge": true])
-        XCTAssertEqual(AutoArchiveRule.dayChoices.map(AutoArchiveRule.daysLabel),
-                       ["Never", "After 1 day", "After 3 days", "After 7 days", "After 14 days", "After 30 days"])
-    }
-
     // Contract: the computer's continuation choices and a thread's scheduled
     // resume decode from the host.
     func testContinuationWireShape() throws {
@@ -116,9 +96,6 @@ final class ProjectsTests: XCTestCase {
         XCTAssertTrue(opencode.slashCommands); XCTAssertFalse(opencode.fileMentions)
         XCTAssertTrue(response.families.capabilities(for: .codex).slashCommands)
         XCTAssertTrue(response.families.capabilities(for: .codex).fileMentions)
-        XCTAssertTrue(response.families.capabilities(for: .codex).wonderSkills)
-        XCTAssertTrue(claude.wonderSkills)
-        XCTAssertFalse(opencode.wonderSkills)
         // Edit from here: Codex and Claude rewind; only Claude restores files.
         XCTAssertTrue(response.families.capabilities(for: .codex).rewind)
         XCTAssertFalse(response.families.capabilities(for: .codex).restoresFilesOnRewind)
@@ -264,6 +241,23 @@ final class ProjectsTests: XCTestCase {
         let completed = ThreadAutomationRun(automationId: "gone", name: nil, status: "completed", startedAt: "t")
         XCTAssertEqual([completed.symbolName, completed.label], ["clock", "An automation posted here"])
         XCTAssertNil(background.automationRun)
+    }
+
+    // Contract: a host may list a thread on an agent this app does not know.
+    // The page still decodes, the thread keeps the agent's own name (never
+    // Codex) and the other threads are untouched.
+    func testThreadPageWithAnUnknownAgentDecodes() throws {
+        let page = try JSONDecoder().decode(ProjectThreadsPage.self, from: Data(#"{"threads":[{"reference":"codex:a","conversationId":"c1","title":"Known","family":"codex","updatedAt":2,"isPinned":false,"hasUnread":false,"isWorking":false},{"reference":"futureagent-t3:b","conversationId":"c2","title":"Future","family":"futureagent","updatedAt":1,"isPinned":false,"hasUnread":false,"isWorking":false},{"reference":"cursor-t3:c","conversationId":"c3","title":"Cursor","family":"cursor","updatedAt":0,"isPinned":false,"hasUnread":false,"isWorking":false}],"nextCursor":null,"partial":[]}"#.utf8))
+        XCTAssertEqual(page.threads.map(\.title), ["Known", "Future", "Cursor"])
+        XCTAssertEqual(page.threads.map(\.family), [.codex, .other("futureagent"), .cursor])
+        XCTAssertEqual(page.threads[1].family.title, "Futureagent")
+        XCTAssertEqual(ProviderMark(page.threads[1].family), .symbol("sparkles"))
+        XCTAssertEqual(ProviderMark(.cursor), .artwork("ProviderCursor"))
+        // The cache keeps the agent's own name.
+        let cached = try JSONDecoder().decode(ProjectThreadSummary.self, from: JSONEncoder().encode(page.threads[1]))
+        XCTAssertEqual(cached.family, .other("futureagent"))
+        XCTAssertEqual(AgentFamily(host: "futureagent"), .other("futureagent"))
+        XCTAssertEqual(AgentFamily(host: nil), .codex, "A host that sends no family predates Claude")
     }
 
     // Contract: responses captured from a real host decode without loss, so
@@ -765,6 +759,125 @@ final class ProjectsTests: XCTestCase {
         XCTAssertTrue(ids(refreshed(restored, loading: true)).contains("t2"))
         // New folders restart paging; the first complete page still decides.
         XCTAssertFalse(ids(refreshed(shown.restartingPaging(), loading: false)).contains("t2"))
+    }
+
+    // Contract: All chats is the union of the computer chips. Each computer
+    // holds back only its own rows older than its unread pages, so a
+    // computer with more pages never hides another computer's complete
+    // list. Owner report 2026-11-12: All showed 1 thread, MBP showed 3.
+    func testAllChatsIsTheUnionOfEachComputersChats() {
+        func dated(_ reference: String, _ at: Int) -> ProjectThreadSummary {
+            ProjectThreadSummary(reference: reference, conversationId: reference, title: "Chat " + reference, family: .codex, updatedAt: at)
+        }
+        var paged = ProjectThreadsState()
+        paged.apply(ProjectThreadsPage(threads: [dated("a1", 900), dated("a2", 800)], nextCursor: "more", partial: []), replacing: true)
+        var complete = ProjectThreadsState()
+        complete.apply(ProjectThreadsPage(threads: [dated("b1", 300), dated("b2", 200), dated("b3", 100)], nextCursor: nil, partial: []), replacing: true)
+        let a = SidebarHostProjects(hostID: "a", name: "A", isOnline: true, supportsProjects: true, projects: [project("p")], threads: ["p": paged])
+        let b = SidebarHostProjects(hostID: "b", name: "B", isOnline: true, supportsProjects: true, projects: [project("q")], threads: ["q": complete])
+        func threadRows(_ hosts: [SidebarHostProjects]) -> [String] {
+            SidebarProjection.chatRows(hosts: hosts, selectedConversation: nil).compactMap { row in
+                if case .chat(let host, _, _, let thread, _) = row { return host + ":" + thread.reference } else { return nil }
+            }
+        }
+        let union = threadRows([a]) + threadRows([b])
+        XCTAssertEqual(threadRows([b]), ["b:b1", "b:b2", "b:b3"], "a complete computer shows every row")
+        XCTAssertEqual(Set(threadRows([a, b])), Set(union), "All lists every row each chip lists")
+        XCTAssertEqual(threadRows([a, b]), ["a:a1", "a:a2", "b:b1", "b:b2", "b:b3"], "newest first")
+        XCTAssertTrue(SidebarProjection.chatRows(hosts: [a, b], selectedConversation: nil).contains { if case .moreChats = $0 { return true } else { return false } },
+                      "Show more still reads the paged computer")
+    }
+
+    // Contract: Show more adds rows below the rows already shown, even rows
+    // from another computer that are newer than some of them; new activity
+    // ends the kept order and newest first returns.
+    func testShowMoreKeepsShownChatsAboveNewlyLoadedOnes() {
+        func dated(_ reference: String, _ at: Int) -> ProjectThreadSummary {
+            ProjectThreadSummary(reference: reference, conversationId: reference, title: "Chat " + reference, family: .codex, updatedAt: at)
+        }
+        func host(_ id: String, _ project: String, _ threads: [ProjectThreadSummary], more: Bool) -> SidebarHostProjects {
+            var state = ProjectThreadsState()
+            state.apply(ProjectThreadsPage(threads: threads, nextCursor: more ? "more" : nil, partial: []), replacing: true)
+            return SidebarHostProjects(hostID: id, name: id, isOnline: true, supportsProjects: true, projects: [self.project(project)], threads: [project: state])
+        }
+        func ids(_ rows: [SidebarRow]) -> [String] {
+            rows.compactMap { if case .chat(let host, _, _, let thread, _) = $0 { return host + ":" + thread.reference } else { return nil } }
+        }
+        let b = host("b", "q", [dated("b1", 300), dated("b2", 200), dated("b3", 100)], more: false)
+        let before = SidebarProjection.chatRows(hosts: [host("a", "p", [dated("a1", 900), dated("a2", 800)], more: true), b], selectedConversation: nil)
+        XCTAssertEqual(ids(before), ["a:a1", "a:a2", "b:b1", "b:b2", "b:b3"])
+        let kept = SidebarProjection.ShownChats(rows: before)
+        // Show more reads A's next page: a3 is newer than every row B shows.
+        let a = host("a", "p", [dated("a1", 900), dated("a2", 800), dated("a3", 500)], more: false)
+        let after = SidebarProjection.chatRows(hosts: [a, b], selectedConversation: nil, shownChats: kept)
+        XCTAssertEqual(ids(after), ["a:a1", "a:a2", "b:b1", "b:b2", "b:b3", "a:a3"], "loaded rows join below the shown ones")
+        XCTAssertTrue(kept.holds(after), "an older page is not new activity")
+        XCTAssertEqual(ids(SidebarProjection.chatRows(hosts: [a, b], selectedConversation: nil)), ["a:a1", "a:a2", "a:a3", "b:b1", "b:b2", "b:b3"],
+                       "cleared, the order is newest first")
+        // b2 gets a new message: the kept order ends, so it moves to the top as before.
+        let active = host("b", "q", [dated("b1", 300), dated("b2", 1000), dated("b3", 100)], more: false)
+        XCTAssertFalse(kept.holds(SidebarProjection.chatRows(hosts: [a, active], selectedConversation: nil, shownChats: kept)), "new activity ends the kept order")
+    }
+
+    // Contract: a computer that sends every chat at once (T3) still lists a
+    // page at a time. A Project and All chats show their first page and Show
+    // more; Show more adds a page; the open chat stays listed; a search lists
+    // every match; a closed Project starts from its first page again.
+    func testLongListsShowAPageAndShowMore() {
+        let page = SidebarProjection.ShownRows.page
+        let threads = (1...(2 * page + 5)).map { number in
+            ProjectThreadSummary(reference: "t\(number)", conversationId: "t\(number)", title: "Chat \(number)", family: .codex,
+                                 updatedAt: 1000 - number)
+        }
+        var state = ProjectThreadsState()
+        state.apply(ProjectThreadsPage(threads: threads, nextCursor: nil, partial: []), replacing: true)
+        let host = SidebarHostProjects(hostID: "a", name: "a", isOnline: true, supportsProjects: true, projects: [project("p")], threads: ["p": state])
+        let key = SidebarProjection.expansionKey(host: "a", project: "p")
+        func listed(_ rows: [SidebarRow]) -> [String] {
+            rows.compactMap {
+                switch $0 {
+                case .thread(_, _, let thread, _), .chat(_, _, _, let thread, _): return thread.reference
+                default: return nil
+                }
+            }
+        }
+        func hasMore(_ rows: [SidebarRow]) -> Bool {
+            rows.contains { row in
+                switch row {
+                case .moreThreads(_, _, let loading), .moreChats(_, let loading): return !loading
+                default: return false
+                }
+            }
+        }
+        func rows(_ shown: SidebarProjection.ShownRows?, open: String? = nil, search: String = "", layout: SidebarLayout = .byProject) -> [SidebarRow] {
+            SidebarProjection.rows(hosts: [host], expanded: [key], selectedConversation: open, search: search, layout: layout, shownRows: shown)
+        }
+        var shown = SidebarProjection.ShownRows()
+        for layout in [SidebarLayout.byProject, .allChats] {
+            XCTAssertEqual(listed(rows(nil, layout: layout)).count, threads.count, "no bound without paging (\(layout))")
+            XCTAssertFalse(hasMore(rows(nil, layout: layout)))
+            XCTAssertEqual(listed(rows(shown, layout: layout)), threads.prefix(page).map(\.reference), "the first page, newest first (\(layout))")
+            XCTAssertTrue(hasMore(rows(shown, layout: layout)))
+            XCTAssertEqual(listed(rows(shown, open: "t50", layout: layout)), threads.prefix(page).map(\.reference) + ["t50"],
+                           "the open chat stays listed (\(layout))")
+            XCTAssertEqual(listed(rows(shown, search: "Chat 6", layout: layout)), ["t6"] + (60...65).map { "t\($0)" },
+                           "a search lists every match (\(layout))")
+            XCTAssertFalse(hasMore(rows(shown, search: "Chat 6", layout: layout)))
+        }
+        shown.showMore(key)
+        shown.showMoreChats()
+        for layout in [SidebarLayout.byProject, .allChats] {
+            XCTAssertEqual(listed(rows(shown, layout: layout)), threads.prefix(2 * page).map(\.reference), "Show more adds a page (\(layout))")
+            XCTAssertTrue(hasMore(rows(shown, layout: layout)))
+        }
+        shown.showMore(key)
+        shown.showMoreChats()
+        for layout in [SidebarLayout.byProject, .allChats] {
+            XCTAssertEqual(listed(rows(shown, layout: layout)).count, threads.count)
+            XCTAssertFalse(hasMore(rows(shown, layout: layout)), "nothing is held back, so no Show more (\(layout))")
+        }
+        shown.keep(expanded: [])
+        XCTAssertEqual(shown.limit(key), page, "a closed Project opens on its first page")
     }
 
     // Contract: pinning changes placement, never the identity of a native

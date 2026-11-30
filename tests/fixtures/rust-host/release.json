@@ -1,0 +1,19 @@
+{
+  "comment": "The last release of the Rust host, as published. Tests that need a running Rust host (an upgrade over it) download it with fetch-release, which checks the SHA-256 below.",
+  "version": "1.0.259",
+  "feed": "https://github.com/swaymun/cupola/releases/download/host-v1.0.259",
+  "artifacts": {
+    "linux-x86_64": {
+      "file": "cupola-1.0.259-linux-x86_64.tar.gz",
+      "sha256": "86aef775be99a6728f4fa6a95132726cf0a838e5faaa7c8a9d40276d6d3165bf"
+    },
+    "macos-aarch64": {
+      "file": "Cupola-1.0.259.zip",
+      "sha256": "98abaea543252ee0df7268c6b314ad4966407e218ed053c46fe229c1f19048fc"
+    },
+    "windows-x86_64": {
+      "file": "cupola-1.0.259-windows-x86_64.zip",
+      "sha256": "eca134b42f4cc293d10267c13d55eb384111fc7b6dfe52839b261e8e12458d3d"
+    }
+  }
+}

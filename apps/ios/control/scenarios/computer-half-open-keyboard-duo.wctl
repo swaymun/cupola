@@ -1,0 +1,28 @@
+# devices: duo
+# Half-open Duo (real hinge at 90, laptop pose), computer view in full screen:
+# raising the keyboard keeps the laptop layout. The picture keeps its frame above
+# the fold beside the action column, the key row stays above the keyboard and the
+# keyboard covers the trackpad area. Native taps are unavailable in this pose
+# (#387), so the dock signal raises the keyboard.
+driver on
+hinge 180
+orient portrait
+launch --fixture computer-session-fixture --fixture computer-session-available-fixture --fixture computer-reconnect --fixture computer-dock --fixture computer-control-active --fixture computer-full-screen --fixture no-hardware-keyboard
+assert --path computer.hasPicture --equals true --timeout 30
+hinge 90
+orient landscape-left
+driver off
+wait --id computer-session-exit-full-screen --timeout 20
+wait --id computer-viewport-appearances --contains "laptop: true;" --timeout 10
+check-layout computer-half-open --expect keyboard-down --settle 5
+shot computer-half-open-keyboard-down --display primary-1
+signal computer-dock-keyboard
+driver on
+assert --path computer.keyboardPresented --equals true --timeout 10
+driver off
+wait --id computer-viewport-appearances --contains "laptop: true;" --timeout 10
+check-layout computer-half-open --expect keyboard-up --settle 5
+shot computer-half-open-keyboard-up --display primary-1
+driver on
+hinge 180
+orient portrait

@@ -20,16 +20,16 @@ shot computer-fit-duo-unfolded-portrait --display primary-1
 signal computer-dock-zoom
 assert --path computer.zoomScale --equals 2 --timeout 10
 shot computer-fit-duo-unfolded-zoomed --display primary-1
-# Resize the pane: the Full screen cover gives the picture the whole screen
-# (a new width), and closing it gives the pane back. Each lands at Fit.
-signal computer-dock-cover
-assert --path computer.zoomScale --equals 1 --timeout 10
-assert --path computer.unrequestedZoomFrames --equals 0
-shot computer-fit-duo-unfolded-cover --display primary-1
+# Resize the picture: the flat-open Duo already shows it full screen across both displays (849bc9159), so leaving
+# the cover gives the pane back (a new width) and entering it again gives the whole screen. Each lands at Fit.
 signal computer-dock-uncover
 assert --path computer.zoomScale --equals 1 --timeout 10
 assert --path computer.unrequestedZoomFrames --equals 0
 shot computer-fit-duo-unfolded-uncovered --display primary-1
+signal computer-dock-cover
+assert --path computer.zoomScale --equals 1 --timeout 10
+assert --path computer.unrequestedZoomFrames --equals 0
+shot computer-fit-duo-unfolded-cover --display primary-1
 orient landscape-left
 assert --path computer.zoomScale --equals 1 --timeout 15
 shot computer-fit-duo-unfolded-landscape --display primary-1

@@ -103,21 +103,6 @@ private final class ComputerViewerConflictProtocol: URLProtocol, @unchecked Send
     override func stopLoading() {}
 }
 
-private final class AutomationRefusalProtocol: URLProtocol, @unchecked Sendable {
-    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "automations-test.invalid" }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func startLoading() {
-        let status = request.url?.path.hasSuffix("/run") == true ? 503 : 409
-        let words = status == 503 ? "The selected agent is offline. Connect the computer it runs on, then try again."
-            : "Wait for this automation to finish, or stop its run in the conversation before deleting it."
-        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: status,
-            httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/plain"])!, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(words.utf8))
-        client?.urlProtocolDidFinishLoading(self)
-    }
-    override func stopLoading() {}
-}
-
 private final class AgentSettingsRefusalProtocol: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "agent-settings-test.invalid" }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -485,13 +470,12 @@ final class ProtocolTests: XCTestCase {
     }
 
     // Settings > computer > provider shows the Mac's own reason in place when
-    // it refuses a custom instruction or thread tools change.
-    func testCustomInstructionAndThreadToolRefusalsCarryTheMacsReason() async throws {
+    // it refuses a custom instruction change.
+    func testCustomInstructionRefusalsCarryTheMacsReason() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [AgentSettingsRefusalProtocol.self]
         let api = PairingAPI(configuration: configuration)
-        for (path, body) in [(CustomInstructionSettings.path(.codex), CustomInstructionSettings.request(enabled: true, text: "")),
-                             (ThreadToolSettings.path(.claude), ThreadToolSettings.request(enabled: false))] {
+        for (path, body) in [(CustomInstructionSettings.path(.codex), CustomInstructionSettings.request(enabled: true, text: ""))] {
             do {
                 let _: SendReceipt = try await api.request(path, origin: "https://agent-settings-test.invalid", body: body, method: "PUT")
                 XCTFail("Expected refusal")
@@ -499,31 +483,6 @@ final class ProtocolTests: XCTestCase {
                 XCTAssertEqual(status, 422, path); XCTAssertEqual(detail, "Write an instruction before turning it on.", path)
             }
         }
-    }
-
-    // Run now and Delete show the Mac's reason; an edit conflict stays a bare
-    // 409 so the editor can offer to reload the latest version.
-    func testAutomationRunAndDeleteRefusalsCarryTheMacsReason() async throws {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [AutomationRefusalProtocol.self]
-        let api = PairingAPI(configuration: configuration)
-        let origin = "https://automations-test.invalid"
-        do {
-            let _: SendReceipt = try await api.request("/api/v1/automations/a/run", origin: origin, body: Data("{}".utf8))
-            XCTFail("Expected refusal")
-        } catch PairingFailure.hostMessage(let status, let detail) {
-            XCTAssertEqual(status, 503); XCTAssertTrue(detail.hasPrefix("The selected agent is offline."))
-        }
-        do {
-            let _: SendReceipt = try await api.request("/api/v1/automations/a", origin: origin, method: "DELETE")
-            XCTFail("Expected refusal")
-        } catch PairingFailure.hostMessage(let status, let detail) {
-            XCTAssertEqual(status, 409); XCTAssertTrue(detail.hasPrefix("Wait for this automation to finish"))
-        }
-        do {
-            let _: SendReceipt = try await api.request("/api/v1/automations/a", origin: origin, body: Data("{}".utf8), method: "PATCH")
-            XCTFail("Expected refusal")
-        } catch PairingFailure.response(let status) { XCTAssertEqual(status, 409) }
     }
 
     func testOnlyDefinitiveSkillRefusalRestoresEditableIntent() async throws {
@@ -704,12 +663,6 @@ final class ProtocolTests: XCTestCase {
     // two in parallel). Reconnect verifies and starts the runtime (Codex: up
     // to 30 s to verify plus 30 s to answer; Claude: up to 30 s) and then
     // checks again; the phone must not give up first.
-    func testT3ConnectOutwaitsCommandApprovalAndItsSingleRetry() {
-        XCTAssertEqual(PairingAPI.timeoutInterval(for: "/api/v1/t3-code/connect", method: "POST"), 150)
-        XCTAssertEqual(PairingAPI.timeoutInterval(for: "/api/v1/t3-code/connect?browser=true", method: "POST"), 150)
-        XCTAssertEqual(PairingAPI.timeoutInterval(for: "/api/v1/t3-code"), 15)
-    }
-
     func testProviderRequestsOutwaitTheMacsChecks() {
         XCTAssertEqual(PairingAPI.timeoutInterval(for: "/api/v1/providers"), 30)
         XCTAssertEqual(PairingAPI.timeoutInterval(for: "/api/v1/providers?refresh=true"), 30)
@@ -910,9 +863,9 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(probe.redirectCalls, 0)
     }
 
-    // Contract: Files and Terminal carry the Mac's own reason, and the
-    // worktree refusal is told apart so the app offers Add folder, not Try again.
-    func testFilesAndTerminalRefusalsCarryTheMacsReasonAndTheWorktreeCase() async throws {
+    // Contract: Files carries the Mac's own reason, and the worktree refusal
+    // is told apart so the app offers Add folder, not Try again.
+    func testFilesRefusalsCarryTheMacsReasonAndTheWorktreeCase() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [FolderRefusalProtocol.self]
         let api = PairingAPI(configuration: configuration)
@@ -921,9 +874,9 @@ final class ProtocolTests: XCTestCase {
             do { let _: Reply = try await api.request(path, origin: "https://folder-test.invalid", body: method == nil ? nil : Data("{}".utf8)); return nil }
             catch { return error }
         }
-        for path in ["/api/v1/conversations/wt/workspace/roots", "/api/v1/conversations/wt/workspace/directory?root=r&path=",
-                     "/api/v1/conversations/wt/terminals"] {
-            guard case PairingFailure.worktreeNotInProject(let words)? = await failure(path, method: path.hasSuffix("/terminals") ? "POST" : nil) else {
+        // Terminals are T3's (`terminal.*`, `T3Terminal`): the host has no terminal route to refuse.
+        for path in ["/api/v1/conversations/wt/workspace/roots", "/api/v1/conversations/wt/workspace/directory?root=r&path="] {
+            guard case PairingFailure.worktreeNotInProject(let words)? = await failure(path) else {
                 return XCTFail("\(path) must name the worktree case")
             }
             XCTAssertTrue(words.hasPrefix("This worktree is not one of the Project's folders."))

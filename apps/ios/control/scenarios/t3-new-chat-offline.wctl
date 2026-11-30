@@ -1,0 +1,21 @@
+# devices: iphone
+# On a computer that serves T3, Send in a new chat stays off while the computer can't be reached (there is
+# no phone-side queue for it), so the line under the composer says "You can send once the computer is back."
+# and not that Send queues; the line goes when the computer is back.
+# Scripted T3 server only, no model
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats,providers --fixture mac-offline
+assert --path t3wire.live --equals true --timeout 30
+driver off
+wait --id new-chat-draft --timeout 30
+wait --id new-chat-access --timeout 30
+signal mac-gone
+wait --id new-chat-offline --contains "You can send once the computer is back." --timeout 40
+wait --contains "Send queues this" --never 3
+tap --id new-chat-draft --type TextArea
+type "Send me when you are back"
+shot t3-new-chat-offline-wording
+signal mac-back
+wait --id new-chat-offline --gone --timeout 60
+wait --id new-chat-send --timeout 20
+shot t3-new-chat-offline-back

@@ -106,9 +106,12 @@ public struct ComputerReconnect: Equatable, Sendable {
     public private(set) var attempts = 0
     public init() {}
 
-    /// True asks the owner to reopen the view. Two automatic attempts per outage;
-    /// foregrounding and an explicit Try again begin a new burst.
-    @discardableResult public mutating func receive(_ event: Event) -> Bool {
+    /// True asks the owner to reopen the view. Two automatic attempts per outage,
+    /// one while the view has never shown a picture (`beforeFirstFrame`: an
+    /// opening that timed out once often connects on the second go, but a
+    /// computer that cannot share should say so quickly); foregrounding and an
+    /// explicit Try again begin a new burst.
+    @discardableResult public mutating func receive(_ event: Event, beforeFirstFrame: Bool = false) -> Bool {
         if event == .close { phase = .closed; return false }
         guard phase != .closed else { return false }
         switch event {
@@ -128,7 +131,7 @@ public struct ComputerReconnect: Equatable, Sendable {
             return false
         case .failed:
             guard phase != .paused else { return false }
-            guard attempts < 2 else { phase = .needsRetry; return false }
+            guard attempts < (beforeFirstFrame ? 1 : 2) else { phase = .needsRetry; return false }
             attempts += 1
             phase = .reconnecting
             return true

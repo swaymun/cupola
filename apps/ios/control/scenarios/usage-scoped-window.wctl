@@ -1,0 +1,10 @@
+# devices: iphone
+# Claude's model-scoped weekly window (seven_day_fable) is spent; the chat runs on Claude Sonnet, so the composer
+# shows no usage-limit line and Send stays available (integration QA D1: it said "Claude usage limit reached").
+# usageWindows proves the composer read the limits, including the spent Fable window. Scripted T3 server only.
+driver on
+launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture send-claude --fixture usage-fixture --fixture usage-scoped-exhausted --fixture usage-live-reset
+open-thread fixture-parent-conversation --host diagnostic-host
+assert --path composer.usageWindows --equals '["five_hour","seven_day","seven_day_fable"]' --timeout 30
+shot usage-scoped-window-composer
+assert --path composer.usageLimit --equals '""'

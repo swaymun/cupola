@@ -1622,15 +1622,14 @@ final class WonderDiagnosticsTests: XCTestCase {
 
     /// Move earlier/later sends the whole new order with each message's
     /// revision; a 409 (something changed or started) refreshes and moves
-    /// nothing. A queue T3 Code holds any of cannot be reordered here.
+    /// nothing.
     @MainActor func testQueuedMessagesMoveWithTheirRevisionsAndAChangedQueueRefreshes() async throws {
         MessageRecoveryURLProtocol.reset()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let (model, chat) = try recoveryProject(root: root)
-        func item(_ id: String, _ revision: Int, inT3Code: Bool = false) throws -> QueuedMessage {
-            var fields: [String: Any] = ["id": id, "clientMessageId": "client-" + id, "body": "Body " + id, "revision": revision, "attachmentIds": [String]()]
-            if inT3Code { fields["waitsInT3Code"] = true }
+        func item(_ id: String, _ revision: Int) throws -> QueuedMessage {
+            let fields: [String: Any] = ["id": id, "clientMessageId": "client-" + id, "body": "Body " + id, "revision": revision, "attachmentIds": [String]()]
             return try JSONDecoder().decode(QueuedMessage.self, from: JSONSerialization.data(withJSONObject: fields))
         }
         let path = "/api/v1/conversations/recovery-chat/queue"
@@ -1656,8 +1655,6 @@ final class WonderDiagnosticsTests: XCTestCase {
         } catch PairingFailure.response(409) {}
         XCTAssertEqual(model.queues[chat.id]?.map(\.id), ["c", "b"], "the refreshed queue replaces the stale one")
 
-        model.queues[chat.id] = [try item("held", 1, inT3Code: true), try item("here", 1)]
-        XCTAssertFalse(model.canReorderQueue(chat), "T3 Code holds part of the queue")
         model.queues[chat.id] = [try item("only", 1)]
         XCTAssertFalse(model.canReorderQueue(chat))
     }
@@ -3144,6 +3141,14 @@ final class WonderDiagnosticsTests: XCTestCase {
         XCTAssertNil(try entry(json.replacingOccurrences(of: #""usedPercent":100,"remainingPercent":0"#, with: #""usedPercent":99.9,"remainingPercent":0.1"#)).exhaustedWindow(model: "claude:opus", now: now))
         XCTAssertNil(try entry(json.replacingOccurrences(of: #""checkedAtMs":2000000"#, with: #""checkedAtMs":2000000,"additionalUsageAvailable":true"#)).exhaustedWindow(model: "claude:opus", now: now))
         XCTAssertNil(try entry(#"{"checkedAtMs":2000000,"windows":[]}"#).exhaustedWindow(model: "", now: now))
+        // Regression (integration QA D1): an exhausted model-scoped window the
+        // host names after the model ("seven_day_fable") blocked Haiku sends.
+        let fable = try entry(json.replacingOccurrences(of: "seven_day_opus", with: "seven_day_fable"))
+        XCTAssertNil(fable.exhaustedWindow(model: "claude:haiku", now: now))
+        XCTAssertNil(fable.exhaustedWindow(model: "", now: now))
+        XCTAssertNotNil(fable.exhaustedWindow(model: "claude:claude-fable-5-2", now: now))
+        let weekly = try entry(json.replacingOccurrences(of: "seven_day_opus", with: "seven_day"))
+        XCTAssertNotNil(weekly.exhaustedWindow(model: "claude:haiku", now: now))
     }
 
     // Contract: a provider's reset time counts whether it is reported in
@@ -3539,15 +3544,6 @@ final class WonderDiagnosticsTests: XCTestCase {
         XCTAssertTrue(NewChatDraftStore.discard(try XCTUnwrap(records.first { $0.draft == first }), host: host))
         XCTAssertFalse(NewChatDraftStore.recoveryRecords(host: host).contains { $0.draft?.requestID == first.requestID })
         XCTAssertEqual(NewChatDraftStore.queued(host: host).map(\.requestID), [queued.requestID])
-        var uncertain = NewChatDraft(text: "T3 Code message awaiting confirmation")
-        uncertain.startsInT3Code = true
-        uncertain.t3LaunchUnconfirmed = "Check your computer before sending again."
-        XCTAssertTrue(NewChatDraftStore.save(uncertain, host: host, separately: true, makeCurrent: false))
-        var stale = uncertain
-        stale.t3LaunchUnconfirmed = nil
-        XCTAssertTrue(NewChatDraftStore.save(stale, host: host, separately: true, makeCurrent: false))
-        XCTAssertEqual(NewChatDraftStore.recoveryRecords(host: host).first { $0.draft?.requestID == uncertain.requestID }?.draft, uncertain,
-                       "a stale save cannot remove an archived uncertain-launch warning")
     }
 
     // Contract: saving a project pin updates the thread, global Pinned list and
@@ -3754,31 +3750,6 @@ final class WonderDiagnosticsTests: XCTestCase {
         XCTAssertFalse(PendingProjectCreate.isRefusal(URLError(.networkConnectionLost)))
     }
 
-    // Contract: a settings read that started before an auto-archive save and
-    // returns after it cannot put the old rule back on screen.
-    @MainActor func testAutoArchiveSaveFencesStaleSettingsRead() async throws {
-        MessageRecoveryURLProtocol.reset()
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let model = recoveryModel(root: root)
-        defer { MessageRecoveryURLProtocol.releaseHeld(); try? FileManager.default.removeItem(at: root) }
-        let path = ProjectDiscoverySettings.path
-        func settings(days: Int) throws -> Data {
-            try JSONEncoder().encode(ProjectDiscoverySettings(includeWorktrees: true,
-                autoArchive: AutoArchiveRule(idleDays: days, onMerge: true)))
-        }
-        MessageRecoveryURLProtocol.enqueue(path: path, method: "GET", body: try settings(days: 3))
-        MessageRecoveryURLProtocol.hold(path: path, method: "GET")
-        let stale = Task { await model.projects.refreshWorktreeSettings() }
-        try await waitForRecoveryRequests(path: path)
-        MessageRecoveryURLProtocol.enqueue(path: path, method: "PUT", body: try settings(days: 7))
-        await model.projects.setAutoArchive(AutoArchiveRule(idleDays: 7, onMerge: true))
-        XCTAssertEqual(model.projects.autoArchive?.idleDays, 7)
-        MessageRecoveryURLProtocol.releaseHeld()
-        await stale.value
-        XCTAssertEqual(model.projects.autoArchive?.idleDays, 7, "A stale read replaced the saved rule")
-        XCTAssertEqual(model.projects.includeWorktrees, true, "The read still updates the worktree setting")
-    }
-
     // Contract: a "Continuing work" save is not undone by a slower settings
     // read begun before it, and a refused resume Cancel says so and keeps
     // the resume, while "already gone" (404) counts as cancelled.
@@ -3873,185 +3844,6 @@ final class WonderDiagnosticsTests: XCTestCase {
         XCTAssertEqual(model.projects.threads["project"]?.threads.first?.reference, "codex:fixture")
         XCTAssertEqual(model.projects.details["project-chat"]?.isArchived, false)
         XCTAssertEqual(model.composers["project-chat"]?.draft, "Keep my unsent words")
-    }
-
-    // Contract: bulk archive removes only confirmed successes from every
-    // placement, keeps the failed identity selected, and preserves paging and
-    // drafts even when an older page completes after the archive response.
-    @MainActor func testProjectBulkArchiveRetainsFailuresPagingAndDrafts() async throws {
-        MessageRecoveryURLProtocol.reset()
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let model = recoveryModel(root: root)
-        model.projects.forgetCache()
-        defer { MessageRecoveryURLProtocol.releaseHeld(); model.projects.forgetCache(); try? FileManager.default.removeItem(at: root) }
-        let rows: [[String: Any]] = (0..<3).map { index in
-            ["reference": "claude:batch-\(index)", "conversationId": "batch-\(index)", "title": "Thread \(index)",
-             "family": "claude", "updatedAt": 3 - index, "isPinned": index == 0, "hasUnread": false, "isWorking": false]
-        }
-        var catalog = try XCTUnwrap(JSONSerialization.jsonObject(with: projectCatalog(pinned: false)) as? [String: Any])
-        catalog["archiveVersion"] = 3
-        catalog["pinned"] = [["projectId": "project", "thread": rows[0]]]
-        let page = try JSONSerialization.data(withJSONObject: ["threads": rows, "nextCursor": "next-page", "partial": []])
-        let pagePath = "/api/v1/projects/project/threads"
-        let archivePath = "/api/v1/projects/project/threads/archive"
-        MessageRecoveryURLProtocol.enqueue(path: "/api/v1/projects", body: try JSONSerialization.data(withJSONObject: catalog))
-        await model.projects.refresh()
-        MessageRecoveryURLProtocol.enqueue(path: pagePath, body: page)
-        model.projects.loadThreads("project")
-        for _ in 0..<100 {
-            if model.projects.threads["project"]?.hasLoaded == true { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        let loaded = try XCTUnwrap(model.projects.threads["project"]).threads
-        XCTAssertEqual(loaded.count, 3)
-        model.editDraft("Keep my unsent draft", chat: "batch-0")
-        MessageRecoveryURLProtocol.enqueue(path: pagePath, body: page)
-        MessageRecoveryURLProtocol.hold(path: pagePath)
-        model.projects.loadThreads("project")
-        for _ in 0..<100 {
-            if MessageRecoveryURLProtocol.bodies(path: pagePath, includingEmpty: true).count == 2 { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        MessageRecoveryURLProtocol.enqueue(path: archivePath, body: Data(#"{"results":[{"reference":"claude:batch-0","conversationId":"batch-0"},{"reference":"claude:batch-1","error":"Still working"},{"reference":"claude:batch-2","conversationId":"batch-2"}]}"#.utf8))
-        let selection = ThreadArchiveSelection()
-        let targets = loaded.map { ThreadArchiveSelection.Target(host: "host", scope: model.assignmentScope, project: "project", thread: $0) }
-        selection.selectAll(targets + [targets[0]]) // Pinned/project duplication is one selection.
-        XCTAssertEqual(selection.selected.count, 3)
-        selection.requestArchive()
-        var archived: [String] = []
-        await selection.run(resolve: { _ in model }, archived: { archived.append($0.id) })
-        XCTAssertEqual(archived, [targets[0].id, targets[2].id])
-        XCTAssertEqual(selection.selected.map(\.id), [targets[1].id])
-        XCTAssertEqual(selection.failures.map(\.message), ["Still working"])
-        XCTAssertEqual(selection.notice, "Archived 2; 1 could not be archived.")
-        XCTAssertTrue(selection.isSelecting)
-        XCTAssertTrue(model.projects.pinned.isEmpty)
-        XCTAssertEqual(model.projects.threads["project"]?.threads.map(\.reference), ["claude:batch-1"])
-        XCTAssertEqual(model.projects.threads["project"]?.nextCursor, "next-page")
-        XCTAssertEqual(model.composers["batch-0"]?.draft, "Keep my unsent draft")
-        MessageRecoveryURLProtocol.releaseHeld()
-        for _ in 0..<100 {
-            if model.projects.threads["project"]?.isLoading == false { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        XCTAssertEqual(model.projects.threads["project"]?.threads.map(\.reference), ["claude:batch-1"])
-        XCTAssertEqual(MessageRecoveryURLProtocol.bodies(path: "/api/v1/projects", includingEmpty: true).count, 1, "Archive must not reload the list")
-        let sent = try XCTUnwrap(MessageRecoveryURLProtocol.bodies(path: archivePath).first)
-        let request = try XCTUnwrap(JSONSerialization.jsonObject(with: sent) as? [String: Any])
-        XCTAssertEqual((request["threads"] as? [[String: Any]])?.compactMap { $0["reference"] as? String }, loaded.map(\.reference))
-        // A provider continuation can have been buffered before the archive,
-        // even when Show more starts afterward. It cannot resurrect successes.
-        MessageRecoveryURLProtocol.enqueue(path: pagePath, body: page)
-        model.projects.loadThreads("project", more: true)
-        for _ in 0..<100 {
-            if model.projects.threads["project"]?.isLoading == false { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        XCTAssertEqual(model.projects.threads["project"]?.threads.map(\.reference), ["claude:batch-1"])
-        XCTAssertEqual(model.projects.threads["project"]?.nextCursor, "next-page")
-        MessageRecoveryURLProtocol.enqueue(path: archivePath, body: Data(#"{"results":[{"reference":"claude:batch-1","conversationId":"batch-1"}]}"#.utf8))
-        selection.requestArchive()
-        await selection.run(resolve: { _ in model }, archived: { _ in })
-        XCTAssertTrue(selection.selected.isEmpty)
-        XCTAssertFalse(selection.isSelecting)
-        XCTAssertEqual(selection.notice, "Archived 1")
-        XCTAssertTrue(try XCTUnwrap(model.projects.threads["project"]).threads.isEmpty)
-        XCTAssertEqual(model.projects.threads["project"]?.nextCursor, "next-page")
-    }
-
-    @MainActor func testProjectBulkArchiveUsesOrderedSingleWritesOnOlderHosts() async throws {
-        MessageRecoveryURLProtocol.reset()
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let model = recoveryModel(root: root)
-        model.projects.forgetCache()
-        defer { MessageRecoveryURLProtocol.releaseHeld(); model.projects.forgetCache(); try? FileManager.default.removeItem(at: root) }
-        var catalog = try XCTUnwrap(JSONSerialization.jsonObject(with: projectCatalog(pinned: true)) as? [String: Any])
-        catalog["archiveVersion"] = 2
-        MessageRecoveryURLProtocol.enqueue(path: "/api/v1/projects", body: try JSONSerialization.data(withJSONObject: catalog))
-        await model.projects.refresh()
-        let first = try XCTUnwrap(model.projects.pinned.first?.thread)
-        let second = try JSONDecoder().decode(ProjectThreadSummary.self, from: Data(#"{"reference":"claude:other","conversationId":"other-chat","title":"Other thread","family":"claude","updatedAt":1,"isPinned":false,"hasUnread":false,"isWorking":false}"#.utf8))
-        let firstPath = "/api/v1/project-conversations/project-chat"
-        let secondPath = "/api/v1/project-conversations/other-chat"
-        MessageRecoveryURLProtocol.enqueue(path: firstPath, method: "PATCH", status: 409, body: Data("Still working".utf8), contentType: "text/plain")
-        MessageRecoveryURLProtocol.hold(path: firstPath, method: "PATCH")
-        var detail = try XCTUnwrap(JSONSerialization.jsonObject(with: projectDetail(pinned: false)) as? [String: Any])
-        detail["conversationId"] = "other-chat"; detail["isArchived"] = true
-        MessageRecoveryURLProtocol.enqueue(path: secondPath, method: "PATCH", body: try JSONSerialization.data(withJSONObject: detail))
-        let pending = Task { try await model.projects.archive("project", threads: [first, second]) }
-        for _ in 0..<100 {
-            if !MessageRecoveryURLProtocol.bodies(path: firstPath).isEmpty { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        XCTAssertTrue(MessageRecoveryURLProtocol.bodies(path: secondPath).isEmpty, "The next write must wait for the first outcome")
-        MessageRecoveryURLProtocol.releaseHeld()
-        let results = try await pending.value
-        XCTAssertEqual(results.map(\.reference), [first.reference, second.reference])
-        XCTAssertNotNil(results[0].error)
-        XCTAssertNil(results[1].error)
-        XCTAssertEqual(model.projects.pinned.map(\.thread.reference), [first.reference])
-        XCTAssertEqual(MessageRecoveryURLProtocol.bodies(path: secondPath).count, 1)
-        XCTAssertTrue(MessageRecoveryURLProtocol.bodies(path: "/api/v1/projects/project/threads/archive").isEmpty)
-        XCTAssertEqual(MessageRecoveryURLProtocol.bodies(path: "/api/v1/projects", includingEmpty: true).count, 1)
-    }
-
-    // Contract: each request is bounded to 50 identities; a malformed or late
-    // receipt cannot remove unrelated rows or acknowledge a replaced pairing.
-    @MainActor func testProjectBulkArchiveBoundsAndRejectsUntrustedReceipts() async throws {
-        MessageRecoveryURLProtocol.reset()
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let model = recoveryModel(root: root)
-        model.projects.forgetCache()
-        defer { MessageRecoveryURLProtocol.releaseHeld(); model.projects.forgetCache(); try? FileManager.default.removeItem(at: root) }
-        var catalog = try XCTUnwrap(JSONSerialization.jsonObject(with: projectCatalog(pinned: false)) as? [String: Any])
-        catalog["archiveVersion"] = 3
-        MessageRecoveryURLProtocol.enqueue(path: "/api/v1/projects", body: try JSONSerialization.data(withJSONObject: catalog))
-        await model.projects.refresh()
-        let rows: [ProjectThreadSummary] = try (0..<51).map { index in
-            try JSONDecoder().decode(ProjectThreadSummary.self, from: JSONSerialization.data(withJSONObject: [
-                "reference": "claude:batch-\(index)", "conversationId": "batch-\(index)", "title": "Thread",
-                "family": "claude", "updatedAt": 1, "isPinned": false, "hasUnread": false, "isWorking": false]))
-        }
-        let path = "/api/v1/projects/project/threads/archive"
-        for batch in [Array(rows.prefix(50)), Array(rows.suffix(1))] {
-            MessageRecoveryURLProtocol.enqueue(path: path, body: try JSONSerialization.data(withJSONObject: ["results": batch.map {
-                ["reference": $0.reference, "conversationId": $0.conversationId!]
-            }]))
-        }
-        let selection = ThreadArchiveSelection()
-        selection.selectAll(rows.map { ThreadArchiveSelection.Target(host: "host", scope: model.assignmentScope, project: "project", thread: $0) })
-        selection.requestArchive()
-        await selection.run(resolve: { _ in model }, archived: { _ in })
-        let requests = try MessageRecoveryURLProtocol.bodies(path: path).map { try XCTUnwrap(JSONSerialization.jsonObject(with: $0) as? [String: Any]) }
-        XCTAssertEqual(requests.compactMap { ($0["threads"] as? [Any])?.count }, [50, 1])
-        XCTAssertEqual(selection.notice, "Archived 51")
-        MessageRecoveryURLProtocol.enqueue(path: path, body: Data(#"{"results":[{"reference":"claude:foreign","conversationId":"foreign"}]}"#.utf8))
-        do { _ = try await model.projects.archive("project", threads: [rows[0]]); XCTFail("Accepted another thread's receipt") }
-        catch { XCTAssertTrue(error is ReadFailure) }
-        let receipt = Data(#"{"results":[{"reference":"claude:batch-0","conversationId":"batch-0"}]}"#.utf8)
-        MessageRecoveryURLProtocol.enqueue(path: path, body: receipt)
-        MessageRecoveryURLProtocol.hold(path: path, method: "POST")
-        let cancelled = Task { try await model.projects.archive("project", threads: [rows[0]]) }
-        for _ in 0..<100 {
-            if MessageRecoveryURLProtocol.bodies(path: path).count == 4 { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        cancelled.cancel()
-        MessageRecoveryURLProtocol.releaseHeld()
-        do { _ = try await cancelled.value; XCTFail("Acknowledged a cancelled request") } catch {}
-        MessageRecoveryURLProtocol.enqueue(path: path, body: receipt)
-        _ = try await model.projects.archive("project", threads: [rows[0]]) // No leaked busy reservation.
-        MessageRecoveryURLProtocol.enqueue(path: path, body: Data(#"{"results":[{"reference":"claude:batch-0","conversationId":"batch-0"}]}"#.utf8))
-        MessageRecoveryURLProtocol.hold(path: path, method: "POST")
-        let late = Task { try await model.projects.archive("project", threads: [rows[0]]) }
-        for _ in 0..<100 {
-            if MessageRecoveryURLProtocol.bodies(path: path).count == 6 { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        model.accessEnded = true
-        MessageRecoveryURLProtocol.releaseHeld()
-        do { _ = try await late.value; XCTFail("Acknowledged an ended pairing") }
-        catch { XCTAssertTrue(error is CancellationError) }
     }
 
     // Contract: old hosts expose no plan controls or mode writes; a response
@@ -4989,43 +4781,6 @@ final class WonderDiagnosticsTests: XCTestCase {
         XCTAssertNil(push.macDialogs["host"])
     }
 
-    @MainActor func testMacDialogChipRequiresAnExactWindowSource() throws {
-        for id in ["app:UserNotificationCenter#31507", "window:31507"] {
-            XCTAssertTrue(ComputerSessionModel.isExactDialogSource(ComputerSource(id: id, name: "Mac dialog", kind: "window")))
-        }
-        for source in [ComputerSource(id: "display:1", kind: "display"),
-                       ComputerSource(id: "app:UserNotificationCenter", kind: "window"),
-                       ComputerSource(id: "window:0", kind: "window"),
-                       ComputerSource(id: "window:31507", kind: "display")] {
-            XCTAssertFalse(ComputerSessionModel.isExactDialogSource(source))
-        }
-        let target = try XCTUnwrap(ComputerSessionModel.dialogWindowTarget(ComputerSource(id: "app:UserNotificationCenter#31507", name: "Mac dialog", kind: "window")))
-        XCTAssertEqual(target.windowID, 31_507)
-        XCTAssertEqual(target.app, "UserNotificationCenter")
-    }
-
-    @MainActor func testMacDialogChipRejectsAndEndsAWholeScreenSession() async throws {
-        MessageRecoveryURLProtocol.reset()
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let connection = recoveryModel(root: root), chat = DiagnosticSubagentFixture.parentChat()
-        let saved = try XCTUnwrap(connection.connection)
-        let old = ComputerSession(id: "old-screen", clientRequestId: "request", ownerDeviceId: saved.credential.deviceId,
-            hostInstallationId: saved.credential.hostInstallationId, conversationId: chat.id, generation: 1, state: .preparing,
-            source: ComputerSource(id: "display:1", kind: "display"), geometryRevision: 0, failureReason: nil,
-            createdAt: "now", updatedAt: "now", lastStateAt: "now", endedAt: nil,
-            capability: ComputerCapability(available: true, action: "retry", reason: "Fixture"))
-        MessageRecoveryURLProtocol.enqueue(path: "/api/v1/computer/sessions", method: "POST", body: try JSONEncoder().encode(old))
-        MessageRecoveryURLProtocol.enqueue(path: "/api/v1/computer/sessions/old-screen", method: "DELETE")
-        let computer = ComputerSessionModel(model: connection, chat: chat)
-        await computer.showMacDialog()
-        XCTAssertNil(computer.session)
-        XCTAssertFalse(computer.dialogGone)
-        XCTAssertEqual(computer.failure, "This dialog's window couldn't be opened. Open it on your computer.")
-        XCTAssertEqual(MessageRecoveryURLProtocol.bodies(path: "/api/v1/computer/sessions/old-screen", includingEmpty: true).count, 1)
-        await computer.close()
-    }
-
     @MainActor func testComputerZoomResetsOnPaneWidthChangeAndSnapsToFit() {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -5737,43 +5492,6 @@ extension WonderDiagnosticsTests {
         XCTAssertTrue(MessageRecoveryURLProtocol.bodies(path: "/api/v1/pairing/session/refresh-challenge", includingEmpty: true).isEmpty)
     }
 
-    // A saved Project can open before the foreground connection check starts.
-    // Its history refresh must join renewal instead of leaving Send blocked by a stale failure.
-    @MainActor func testColdProjectHistoryWaitsForRenewalBeforeRefreshing() async throws {
-        MessageRecoveryURLProtocol.reset()
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { MessageRecoveryURLProtocol.releaseHeld(); try? FileManager.default.removeItem(at: root) }
-        // The session restored from disk has run out, so the check renews it.
-        let model = renewalModel(root: root, expiresAtMs: UInt64(Date().timeIntervalSince1970 * 1000) - 1) { _ in }
-        model.projects.forgetCache()
-        defer { model.projects.forgetCache() }
-        let detail = try JSONDecoder().decode(ProjectConversationDetail.self, from: projectDetail(pinned: false))
-        model.projects.installPreviewFilesConversation(detail)
-        let chat = model.projectChat(detail)
-        model.macConnected = nil
-        try enqueueRenewal()
-        let challengePath = "/api/v1/pairing/session/refresh-challenge"
-        let historyPath = "/api/v1/conversations/\(chat.id)/history/refresh"
-        MessageRecoveryURLProtocol.hold(path: challengePath)
-        MessageRecoveryURLProtocol.enqueue(path: "/api/v1/project-conversations/\(chat.id)", body: projectDetail(pinned: false))
-        MessageRecoveryURLProtocol.enqueue(path: historyPath, method: "POST", status: 202,
-                                           body: Data(#"{"state":"refreshing"}"#.utf8))
-        MessageRecoveryURLProtocol.enqueue(path: historyPath, method: "GET", body: Data(#"{"state":"completed"}"#.utf8))
-        MessageRecoveryURLProtocol.enqueue(path: "/api/v1/conversations/\(chat.id)",
-                                           body: Data(#"{"conversationId":"project-chat","hostEpoch":"epoch","lastSequence":1,"messages":[],"assistantMessages":[],"thread":{"hydrated":true,"turns":[{"id":"imported","status":"completed","items":[{"id":"reply","type":"agentMessage","state":"completed","text":"Imported reply","createdAt":"2026-10-10T00:00:00Z"}]}]}}"#.utf8))
-        let refresh = Task { await model.reloadNativeHistory(chat) }
-        try await waitForRecoveryRequests(path: challengePath)
-        XCTAssertTrue(model.nativeHistoryRefreshing.contains(chat.id))
-        XCTAssertFalse(model.nativeHistoryFailures.contains(chat.id))
-        XCTAssertTrue(MessageRecoveryURLProtocol.bodies(path: historyPath).isEmpty)
-        MessageRecoveryURLProtocol.releaseHeld()
-        await refresh.value
-        XCTAssertEqual(model.macConnected, true)
-        XCTAssertFalse(model.nativeHistoryFailures.contains(chat.id))
-        XCTAssertEqual(MessageRecoveryURLProtocol.bodies(path: historyPath).count, 1)
-        XCTAssertEqual(model.snapshots[chat.id]?.conversationId, chat.id)
-        XCTAssertEqual(model.snapshots[chat.id]?.rows(author: "Claude").last?.text, "Imported reply")
-    }
 
     // Session expiry (B-019, B-128, B-355). The computer ends each session an
     // hour after it starts and accepts renewal by the device key. Meeting an
@@ -5896,104 +5614,8 @@ extension WonderDiagnosticsTests {
         XCTAssertFalse(model.accessEnded)
     }
 
-    // An HTTP timeout must not strand an otherwise live replay and its outbox.
-    // No lifecycle reset or explicit Check connection should be needed.
-    @MainActor func testLiveFrameReconcilesFailedProbeAndDrainsWaitingMessagesOnce() async throws {
-        MessageRecoveryURLProtocol.reset()
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let (model, chat) = try recoveryProject(root: root)
-        defer { model.retireAfterPairingReplacement() }
-        let stream = ReachabilityStreamStandIn()
-        model.startDiagnosticReplay(hostEpoch: "epoch") { _ in stream }
-        try await waitForOutbox { model.eventStreamLive }
-        MessageRecoveryURLProtocol.fail(path: "/api/v1/devices", error: .timedOut)
-        await model.check()
-        XCTAssertEqual(model.macConnected, false)
-        model.editDraft("Waiting while the probe failed", chat: chat.id)
-        await model.send(chat)
-        let waiting = try XCTUnwrap(model.composers[chat.id]?.outbox?.first)
-        MessageRecoveryURLProtocol.enqueue(path: "/api/v1/conversations/recovery-chat/history/activity", body: Self.outboxActivity)
-        MessageRecoveryURLProtocol.enqueue(path: "/api/v1/conversations/recovery-chat",
-            body: try outboxSnapshot([(waiting.id, waiting.body)], sequence: 2))
-        try stream.deliver(sequence: 1)
-        try await waitForOutbox { stream.acknowledged == 1 }
-        XCTAssertEqual(model.macConnected, true, "current authenticated stream settles the failed auxiliary probe")
-        XCTAssertNil(model.composerOfflineNotice)
-        // Bound the pre-fix failure without waiting for an outbox that cannot start.
-        guard model.macConnected == true else { return }
-        try await waitForOutbox { !model.isDrainingOutbox && model.composers[chat.id]?.outbox == nil && model.composers[chat.id]?.pending == nil }
-        XCTAssertEqual(try sentRequests().map(\.clientMessageId), [waiting.id])
-        try stream.deliver(sequence: 2)
-        try await waitForOutbox { stream.acknowledged == 2 }
-        XCTAssertEqual(try sentRequests().count, 1, "further activity does not resend accepted work")
-    }
 
-    @MainActor func testSupersededExpiredAndRefusedStreamsCannotRestoreReachability() async throws {
-        for state in ["superseded", "expired", "refused", "oldRoute", "oldSession", "oldPairing"] {
-            MessageRecoveryURLProtocol.reset()
-            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-            defer { try? FileManager.default.removeItem(at: root) }
-            let model = recoveryModel(root: root)
-            defer { model.retireAfterPairingReplacement() }
-            let stream = ReachabilityStreamStandIn()
-            model.startDiagnosticReplay(hostEpoch: "epoch") { _ in stream }
-            try await waitForOutbox { model.eventStreamLive }
-            let saved = try XCTUnwrap(model.connection)
-            if state == "superseded" {
-                model.installDiagnosticEventStream(ReachabilityStreamStandIn()) { _ in ReachabilityStreamStandIn() }
-            } else if state == "refused" {
-                MessageRecoveryURLProtocol.enqueue(path: "/api/v1/devices", body: Data("[]".utf8))
-                await model.check()
-                XCTAssertTrue(model.accessEnded)
-            } else if state == "oldPairing" {
-                model.retireAfterPairingReplacement()
-            } else {
-                var value = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(saved)) as? [String: Any])
-                var credential = try XCTUnwrap(value["credential"] as? [String: Any])
-                if state == "expired" { credential["expiresAtMs"] = 1 }
-                if state == "oldSession" { credential["sessionToken"] = "replacement-session" }
-                value["credential"] = credential
-                if state == "oldRoute" {
-                    value["origin"] = "https://camera-unit.invalid:8443"
-                    value["routes"] = [["origin": "https://camera-unit.invalid:8443", "kind": "tailscale"]]
-                }
-                model.connection = try JSONDecoder().decode(SavedConnection.self, from: JSONSerialization.data(withJSONObject: value))
-            }
-            MessageRecoveryURLProtocol.hold(path: "/api/v1/devices")
-            model.macConnected = false
-            try stream.deliver(sequence: 1)
-            try await Task.sleep(for: .milliseconds(100))
-            XCTAssertEqual(model.macConnected, false, state)
-            if state != "superseded" {
-                XCTAssertFalse(model.composerReceivesUpdates, "ineligible stream must not suppress the offline notice: \(state)")
-            }
-            MessageRecoveryURLProtocol.releaseHeld()
-        }
-    }
 
-    @MainActor func testRefusedSessionWithFailedRenewalCannotBeRevivedByOldFrames() async throws {
-        MessageRecoveryURLProtocol.reset()
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { MessageRecoveryURLProtocol.releaseHeld(); try? FileManager.default.removeItem(at: root) }
-        let model = renewalModel(root: root) { _ in }
-        defer { model.retireAfterPairingReplacement() }
-        let stream = ReachabilityStreamStandIn()
-        model.startDiagnosticReplay(hostEpoch: "epoch") { _ in stream }
-        try await waitForOutbox { model.eventStreamLive }
-        try stream.deliver(sequence: 1)
-        try await waitForOutbox { stream.acknowledged == 1 }
-        MessageRecoveryURLProtocol.enqueue(path: "/api/v1/devices", status: 401)
-        MessageRecoveryURLProtocol.fail(path: "/api/v1/pairing/session/refresh-challenge", error: .timedOut)
-        await model.check()
-        XCTAssertEqual(model.macConnected, false)
-        XCTAssertFalse(model.accessEnded, "a network miss during renewal is recoverable, not revocation")
-        MessageRecoveryURLProtocol.hold(path: "/api/v1/devices")
-        try stream.deliver(sequence: 2)
-        try await Task.sleep(for: .milliseconds(100))
-        XCTAssertEqual(model.macConnected, false, "the refused session is ineligible until authenticated recovery")
-        XCTAssertFalse(model.composerReceivesUpdates)
-    }
 
     @MainActor func testCancelledConnectionCheckCannotRestoreReachability() async throws {
         MessageRecoveryURLProtocol.reset()
@@ -6011,6 +5633,10 @@ extension WonderDiagnosticsTests {
         XCTAssertEqual(model.macConnected, false)
     }
 
+
+
+
+
     // While the connection runs, the model renews ahead of expiry on its own,
     // schedules the renewed session's renewal, and stops when the app leaves.
     @MainActor func testRenewalTimerRenewsAheadOfExpiryAndStopsInTheBackground() async throws {
@@ -6024,7 +5650,6 @@ extension WonderDiagnosticsTests {
         // The renewed session is due 400 ms after it arrives; the third never comes.
         try enqueueRenewal(token: "second-session", expiresAtMs: now + SessionRenewal.marginMs + 700)
         try enqueueRenewal(token: "third-session", expiresAtMs: now + SessionRenewal.marginMs + 60 * 60_000)
-        model.installDiagnosticEventStream(RenewalStreamStandIn()) { _ in RenewalStreamStandIn() }
         model.setForeground(false)
         model.setForeground(true)
         for _ in 0..<300 where model.connection?.credential.sessionToken != "second-session" { try await Task.sleep(for: .milliseconds(10)) }
@@ -6041,7 +5666,6 @@ extension WonderDiagnosticsTests {
         let later = UInt64(Date().timeIntervalSince1970 * 1000)
         let away = renewalModel(root: awayRoot, expiresAtMs: later + SessionRenewal.marginMs + 300) { _ in }
         try enqueueRenewal(token: "background-session", expiresAtMs: later + 60 * 60_000)
-        away.installDiagnosticEventStream(RenewalStreamStandIn()) { _ in RenewalStreamStandIn() }
         away.setForeground(false)
         away.setForeground(true)
         away.setForeground(false)
@@ -6059,7 +5683,6 @@ extension WonderDiagnosticsTests {
         let end = UInt64(Date().timeIntervalSince1970 * 1000) + 2 * 60_000
         let model = renewalModel(root: root, expiresAtMs: end) { _ in }
         for _ in 0..<5 { try enqueueRenewal(token: "capped-session", expiresAtMs: end) }
-        model.installDiagnosticEventStream(RenewalStreamStandIn()) { _ in RenewalStreamStandIn() }
         model.setForeground(false)
         model.setForeground(true)
         try await Task.sleep(for: .milliseconds(500))
@@ -6069,59 +5692,6 @@ extension WonderDiagnosticsTests {
         XCTAssertEqual(model.connection?.credential.sessionToken, "capped-session")
         XCTAssertEqual(model.macConnected, true)
         model.setForeground(false)
-    }
-
-    // A stream still opening when the session is renewed signed in with the
-    // old session and would end with it: it is replaced, not installed.
-    @MainActor func testStreamOpenedWithARenewedAwaySessionIsReplaced() async throws {
-        MessageRecoveryURLProtocol.reset()
-        let model = renewalModel { _ in }
-        let opened = RenewalStreamLog()
-        let gate = RenewalOpenGate()
-        defer { gate.open = true; model.setForeground(false) }
-        // Connected, with the read cache prepared (preparing it starts a new read generation).
-        await model.check()
-        model.startDiagnosticReplay(hostEpoch: "epoch") { saved in
-            let stream = RenewalStreamStandIn()
-            opened.entries.append((saved.credential.sessionToken, stream))
-            while opened.entries.count == 1, !gate.open { try await Task.sleep(for: .milliseconds(10)) }
-            return stream
-        }
-        for _ in 0..<300 where opened.entries.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertEqual(opened.entries.map(\.token), ["camera-unit-session"])
-        try enqueueRenewal(token: "renewed-session", expiresAtMs: UInt64(Date().timeIntervalSince1970 * 1000) + 60 * 60_000)
-        await model.check(renew: true)
-        XCTAssertEqual(model.connection?.credential.sessionToken, "renewed-session")
-        gate.open = true
-        for _ in 0..<300 where opened.entries.count < 2 || !model.eventStreamLive { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertEqual(opened.entries.map(\.token), ["camera-unit-session", "renewed-session"])
-        XCTAssertEqual(opened.entries.first?.stream.closed, true, "the stream on the old session was not kept")
-        XCTAssertEqual(opened.entries.last?.stream.closed, false)
-        XCTAssertTrue(model.eventStreamLive)
-        XCTAssertFalse(model.accessEnded)
-    }
-
-    @MainActor func testRenewalMovesTheLiveStreamOntoTheRenewedSession() async throws {
-        MessageRecoveryURLProtocol.reset()
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let model = renewalModel(root: root) { _ in }
-        let old = RenewalStreamStandIn()
-        let opened = RenewalStreamLog()
-        model.installDiagnosticEventStream(old) { saved in
-            let stream = RenewalStreamStandIn()
-            opened.entries.append((saved.credential.sessionToken, stream))
-            return stream
-        }
-        defer { model.setForeground(false) }
-        try enqueueRenewal(token: "renewed-session", expiresAtMs: UInt64(Date().timeIntervalSince1970 * 1000) + 60 * 60_000)
-        await model.check(renew: true)
-        XCTAssertEqual(opened.entries.map { $0.token }, ["renewed-session"], "the replacement stream signs in with the renewed session")
-        XCTAssertTrue(old.closed, "the stream on the old session is retired once the new one answered")
-        XCTAssertEqual(opened.entries.first?.stream.closed, false)
-        XCTAssertTrue(model.eventStreamLive)
-        XCTAssertEqual(model.macConnected, true)
-        XCTAssertNil(model.connectionLoss)
     }
 
     @MainActor private func renewalModel(root: URL? = nil, expiresAtMs: UInt64? = nil, persist: @escaping (SavedConnection?) throws -> Void) -> ConnectionModel {
@@ -6797,25 +6367,6 @@ extension WonderDiagnosticsTests {
         XCTAssertTrue(model.isDrainingOutbox, "the cancelled drain cleared the handle of the drain that replaced it")
     }
 
-    // Contract: a history re-read that is still running when the computer is
-    // paired again does not leave its chat marked as refreshing for the new
-    // pairing (Send stays refused for a chat nothing will refresh).
-    @MainActor func testRepairingClearsAHistoryRefreshStillRunning() async throws {
-        MessageRecoveryURLProtocol.reset()
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { MessageRecoveryURLProtocol.releaseHeld(); try? FileManager.default.removeItem(at: root) }
-        let (model, chat) = try recoveryProject(root: root)
-        model.macConnected = true
-        let refresh = "/api/v1/project-conversations/recovery-chat"
-        MessageRecoveryURLProtocol.hold(path: refresh)
-        let reload = Task { @MainActor in await model.reloadNativeHistory(chat) }
-        try await waitForOutbox { model.nativeHistoryRefreshing.contains(chat.id) }
-        model.connection = Self.cameraSavedConnection(hostID: "another-host")
-        XCTAssertTrue(model.nativeHistoryRefreshing.isEmpty, "the old pairing's refresh marker survived re-pairing")
-        MessageRecoveryURLProtocol.releaseHeld()
-        await reload.value
-        XCTAssertTrue(model.nativeHistoryRefreshing.isEmpty)
-    }
 
     // Contract: chats' saved notification levels are read again once access to
     // the computer has ended and returned; a chat read before is not skipped.
@@ -7080,6 +6631,98 @@ extension WonderDiagnosticsTests {
         XCTAssertTrue(storage.writes.filter { $0 == "connections-v1" }.count <= 1, "Only the empty library's first load is stored")
     }
 
+    // Contract: the demo computer's T3 queues a message sent while a reply
+    // runs, as T3 does: the queue dock's commands (edit, reorder, remove,
+    // Send now) apply, the next queued message starts when the reply ends,
+    // and Stop holds the queue. Driven through the phone's own T3 client.
+    @MainActor func testDemoQueuesMessagesSentDuringAReplyAsT3Does() async throws {
+        DemoMode.reset()
+        let store = T3ChatStore(rpc: T3RPC(pipe: DemoMode.pipe(), options: .init(pingInterval: nil)),
+                                options: .init(publishInterval: .zero, retryDelays: [.zero]))
+        addTeardownBlock { @MainActor in await store.shutdown(); DemoMode.reset() }
+        let thread = DemoContent.signOut.id
+        store.start()
+        store.open(thread)
+        func projection() -> T3ThreadProjection? { store.thread(thread)?.projection }
+        func queue() -> [String] { projection().map(T3Queue.items)?.map(\.body) ?? [] }
+        func queued() -> [QueuedMessage] { projection().map(T3Queue.items) ?? [] }
+        func active() -> T3Run? { projection().flatMap(T3Queue.activeRun) }
+        func send(_ id: String, queue: Bool) async throws {
+            // SendRequest has no public initializer; build it as the app's encoder would.
+            let request = try JSONDecoder().decode(SendRequest.self, from: JSONSerialization.data(withJSONObject: [
+                "deviceId": "device", "clientMessageId": id, "body": "Message \(id)", "attachmentIds": [String](),
+            ]))
+            _ = try await store.dispatch(T3Outgoing.message(threadId: thread, request: request, queue: queue))
+        }
+        try await waitUntil(.seconds(20)) { projection() != nil }
+
+        try await send("A", queue: false)
+        try await waitUntil(.seconds(20)) { active()?.status == .running }
+        let running = try XCTUnwrap(active()?.id)
+        for id in ["B", "C", "D"] { try await send(id, queue: true) }
+        try await waitUntil(.seconds(20)) { queue() == ["Message B", "Message C", "Message D"] }
+        XCTAssertEqual(active()?.id, running, "a queued message does not stop the reply")
+        let ids = queued().map(\.id)
+
+        _ = try await store.dispatch(T3Queue.edit(threadId: thread, runId: ids[1], text: "Message C, edited", commandId: "edit"))
+        try await waitUntil(.seconds(20)) { queue() == ["Message B", "Message C, edited", "Message D"] }
+        let before = try XCTUnwrap(T3Queue.reorderTarget(queued(), moving: ids[2], by: -1))
+        _ = try await store.dispatch(T3Queue.reorder(threadId: thread, runId: ids[2], beforeRunId: before, commandId: "move"))
+        try await waitUntil(.seconds(20)) { queue() == ["Message B", "Message D", "Message C, edited"] }
+        _ = try await store.dispatch(T3Queue.cancel(threadId: thread, runId: ids[0], commandId: "remove"))
+        try await waitUntil(.seconds(20)) { queue() == ["Message D", "Message C, edited"] }
+
+        // Send now: D joins the running reply, which answers it before it ends.
+        XCTAssertEqual(projection().flatMap(T3Queue.steerTarget), running)
+        _ = try await store.dispatch(T3Queue.promote(threadId: thread, queuedRunId: ids[2], targetRunId: running, commandId: "steer"))
+        try await waitUntil(.seconds(20)) { queue() == ["Message C, edited"] }
+        // Send now puts the message into the running reply (its events follow the queue's).
+        try await waitUntil(.seconds(20)) {
+            projection()?.turnItems.contains {
+                if case .userMessage(let item) = $0 { return item.text == "Message D" && item.runId == running && item.inputIntent == .promotedQueuedToSteer }
+                return false
+            } ?? false
+        }
+
+        // The reply ends and the queued message starts by itself.
+        try await waitUntil(.seconds(20)) { active().map { $0.id != running } ?? false }
+        XCTAssertEqual(projection()?.runs.first { $0.id == running }?.status, .completed)
+        XCTAssertTrue(projection()?.turnItems.contains {
+            if case .assistantMessage(let item) = $0 { return item.runId == running && item.text.hasPrefix("Got your message while I was writing.") }
+            return false
+        } ?? false, "the steered message got its answer in the same reply")
+        XCTAssertEqual(active()?.userMessageId, T3Outgoing.messageId(clientMessageId: "C"))
+        XCTAssertEqual(queue(), [])
+        // The started message gets its own reply, after the previous one.
+        let started = try XCTUnwrap(active()?.id)
+        try await waitUntil(.seconds(20)) {
+            projection()?.turnItems.contains {
+                if case .assistantMessage(let item) = $0 { return item.runId == started && item.status == .completed }
+                return false
+            } ?? false
+        }
+        try await waitUntil(.seconds(20)) { projection()?.runs.first { $0.id == started }?.status == .completed }
+
+        // Stop holds the queue: E waits, nothing starts.
+        try await send("F", queue: false)
+        try await waitUntil(.seconds(20)) { active()?.status == .running }
+        try await send("E", queue: true)
+        try await waitUntil(.seconds(20)) { queue() == ["Message E"] }
+        let second = try XCTUnwrap(active()?.id)
+        _ = try await store.dispatch(T3Outgoing.interrupt(threadId: thread, runId: second, commandId: "stop"))
+        try await waitUntil(.seconds(20)) { active() == nil }
+        XCTAssertEqual(queue(), ["Message E"])
+        XCTAssertEqual(projection().map(T3Queue.queuedRuns)?.first?.queueHeld, true)
+
+        // A message no longer queued: refused, as T3 refuses it.
+        do {
+            _ = try await store.dispatch(T3Queue.edit(threadId: thread, runId: ids[0], text: "Too late", commandId: "late"))
+            XCTFail("editing a removed message should be refused")
+        } catch let error as T3RPCError {
+            XCTAssertFalse(error.isConnectionLoss, "\(error)")
+        }
+    }
+
     // Contract: the demo's transport takes every request and answers only the
     // demo computer, so a demo session cannot reach the network.
     func testDemoTransportNeverReachesTheNetwork() async throws {
@@ -7270,98 +6913,6 @@ private final class ComputerRepeatedTouch: UITouch {
     }
 }
 
-/// Observable contract: only confirmed host settings are selected, unavailable
-/// switches stay hidden, and an old request cannot update a replaced page.
-/// Owner: the settings controller used by the computer settings view.
-@MainActor final class ComputerUseSettingsTests: XCTestCase {
-    private func payload(enabled: Bool = true, driver: Bool = true, native: Bool = true, available: Bool = true) throws -> ComputerUseSettings {
-        try JSONDecoder().decode(ComputerUseSettings.self, from: JSONSerialization.data(withJSONObject: [
-            "computerUseAvailable": available, "cuaDriverEnabled": available && enabled, "cuaDriverInstalled": driver,
-            "cuaDriverStatus": !available ? "Computer use is off on this computer" : !enabled ? "Off" : driver ? "Using Cua Driver" : "Cua Driver isn't installed",
-            "codexUsesChatGPT": available && native
-        ]))
-    }
-
-    private func waitUntil(_ condition: () -> Bool) async throws {
-        for _ in 0..<10_000 {
-            if condition() { return }
-            await Task.yield()
-        }
-        XCTFail("The settings request did not reach its held state")
-        throw URLError(.timedOut)
-    }
-
-    func testToggleRoundTripKeepsConfirmedValueOnFailureAndRetries() async throws {
-        let state = ComputerUseSettingsModel(), initial = try payload()
-        await state.load { initial }
-        var resume: CheckedContinuation<ComputerUseSettings, Error>?
-        let save = Task { await state.save(false) { try await withCheckedThrowingContinuation { resume = $0 } } }
-        try await waitUntil { resume != nil }
-        XCTAssertEqual(state.saving, false)
-        XCTAssertEqual(state.settings?.cuaDriverEnabled, true)
-        await state.save(false) { XCTFail("A second save must wait"); return initial }
-        resume?.resume(throwing: PairingFailure.response(503))
-        await save.value
-        XCTAssertNil(state.saving)
-        XCTAssertNotNil(state.failure)
-        XCTAssertEqual(state.settings, initial)
-        let saved = try payload(enabled: false)
-        await state.save(false) { saved }
-        XCTAssertEqual(state.settings, saved)
-        XCTAssertNil(state.failure)
-        // A newly owned screen reads the saved host response rather than a phone default.
-        let reopened = ComputerUseSettingsModel()
-        await reopened.load { saved }
-        XCTAssertEqual(reopened.settings?.cuaDriverEnabled, false)
-        XCTAssertEqual(reopened.settings?.codexUsesChatGPT, true)
-        let on = try payload()
-        await reopened.save(true) { on }
-        XCTAssertEqual(reopened.settings?.cuaDriverEnabled, true)
-    }
-
-    func testLoadFailureCanRetryAndOldHostResponseCannotReplaceNewHost() async throws {
-        let state = ComputerUseSettingsModel(), initial = try payload()
-        await state.load { throw PairingFailure.response(503) }
-        XCTAssertFalse(state.loading)
-        XCTAssertNil(state.settings)
-        XCTAssertNotNil(state.failure)
-        var resume: CheckedContinuation<ComputerUseSettings, Error>?
-        let stale = Task { await state.load { try await withCheckedThrowingContinuation { resume = $0 } } }
-        try await waitUntil { resume != nil }
-        XCTAssertTrue(state.loading)
-        let replacement = try payload(native: false)
-        await state.load { replacement }
-        resume?.resume(returning: initial)
-        await stale.value
-        XCTAssertEqual(state.settings, replacement)
-        XCTAssertFalse(state.loading)
-        XCTAssertNil(state.failure)
-    }
-
-    func testPairingChangeIgnoresLateSaveAndCancellationIsNotFailure() async throws {
-        let state = ComputerUseSettingsModel(), initial = try payload()
-        await state.load { initial }
-        var resume: CheckedContinuation<ComputerUseSettings, Error>?
-        let stale = Task { await state.save(false) { try await withCheckedThrowingContinuation { resume = $0 } } }
-        try await waitUntil { resume != nil }
-        state.invalidate()
-        resume?.resume(returning: try payload(enabled: false))
-        await stale.value
-        XCTAssertEqual(state.settings, initial)
-        XCTAssertNil(state.saving)
-        await state.load { throw CancellationError() }
-        XCTAssertNil(state.failure)
-        XCTAssertFalse(state.loading)
-    }
-
-    func testToggleWriteUsesHostRequestShape() throws {
-        for enabled in [true, false] {
-            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: ComputerUseSettings.body(enabled)) as? [String: Bool])
-            XCTAssertEqual(json, ["cuaDriverEnabled": enabled])
-        }
-    }
-}
-
 /// Contract: dragging the Chats drawer redraws only the moving card. The sidebar
 /// and the conversation are built by the layout that places the card, so a drag
 /// frame must not ask them to update. Regression (B-046): the drag position lived
@@ -7460,113 +7011,6 @@ private final class ComputerRepeatedTouch: UITouch {
 
 }
 #endif // os(iOS)
-
-#if os(iOS)
-/// Observable contract: a list load that began before Run Now cannot replace
-/// the run Run Now showed, a retry after a lost response cannot start a second
-/// run, and "Last" counts manual runs.
-final class AutomationRunBoardTests: XCTestCase {
-    private func run(_ id: String, status: String, startedAt: String) throws -> AutomationRun {
-        try JSONDecoder().decode(AutomationRun.self, from: Data(#"{"id":"\#(id)","automationId":"brief","status":"\#(status)","startedAt":"\#(startedAt)","error":null}"#.utf8))
-    }
-
-    private func item(lastRunAt: String?) throws -> AutomationItem {
-        let last = lastRunAt.map { "\"\($0)\"" } ?? "null"
-        return try JSONDecoder().decode(AutomationItem.self, from: Data(#"{"id":"brief","revision":3,"name":"Morning brief","scopeType":"project_thread","scopeId":"thread","prompt":"Check progress","rrule":"FREQ=DAILY","timezone":"UTC","notificationPolicy":"all_runs","status":"active","nextRunAt":null,"lastRunAt":\#(last),"lastAttemptAt":null}"#.utf8))
-    }
-
-    func testLoadThatBeganBeforeRunNowCannotOverwriteItsRun() throws {
-        var board = AutomationRunBoard()
-        let loadStarted = board.revision
-        // Run Now starts and reports its run while the load is in flight.
-        board.changed()
-        board.record(try run("manual", status: "running", startedAt: "2026-10-20T12:00:00Z"))
-        // The load saw no runs (the automation had never run when it began).
-        XCTAssertFalse(board.applyLoad([:], startedAt: loadStarted))
-        XCTAssertEqual(board.latest["brief"]?.id, "manual")
-        // A load that begins after the run takes effect.
-        let fresh = try run("manual", status: "failed", startedAt: "2026-10-20T12:00:00Z")
-        XCTAssertTrue(board.applyLoad(["brief": fresh], startedAt: board.revision))
-        XCTAssertEqual(board.latest["brief"]?.status, "failed")
-    }
-
-    func testRunNowRetryAfterLostResponseReusesItsRequest() {
-        var board = AutomationRunBoard()
-        let first = board.runRequestID(for: "brief")
-        // The Mac started the run but the response never arrived.
-        board.settleRunRequest(for: "brief", failure: URLError(.timedOut))
-        XCTAssertEqual(board.runRequestID(for: "brief"), first)
-        board.settleRunRequest(for: "brief", failure: PairingFailure.response(502))
-        XCTAssertEqual(board.runRequestID(for: "brief"), first)
-        // The retry returned the run; the next tap is a new run.
-        board.settleRunRequest(for: "brief", failure: nil)
-        let second = board.runRequestID(for: "brief")
-        XCTAssertNotEqual(second, first)
-        // A refusal started nothing, so the next tap is a new run too.
-        board.settleRunRequest(for: "brief", failure: PairingFailure.hostMessage(409, "Needs an active paired owner device."))
-        XCTAssertNotEqual(board.runRequestID(for: "brief"), second)
-    }
-
-}
-
-/// Observable contract: the Automations list asks for each thread name and
-/// newest run once, several at a time within a bound, and a failure marks
-/// only what it was for as missing.
-final class AutomationListDetailsTests: XCTestCase {
-    private func item(_ id: String, thread: String, hasRuns: Bool) throws -> AutomationItem {
-        let attempt = hasRuns ? "\"2026-10-20T12:00:00Z\"" : "null"
-        return try JSONDecoder().decode(AutomationItem.self, from: Data(#"{"id":"\#(id)","name":"\#(id)","scopeType":"project_thread","scopeId":"\#(thread)","prompt":"p","rrule":"FREQ=DAILY","timezone":"UTC","notificationPolicy":"all_runs","status":"active","nextRunAt":null,"lastRunAt":null,"lastAttemptAt":\#(attempt)}"#.utf8))
-    }
-
-    private func run(_ automation: String) throws -> AutomationRun {
-        try JSONDecoder().decode(AutomationRun.self, from: Data(#"{"id":"run-\#(automation)","automationId":"\#(automation)","status":"completed","startedAt":"2026-10-20T12:00:00Z","error":null}"#.utf8))
-    }
-
-    private actor Gauge {
-        private(set) var running = 0, peak = 0
-        func enter() { running += 1; peak = max(peak, running) }
-        func leave() { running -= 1 }
-    }
-
-}
-
-/// Observable contract: the Mac's timestamps are read once when decoded, with
-/// or without fractional seconds, and a malformed one reads as unknown.
-final class AutomationDateTests: XCTestCase {
-    func testFractionalWholeAndMalformedTimes() throws {
-        let whole = try XCTUnwrap(AutomationDate.parse("2026-10-20T12:00:00Z"))
-        XCTAssertEqual(AutomationDate.parse("2026-10-20T12:00:00.000Z"), whole)
-        XCTAssertEqual(AutomationDate.parse("2026-10-20T12:00:00.250Z")?.timeIntervalSince(whole) ?? 0, 0.25, accuracy: 0.001)
-        XCTAssertNil(AutomationDate.parse("yesterday"))
-        XCTAssertNil(AutomationDate.parse(nil))
-        let run = try JSONDecoder().decode(AutomationRun.self, from: Data(#"{"id":"r","automationId":"a","status":"failed","startedAt":"soon","error":"No phone."}"#.utf8))
-        XCTAssertNil(run.startedDate)
-        XCTAssertNil(run.startedText)
-        XCTAssertEqual(run.startedAt, "soon")
-        let fractional = try JSONDecoder().decode(AutomationRun.self, from: Data(#"{"id":"r","automationId":"a","status":"completed","startedAt":"2026-10-20T12:00:00.000Z","error":null}"#.utf8))
-        XCTAssertEqual(fractional.startedDate, whole)
-        XCTAssertNotNil(fractional.startedText)
-    }
-}
-
-/// Observable contract: a schedule saved in another time zone is described
-/// by that zone's name and kept as it is; one in this device's zone is
-/// changed in place; only simple repeats are rebuilt by the editor.
-final class AutomationScheduleTests: XCTestCase {
-    private let locale = Locale(identifier: "en_US")
-    private let here = TimeZone(identifier: "America/New_York")!
-
-    func testSimpleRepeatsRoundTripAndOthersStayAsTheyAre() {
-        for rule in ["FREQ=DAILY;BYHOUR=9;BYMINUTE=0", "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=7;BYMINUTE=30",
-                     "FREQ=WEEKLY;BYDAY=SU;BYHOUR=23;BYMINUTE=59"] {
-            XCTAssertEqual(AutomationSchedule(rrule: rule)?.rrule, rule)
-        }
-        XCTAssertNil(AutomationSchedule(rrule: "FREQ=MONTHLY;BYMONTHDAY=1;BYHOUR=9;BYMINUTE=0"))
-        XCTAssertNil(AutomationSchedule(rrule: "FREQ=DAILY;BYHOUR=24;BYMINUTE=0"))
-    }
-
-}
-#endif
 
 /// Each way a computer is lost gets its own words; Disconnect asks the
 /// computer to drop this device. Synthetic transports only: no real host.
@@ -7749,25 +7193,43 @@ final class AutomationScheduleTests: XCTestCase {
         try JSONDecoder().decode(Credential.self, from: Data(#"{"sessionToken":"first","deviceId":"phone","csrfToken":"csrf","hostInstallationId":"\#(host)"}"#.utf8))
     }
 
-    nonisolated(unsafe) fileprivate static let catalog: [String: Any] = [
-        "projects": [["id": "p1", "name": "Wonder", "isIncluded": true, "isPinned": false, "rootsRevision": 3, "lastFamily": "codex",
-                      "folders": [["id": "f1", "path": "/Users/fixture/Wonder", "name": "Wonder", "isPrimary": true, "isAvailable": true]],
-                      "createdAt": "2026-01-01T00:00:00Z"]],
-        "families": [[String: Any]](), "pinned": [[String: Any]](),
-    ]
-    nonisolated(unsafe) fileprivate static let page: [String: Any] = [
-        "threads": [["reference": "wonder:t1", "conversationId": "c-1", "title": "Share sheet", "family": "codex",
-                     "updatedAt": 1_760_000_000, "isPinned": false, "hasUnread": false, "isWorking": false]],
-        "nextCursor": NSNull(), "partial": [[String: Any]](),
-    ]
+    /// The fixture chat the sends go to (`T3FixtureRecipe` `chats`), as the sheet lists it.
+    private static let chat = T3FixtureRecipe.IDs.finishedChats[0]
+    private static let target = "thread:claude:" + chat
 
-    private func model(_ saved: SavedConnection, api: PairingAPI, sign: SealedRPC.Sign? = nil) throws -> ShareModel {
-        let data = try JSONEncoder().encode(SavedConnections(legacy: saved))
-        return ShareModel(api: api, sign: sign, journal: ShareJournal(directory: journal), readConnections: { data }, finish: { _ in })
+    /// A computer's T3 for the sheet: the scripted T3 server and computer
+    /// (`T3ComposerRecipe` checks each upload whole). `losing` drops the
+    /// connection right after a `message.dispatch` went out, so T3 took the
+    /// message and its answer was lost. `opened` hears each connection the
+    /// sheet opened T3 on.
+    private final class ScriptedComputer: @unchecked Sendable {
+        let server = T3ScriptedServer(recipe: T3FixtureRecipe(names: "projects,chats")!)
+        let pipe = LosingPipe(T3ScriptedPipe())
+        private let lock = NSLock()
+        private var connections: [SavedConnection] = []
+        init() { let server = server, base = pipe.base; Task { await server.serve(base) } }
+        var opened: [SavedConnection] { lock.withLock { connections } }
+        var open: ShareT3Link.Open {
+            { [self] connection in
+                lock.withLock { connections.append(connection) }
+                return ShareT3Link(rpc: T3RPC(pipe: pipe), upload: { path, chunk, offset, total, sha256, contentType in
+                    T3ComposerRecipe.uploadAnswer(path: path, chunk: chunk, offset: offset, total: total, sha256: sha256, contentType: contentType)
+                })
+            }
+        }
+        func dispatched() async -> [T3CommandMessageDispatch] { await server.dispatched }
     }
 
+    private func model(_ saved: SavedConnection, api: PairingAPI, sign: SealedRPC.Sign? = nil,
+                       computer: ScriptedComputer? = nil) throws -> ShareModel {
+        let data = try JSONEncoder().encode(SavedConnections(legacy: saved))
+        return ShareModel(api: api, sign: sign, journal: ShareJournal(directory: journal), readConnections: { data },
+                          openT3: computer?.open, finish: { _ in })
+    }
+
+    /// Waits up to 10 s.
     private func wait(_ condition: () -> Bool) async throws {
-        for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<1000 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(condition(), "timed out")
     }
 
@@ -7782,10 +7244,11 @@ final class AutomationScheduleTests: XCTestCase {
         return provider
     }
 
+    // The sheet opens T3 on the sealed connection (ShareT3Link.sealed); this
+    // stand-in computer predates T3's socket, so the sheet says to update it.
     func testARelayOnlyComputerIsReachedThroughTheSealedConnectionAndNeverInPlaintext() async throws {
         let relay = ConnectionRoute(kind: .relay, origin: "https://r-abcdefghijklmnopqrstuvwxyz.getcupola.app")
-        let computer = RelayStandIn(origin: relay.origin, serves: { $0.hasPrefix("/api/v1/projects") }, refused: [])
-        computer.bodies = ["/api/v1/projects": Self.catalog, "/api/v1/projects/p1/threads": Self.page]
+        let computer = RelayStandIn(origin: relay.origin, serves: { _ in false }, refused: [])
         let saved = try SavedConnection(routes: [relay], credential: credential(host: "relay-check-studio"), hostName: "Studio", hostKeyPin: computer.pin)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [ShareTransportURLProtocol.self]
@@ -7794,9 +7257,9 @@ final class AutomationScheduleTests: XCTestCase {
         let share = try model(saved, api: api, sign: { @Sendable data in try key.signature(for: data).rawRepresentation.base64URL })
         share.start(providers: [])
         try await wait { !share.threads.isEmpty || share.destinationError != nil }
-        XCTAssertNil(share.destinationError)
-        XCTAssertEqual(share.threads.map(\.title), ["Share sheet"])
-        XCTAssertTrue(computer.requested.contains("/api/v1/projects"), "\(computer.requested)")
+        XCTAssertEqual(share.destinationError, "Studio needs a newer Cupola to receive shares. Update Cupola on Studio, then try again.",
+                       "a computer that doesn't advertise T3's socket is an older one")
+        XCTAssertTrue(share.threads.isEmpty)
         XCTAssertEqual(computer.sessions, ["first"], "the session went inside the sealed connection")
         XCTAssertTrue(ShareTransportURLProtocol.requests.isEmpty, "nothing was sent to the relay in plaintext")
 
@@ -7838,43 +7301,51 @@ final class AutomationScheduleTests: XCTestCase {
     func testALostReceiptIsFinishedAfterARestartWithTheSameMessageAndUploads() async throws {
         let saved = try SavedConnection(routes: [ConnectionRoute(kind: .tailscale, origin: "https://studio.tail1234.ts.net")],
                                         credential: credential(host: "studio"), hostName: "Studio")
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [ShareTransportURLProtocol.self]
-        ShareTransportURLProtocol.reset(dropMessages: true)
+        let computer = ScriptedComputer()
+        let uploadsBefore = T3ComposerRecipe.uploaded.count
+        computer.pipe.losing = true
 
-        let first = try model(saved, api: PairingAPI(configuration: configuration))
+        let first = try model(saved, api: PairingAPI(), computer: computer)
         first.start(providers: [png()])
         try await wait { !first.loadingItems && !first.threads.isEmpty }
         XCTAssertEqual(first.files.count, 1)
-        first.choose(.existing("thread:wonder:t1"))
+        first.choose(.existing(Self.target))
         first.note = "Look at this"
         await first.send()
         XCTAssertNotNil(first.sendError, "the message's answer was lost")
-        let lost = try XCTUnwrap(ShareTransportURLProtocol.messages.first)
-        XCTAssertEqual(ShareTransportURLProtocol.uploads, 1)
+        var dispatched = await computer.dispatched()
+        for _ in 0..<1000 where dispatched.isEmpty { try await Task.sleep(for: .milliseconds(10)); dispatched = await computer.dispatched() }
+        let lost = try XCTUnwrap(dispatched.first, "T3 took the message before the answer was lost")
+        XCTAssertEqual(lost.threadId, Self.chat)
+        XCTAssertEqual(lost.attachments.count, 1)
+        XCTAssertEqual(T3ComposerRecipe.uploaded.count - uploadsBefore, 1)
+        XCTAssertEqual(T3ComposerRecipe.uploaded.last?.mime, "image/png", "the photo went byte for byte with its type")
 
         // The sheet restarts: the share comes back as a recovery item, not a new send.
-        ShareTransportURLProtocol.dropMessages = false
-        let second = try model(saved, api: PairingAPI(configuration: configuration))
+        computer.pipe.losing = false
+        let second = try model(saved, api: PairingAPI(), computer: computer)
         second.start(providers: [])
         try await wait { !second.loadingItems && !second.threads.isEmpty }
         let recovery = try XCTUnwrap(second.recovery)
-        XCTAssertEqual(recovery.id, lost.clientMessageId)
+        XCTAssertEqual(T3Outgoing.messageId(clientMessageId: recovery.id), lost.messageId)
         await second.finishRecovery()
         XCTAssertNil(second.recoveryError)
         XCTAssertNil(second.recovery)
-        XCTAssertEqual(ShareTransportURLProtocol.messages.map(\.clientMessageId), [lost.clientMessageId, lost.clientMessageId])
-        XCTAssertEqual(ShareTransportURLProtocol.messages.last?.attachmentIds, lost.attachmentIds)
-        XCTAssertEqual(ShareTransportURLProtocol.uploads, 1, "the verified upload was reused")
-        XCTAssertTrue(ShareJournal(directory: journal).load().isEmpty, "retired after the confirmed receipt")
+        dispatched = await computer.dispatched()
+        XCTAssertEqual(dispatched.map(\.commandId), [lost.commandId, lost.commandId], "the same command, which T3 answers once")
+        XCTAssertEqual(dispatched.last?.attachments, lost.attachments)
+        XCTAssertEqual(T3ComposerRecipe.uploaded.count - uploadsBefore, 1, "the verified upload was reused")
+        XCTAssertTrue(ShareJournal(directory: journal).load().isEmpty, "retired after T3 took it")
 
         // Sharing the same words again on purpose is a new message.
-        second.choose(.existing("thread:wonder:t1"))
+        second.choose(.existing(Self.target))
         second.note = "Look at this"
         await second.send()
         XCTAssertNil(second.sendError)
-        XCTAssertEqual(ShareTransportURLProtocol.messages.count, 3)
-        XCTAssertNotEqual(ShareTransportURLProtocol.messages.last?.clientMessageId, lost.clientMessageId)
+        dispatched = await computer.dispatched()
+        XCTAssertEqual(dispatched.count, 3)
+        XCTAssertNotEqual(dispatched.last?.messageId, lost.messageId)
+        first.cancel(); second.cancel()
     }
 
     // D-01: the computer ends every session an hour after it starts and only
@@ -7889,60 +7360,66 @@ final class AutomationScheduleTests: XCTestCase {
         configuration.protocolClasses = [ShareTransportURLProtocol.self]
         ShareTransportURLProtocol.reset()
         let key = P256.Signing.PrivateKey()
+        let computer = ScriptedComputer()
         let share = try model(saved, api: PairingAPI(configuration: configuration),
-                              sign: { @Sendable data in try key.signature(for: data).rawRepresentation.base64URL })
+                              sign: { @Sendable data in try key.signature(for: data).rawRepresentation.base64URL }, computer: computer)
         share.start(providers: [])
         try await wait { !share.threads.isEmpty || share.destinationError != nil }
         XCTAssertNil(share.destinationError)
-        XCTAssertEqual(share.threads.map(\.title), ["Share sheet"])
         let paths = ShareTransportURLProtocol.requests.compactMap { $0.url?.path }
-        XCTAssertEqual(paths.prefix(2), ["/api/v1/pairing/session/refresh-challenge", "/api/v1/pairing/session"])
-        let projects = try XCTUnwrap(ShareTransportURLProtocol.requests.first { $0.url?.path == "/api/v1/projects" })
-        XCTAssertEqual(projects.value(forHTTPHeaderField: "Cookie"), "__Host-wonder_session=renewed", "the renewed session was used")
-        share.choose(.existing("thread:wonder:t1"))
+        XCTAssertEqual(paths, ["/api/v1/pairing/session/refresh-challenge", "/api/v1/pairing/session"])
+        XCTAssertEqual(computer.opened.map(\.credential.sessionToken), ["renewed"], "T3 was opened with the renewed session")
+        share.choose(.existing(Self.target))
         share.note = "After an hour"
         await share.send()
         XCTAssertNil(share.sendError)
-        XCTAssertEqual(ShareTransportURLProtocol.messages.count, 1)
+        let dispatched = await computer.dispatched()
+        XCTAssertEqual(dispatched.map(\.text), ["After an hour"])
         share.cancel()
     }
 
 }
 
-/// The computer for the share sheet's ordinary routes. It records every
-/// request; `dropMessages` loses the message's answer after the computer took it.
+/// A T3 pipe whose connection drops right after a `message.dispatch` frame
+/// went out while `losing` is on: T3 has the command, its answer is lost.
+private final class LosingPipe: T3Pipe, @unchecked Sendable {
+    let base: T3ScriptedPipe
+    private let lock = NSLock()
+    private var lose = false
+    init(_ base: T3ScriptedPipe) { self.base = base }
+    var losing: Bool {
+        get { lock.withLock { lose } }
+        set { lock.withLock { lose = newValue } }
+    }
+    func connect() async throws -> any T3PipeConnection { Connection(base: try await base.connect(), pipe: self) }
+
+    final class Connection: T3PipeConnection, @unchecked Sendable {
+        let base: any T3PipeConnection
+        let pipe: LosingPipe
+        init(base: any T3PipeConnection, pipe: LosingPipe) { self.base = base; self.pipe = pipe }
+        var frames: AsyncThrowingStream<String, Error> { base.frames }
+        var refusals: AsyncStream<T3SocketRefusal>? { base.refusals }
+        func send(_ frame: String) {
+            base.send(frame)
+            if pipe.losing, frame.contains(#""type":"message.dispatch""#) { (base as? T3ScriptedConnection)?.drop() }
+        }
+        func close() { base.close() }
+    }
+}
+
+/// The computer's pairing routes the sheet renews a session through. It records every request.
 private final class ShareTransportURLProtocol: URLProtocol, @unchecked Sendable {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var recorded: [URLRequest] = []
-    nonisolated(unsafe) private static var sent: [SendRequest] = []
-    nonisolated(unsafe) private static var uploaded = 0
-    nonisolated(unsafe) private static var dropping = false
-    static func reset(dropMessages: Bool = false) {
-        lock.withLock { recorded = []; sent = []; uploaded = 0; dropping = dropMessages }
-    }
+    static func reset() { lock.withLock { recorded = [] } }
     static var requests: [URLRequest] { lock.withLock { recorded } }
-    static var messages: [SendRequest] { lock.withLock { sent } }
-    static var uploads: Int { lock.withLock { uploaded } }
-    static var dropMessages: Bool {
-        get { lock.withLock { dropping } }
-        set { lock.withLock { dropping = newValue } }
-    }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
     override func startLoading() {
-        var body = request.httpBody
-        if body == nil, let stream = request.httpBodyStream {
-            stream.open(); defer { stream.close() }
-            var data = Data(), buffer = [UInt8](repeating: 0, count: 65536)
-            while stream.hasBytesAvailable { let count = stream.read(&buffer, maxLength: buffer.count); if count <= 0 { break }; data.append(buffer, count: count) }
-            body = data
-        }
         Self.lock.withLock { Self.recorded.append(request) }
-        let path = request.url?.path ?? ""
-        let fields = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-        switch path {
+        switch request.url?.path ?? "" {
         case "/api/v1/pairing/session/refresh-challenge":
             let now = UInt64(Date().timeIntervalSince1970 * 1000)
             finish(["challengeId": "ch-1", "deviceId": "phone", "nonce": "n", "origin": "https://studio.tail1234.ts.net", "hostInstallationId": "studio",
@@ -7950,19 +7427,6 @@ private final class ShareTransportURLProtocol: URLProtocol, @unchecked Sendable 
         case "/api/v1/pairing/session":
             finish(["sessionToken": "renewed", "deviceId": "phone", "csrfToken": "csrf2", "hostInstallationId": "studio",
                     "expiresAtMs": UInt64(Date().timeIntervalSince1970 * 1000) + 3_600_000])
-        case "/api/v1/projects": finish(ShareTransportTests.catalog)
-        case "/api/v1/projects/p1/threads": finish(ShareTransportTests.page)
-        case "/api/v1/conversations/c-1/files":
-            let attempt: Int = Self.lock.withLock { Self.uploaded += 1; return Self.uploaded }
-            let data = Data(base64Encoded: fields["contentBase64"] as? String ?? "") ?? Data()
-            finish(["id": "file-\(attempt)", "name": fields["name"] ?? "", "mimeType": fields["mimeType"] ?? "", "byteSize": data.count,
-                    "sha256": ConversationFile.digest(data), "state": "available", "updatedAt": "now"])
-        case "/api/v1/conversations/c-1/messages":
-            guard let body, let message = try? JSONDecoder().decode(SendRequest.self, from: body) else { finish([:], status: 400); return }
-            let drop: Bool = Self.lock.withLock { Self.sent.append(message); return Self.dropping }
-            if drop { client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost)); return }
-            finish(["clientMessageId": message.clientMessageId, "wonderMessageId": "m-\(message.clientMessageId)",
-                    "bodySha256": ConversationFile.digest(Data(message.body.utf8)), "conversationId": "c-1", "deliveryState": "accepted"])
         default: finish([:], status: 404)
         }
     }
@@ -8277,145 +7741,6 @@ extension WonderDiagnosticsTests {
         }
     }
 
-    @MainActor func testRefreshCoordinatorJoinedNativeImportRecordsRevisionOnlyAfterSuccessfulCanonicalGET() async throws {
-        for outcome in ["completed", "importFailed", "getFailed", "getFailedAfterOlderRead"] {
-            MessageRecoveryURLProtocol.reset()
-            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-            let (model, chat) = try recoveryProject(root: root, hostID: "refresh-scope-" + UUID().uuidString)
-            defer { model.setForeground(false); model.projects.forgetCache(); MessageRecoveryURLProtocol.releaseHeld(); try? FileManager.default.removeItem(at: root) }
-            let history = "/api/v1/conversations/\(chat.id)", importPath = history + "/history/refresh", activityPath = history + "/history/activity"
-            let detailPath = "/api/v1/project-conversations/\(chat.id)"
-            let detail = try JSONEncoder().encode(try XCTUnwrap(model.projects.details[chat.id]))
-            let snapshot = try JSONEncoder().encode(try XCTUnwrap(model.snapshots[chat.id]))
-            let activity = Data(#"{"latestTurnId":"settled-turn","latestTurnStatus":"completed","runningElsewhere":false,"latestTurnItems":0,"historyRevision":"10:1"}"#.utf8)
-            _ = await model.nativeActivityChanged(chat) // Consume recoveryProject's initial activity reply.
-            var older: Task<Void, Never>?
-            if outcome == "getFailedAfterOlderRead" {
-                MessageRecoveryURLProtocol.enqueue(path: history, body: snapshot)
-                MessageRecoveryURLProtocol.hold(path: history, method: "GET")
-                older = Task { await model.refreshConversation(chat) }
-                try await waitForRecoveryRequests(path: history)
-            }
-            MessageRecoveryURLProtocol.enqueue(path: detailPath, body: detail)
-            MessageRecoveryURLProtocol.enqueue(path: importPath, method: "POST",
-                body: Data((outcome == "importFailed" ? #"{"state":"failed"}"# : #"{"state":"completed"}"#).utf8))
-            if outcome != "importFailed" {
-                MessageRecoveryURLProtocol.enqueue(path: history, status: outcome.hasPrefix("getFailed") ? 503 : 200, body: snapshot)
-            }
-            MessageRecoveryURLProtocol.hold(path: importPath, method: "POST")
-            // An event started this import without an opening revision.
-            let eventRead = Task { await model.reloadNativeHistory(chat) }
-            try await waitForRecoveryRequests(path: importPath)
-            MessageRecoveryURLProtocol.enqueue(path: activityPath, body: activity)
-            let opening = Task { await model.reloadNativeHistoryIfBehind(chat) }
-            try await waitUntil { MessageRecoveryURLProtocol.bodies(path: activityPath, includingEmpty: true).count == 2 }
-            try await Task.sleep(for: .milliseconds(100))
-            XCTAssertEqual(MessageRecoveryURLProtocol.bodies(path: importPath).count, 1)
-            if older != nil {
-                // Complete the import first. Its canonical GET must wait for
-                // the older GET, whose success cannot hide the fresh GET's failure.
-                MessageRecoveryURLProtocol.releaseNewestHeld()
-                try await Task.sleep(for: .milliseconds(100))
-            }
-            MessageRecoveryURLProtocol.releaseHeld()
-            await older?.value
-            await eventRead.value; await opening.value
-            XCTAssertEqual(MessageRecoveryURLProtocol.bodies(path: importPath).count, 1, "The opening joined the event's import")
-            XCTAssertEqual(MessageRecoveryURLProtocol.bodies(path: history, includingEmpty: true).count,
-                outcome == "importFailed" ? 0 : older == nil ? 1 : 2)
-            // Reopen at that same revision. Failed imports/GETs must retry;
-            // a completed joined read must not import again.
-            MessageRecoveryURLProtocol.enqueue(path: activityPath, body: activity)
-            MessageRecoveryURLProtocol.enqueue(path: detailPath, body: detail)
-            MessageRecoveryURLProtocol.enqueue(path: importPath, method: "POST", body: Data(#"{"state":"completed"}"#.utf8))
-            MessageRecoveryURLProtocol.enqueue(path: history, body: snapshot)
-            await model.reloadNativeHistoryIfBehind(chat)
-            XCTAssertEqual(MessageRecoveryURLProtocol.bodies(path: importPath).count, outcome == "completed" ? 1 : 2, outcome)
-        }
-    }
 
-    @MainActor func testRefreshCoordinatorNativeImportKeepsCanonicalGETAndSuppressesImportInvalidationReads() async throws {
-        MessageRecoveryURLProtocol.reset()
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let (model, chat) = try recoveryProject(root: root, hostID: "refresh-scope-" + UUID().uuidString)
-        defer { model.setForeground(false); model.projects.forgetCache(); MessageRecoveryURLProtocol.releaseHeld(); try? FileManager.default.removeItem(at: root) }
-        model.presentConversation(chat)
-        try model.diagnosticConsumeRefreshEvents([], startingAt: try XCTUnwrap(model.snapshots[chat.id]))
-        let detail = try XCTUnwrap(model.projects.details[chat.id])
-        let history = "/api/v1/conversations/\(chat.id)", importPath = "/api/v1/conversations/\(chat.id)/history/refresh"
-        MessageRecoveryURLProtocol.enqueue(path: "/api/v1/project-conversations/\(chat.id)", body: try JSONEncoder().encode(detail))
-        MessageRecoveryURLProtocol.enqueue(path: importPath, method: "POST", body: Data(#"{"state":"completed"}"#.utf8))
-        MessageRecoveryURLProtocol.hold(path: importPath, method: "POST")
-        let imported = Data(#"{"conversationId":"recovery-chat","hostEpoch":"epoch","lastSequence":20,"messages":[],"assistantMessages":[],"thread":{"hydrated":true,"turns":[{"id":"imported","status":"completed","items":[{"id":"reply","type":"agentMessage","state":"completed","text":"Imported reply","createdAt":"2026-10-27T12:00:00Z"}]}]}}"#.utf8)
-        MessageRecoveryURLProtocol.enqueue(path: history, body: imported)
-        MessageRecoveryURLProtocol.enqueue(path: "/api/v1/project-conversations/\(chat.id)", body: try JSONEncoder().encode(detail))
-        MessageRecoveryURLProtocol.enqueue(path: importPath, method: "POST", body: Data(#"{"state":"completed"}"#.utf8))
-        MessageRecoveryURLProtocol.enqueue(path: history, body: imported)
-        model.requestNativeHistoryRefresh(chat)
-        try await waitForRecoveryRequests(path: importPath)
-        let firstImport = ContinuousClock.now
-        for _ in 0..<20 { model.requestNativeHistoryRefresh(chat) }
-        let invalidation = EventBody(type: "activity", category: "thread_item_upsert", state: "updated",
-            detail: #"{"turnId":"imported","itemId":"reply","state":"completed","historyRefresh":true,"lifecycleAuthority":2,"itemType":"agentMessage","item":{"id":"reply","type":"agentMessage"}}"#)
-        try model.diagnosticConsumeRefreshEvents((UInt64(2)...10).map { refreshScopeEvent($0, chat: chat.id, body: invalidation) })
-        try await Task.sleep(for: .milliseconds(400))
-        XCTAssertTrue(MessageRecoveryURLProtocol.bodies(path: history, includingEmpty: true).isEmpty,
-                      "Import-generated invalidations must wait for the import's canonical GET")
-        MessageRecoveryURLProtocol.releaseHeld()
-        try await waitUntil { model.snapshots[chat.id]?.thread.turns?.last?.id == "imported" && !model.nativeHistoryRefreshing.contains(chat.id) }
-        XCTAssertEqual(MessageRecoveryURLProtocol.bodies(path: importPath).count, 1)
-        XCTAssertEqual(MessageRecoveryURLProtocol.bodies(path: history, includingEmpty: true).count, 1)
-        XCTAssertEqual(model.snapshots[chat.id]?.rows(author: "Claude").last?.text, "Imported reply")
-        // Replay catches up to the GET, without initiating another download.
-        try model.diagnosticConsumeRefreshEvents((UInt64(11)...20).map { refreshScopeEvent($0, chat: chat.id, body: invalidation) })
-        try await Task.sleep(for: .milliseconds(350))
-        XCTAssertFalse(model.cachedConversationIds.contains(chat.id))
-        XCTAssertEqual(MessageRecoveryURLProtocol.bodies(path: history, includingEmpty: true).count, 1)
-        try await waitUntil { MessageRecoveryURLProtocol.bodies(path: importPath).count == 2 }
-        XCTAssertGreaterThanOrEqual(ContinuousClock.now - firstImport, .seconds(2), "Wakes during import retain one spaced trailing import")
-        try await waitUntil { MessageRecoveryURLProtocol.bodies(path: history, includingEmpty: true).count == 2 && !model.nativeHistoryRefreshing.contains(chat.id) }
-        try await Task.sleep(for: .milliseconds(350))
-        XCTAssertEqual(MessageRecoveryURLProtocol.bodies(path: importPath).count, 2)
-        XCTAssertEqual(MessageRecoveryURLProtocol.bodies(path: history, includingEmpty: true).count, 2)
-    }
-}
-
-/// The rewind fixture stands in for the Mac the way the real one behaves: the
-/// rewind is committed before its answer, a repeat finds the message gone, and
-/// every request is counted so a scenario's "once" is checkable.
-final class DiagnosticRewindStateTests: XCTestCase {
-    private func post(_ state: DiagnosticRewindState, turn: String, restoreFiles: Bool = false) throws -> DiagnosticRewindState.Reply {
-        let body = try JSONSerialization.data(withJSONObject: ["turnId": turn, "restoreFiles": restoreFiles])
-        return try XCTUnwrap(state.respond(method: "POST", path: "/api/v1/conversations/chat/rewind", body: body, conversation: "chat"))
-    }
-
-    func testTheRewindCommitsOnceAndARepeatFindsTheMessageGone() throws {
-        let state = DiagnosticRewindState()
-        let snapshot: [String: Any] = ["historyRevision": 0, "messages": [
-            ["codexTurnId": "turn-1", "createdAt": "1"], ["codexTurnId": "turn-2", "createdAt": "2"]], "assistantMessages": []]
-        XCTAssertEqual((state.trim(snapshot)["messages"] as? [[String: Any]])?.count, 2, "nothing is cut before the request")
-        let first = try post(state, turn: "turn-2")
-        XCTAssertEqual(first.status, 200)
-        let trimmed = state.trim(snapshot)
-        XCTAssertEqual((trimmed["messages"] as? [[String: Any]])?.count, 1)
-        XCTAssertEqual(trimmed["historyRevision"] as? Int, 1)
-        let repeated = try post(state, turn: "turn-2")
-        XCTAssertEqual(repeated.status, 409)
-        XCTAssertEqual(String(decoding: repeated.body, as: UTF8.self), DiagnosticSubagentFixture.rewindGone)
-        XCTAssertEqual(state.counts.rewinds, 2)
-    }
-
-    func testFileRestoreReadsAreCountedAndAFileRewindReportsItsFiles() throws {
-        let state = DiagnosticRewindState()
-        for _ in 0..<2 {
-            let reply = try XCTUnwrap(state.respond(method: "GET", path: "/api/v1/settings/file-restore", body: nil, conversation: "chat"))
-            XCTAssertEqual(reply.status, 200)
-        }
-        XCTAssertEqual(state.counts.backupReads, 2)
-        let result = try post(state, turn: "turn-1", restoreFiles: true)
-        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: result.body) as? [String: Any])
-        XCTAssertEqual(object["filesRestored"] as? Bool, true)
-        XCTAssertEqual(object["filesChanged"] as? Int, 2)
-    }
 }
 #endif

@@ -1,0 +1,58 @@
+# On a computer that serves T3, the composer's + menu offers Camera, Add sketch, Add media and Attach file; Camera opens the camera sheet (a simulator has no camera, so it says so and Dismiss closes it) Add media opens the system photo picker and Attach file the system file picker, and closing each returns to the composer with the draft kept; scripted T3 server only, no model
+# The camera permission is answered ahead: the system's prompt is not this scenario's subject.
+privacy grant camera
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats,running-turn
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-thread:claude:thread:fixture:chat-1 --timeout 20
+tap --id project-thread:claude:thread:fixture:chat-1
+wait --id message-draft --timeout 15
+wait --contains "Settings now group appearance and notifications." --timeout 15
+tap --id message-draft --type TextArea
+type "Keep this draft"
+tap --id composer-actions
+wait --label "Camera" --timeout 5
+wait --id composer-add-sketch --timeout 5
+wait --label "Add media" --timeout 5
+wait --label "Attach file" --timeout 5
+shot t3-attach-menu
+tap --label "Camera"
+wait --id camera-sheet --timeout 10
+wait --id camera-permission-state --timeout 15
+shot t3-attach-camera
+tap --id camera-error-dismiss
+wait --id camera-sheet --gone --timeout 10
+tap --id composer-actions
+wait --label "Add media" --timeout 5
+tap --label "Add media"
+# The photo picker is the system's and runs outside the app, where AXe reads it only sometimes:
+# the app's own state says the sheet is up, and the driver closes it.
+driver on
+assert --path sheets --equals '["photos"]' --timeout 15
+driver off
+shot t3-attach-media-picker
+driver on
+dismiss
+assert --path sheets --equals '[]' --timeout 10
+driver off
+wait --id message-draft --timeout 10
+tap --id composer-actions
+wait --label "Attach file" --timeout 5
+tap --label "Attach file"
+driver on
+assert --path sheets --equals '["files"]' --timeout 15
+driver off
+shot t3-attach-file-picker
+driver on
+dismiss
+assert --path sheets --equals '[]' --timeout 10
+driver off
+wait --id message-draft --timeout 10
+driver on
+assert --path composer.text --equals '"Keep this draft"' --timeout 10
+assert --path composer.attachmentCount --equals 0
+assert --path t3wire.chatRouteRequests --equals '[]'
+driver off
+shot t3-attach-menu-closed

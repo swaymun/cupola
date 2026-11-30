@@ -1,0 +1,22 @@
+# Settings > computer on a T3-era Cupola (2.0.6) whose release feed still ends at
+# the Rust host's 1.0.259, and which has no provider list (the fork serves none):
+# the page shows the computer's own version as up to date. It offers no update,
+# names no older release and shows no "brew upgrade" command, even though the
+# fixture computer wrongly says an update is available (the app compares the two
+# versions itself). Before FIX-UPDATE-VERSION the app asked only the provider
+# list, read "not found" as an older Cupola and told the owner to update it.
+# Host response fixture only: nothing is installed and nothing is sent.
+launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture host-no-providers --fixture host-current
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id sidebar-settings --timeout 10
+tap --id sidebar-settings
+wait --id settings-computer:diagnostic-host --timeout 10
+tap --id settings-computer:diagnostic-host
+wait --id connection-rename --timeout 10
+wait --id host-versions --contains "Cupola 2.0.6 · Up to date" --timeout 15
+wait --id host-update-note --gone --timeout 2
+wait --contains "brew upgrade" --never 1
+wait --contains "1.0.259" --never 1
+shot host-current
+# devices: iphone ipad duo

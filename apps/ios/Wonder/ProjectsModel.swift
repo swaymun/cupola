@@ -19,13 +19,6 @@ import WonderPairing
     @Published private(set) var savingWorktrees = false
     @Published private(set) var worktreesFailure: String?
     private var worktreesRevision = 0
-    /// Advanced by each auto-archive save, so a read begun before it cannot
-    /// replace the saved rule.
-    private var autoArchiveRevision = 0
-    /// The computer's auto-archive rule; nil until it answers or on hosts without it.
-    @Published private(set) var autoArchive: AutoArchiveRule?
-    @Published private(set) var savingAutoArchive = false
-    @Published private(set) var autoArchiveFailure: String?
     /// Whether the computer continues work by itself; nil until it answers or
     /// on hosts without it.
     @Published private(set) var continuation: ContinuationSettings?
@@ -36,7 +29,7 @@ import WonderPairing
     @Published private(set) var cancellingResume: Set<String> = []
     @Published private(set) var resumeFailures: [String: String] = [:]
     @Published private(set) var families: [ProjectFamilyAvailability] = []
-    @Published private(set) var threads: [String: ProjectThreadsState] = [:] { didSet { noteMacPermissionWaits(); observeOrderMembership(); model?.armWorkWatchdog() } }
+    @Published private(set) var threads: [String: ProjectThreadsState] = [:] { didSet { noteMacPermissionWaits(); observeOrderMembership() } }
     @Published private(set) var details: [String: ProjectConversationDetail] = [:]
     /// This Mac's chat detail per provider. The Mac owns it; this is its last
     /// answer, kept in the offline cache so a saved conversation still shows it.
@@ -52,9 +45,8 @@ import WonderPairing
     @Published private(set) var supportsProjectDelete = false
     /// The Mac archives Claude Code threads in Wonder and lists archived threads.
     @Published private(set) var supportsArchiveList = false
-    @Published private(set) var supportsArchiveBatch = false
     /// Pinned threads across this Mac's included projects.
-    @Published private(set) var pinned: [PinnedProjectThread] = [] { didSet { noteMacPermissionWaits(); observeOrderMembership(); model?.armWorkWatchdog() } }
+    @Published private(set) var pinned: [PinnedProjectThread] = [] { didSet { noteMacPermissionWaits(); observeOrderMembership() } }
     /// Conversations last listed as waiting on a macOS dialog.
     private var macPermissionWaits: Set<String> = []
     /// Conversations the Mac reported gone while a saved copy was still open.
@@ -75,9 +67,18 @@ import WonderPairing
     @Published private(set) var manuallyUnread: Set<String> = []
     /// Library working-status refresh only; each Project owns its thread-page failures.
     @Published private(set) var partial: [ProjectPartialFailure] = []
+    /// Settled chats T3 counted but has not sent yet; the Settled shelf reads them a page at a time.
+    @Published private(set) var olderSettled = SidebarOlderSettled()
     @Published var failure: String?
     /// Model catalog for project composer settings, per connection scope.
     @Published var options: AgentOptions?
+    /// On a computer that serves T3: the agents it offers for a new chat,
+    /// from T3's server config. Nil until read (and on other computers).
+    @Published private(set) var t3Providers: T3ProviderCatalog?
+    /// T3's providers couldn't be read and none were read before.
+    @Published private(set) var t3ProvidersUnreadable = false
+    /// The agents of T3's chats, kept so a provider list read later merges with them.
+    private var t3ChatFamilies: [AgentFamily] = []
     var widgetSnapshotChanged: (() -> Void)?
     var owner: ConnectionModel? { model }
     /// A replaced pairing cannot render the previous connection’s catalog.
@@ -93,13 +94,8 @@ import WonderPairing
     private var stillReadingAnswers: [String: Int] = [:]
     /// The automatic re-read after a still-reading answer, per Project.
     private var continuations: [String: Task<Void, Never>] = [:]
-    /// Still-reading answers read again by themselves before the list says the Mac is slow.
-    static let stillReadingRetries = 3
-    /// Wait before re-reading a still-reading answer, multiplied by the attempt.
-    var stillReadingDelay: Duration = .seconds(1)
     private var refreshTask: Task<Void, Never>?
     private var refreshID: UUID?
-    private var refreshPinRevision = 0
     /// Newest first; bounded so saved history stays small (see `retainedConversationIDs`).
     private var recentlyOpened = RecentlyOpenedConversations()
     /// Bumped by every local pin change so an older refresh cannot undo it.
@@ -111,17 +107,10 @@ import WonderPairing
     /// A response begun before a successful archive cannot put that row back.
     private var archivedReferences: Set<String> = []
     private var detailRevisions: [String: Int] = [:]
-    /// Bumped by each chat detail change so an older read cannot undo it.
-    private var chatDetailRevision = 0
-    /// Per-chat Show saves in flight: the newest request, and the level the Mac last confirmed.
-    private struct ChatDetailPending { var confirmed: ChatDetailLevel?; var latest = 0; var inFlight = 0 }
-    private var chatDetailPending: [String: ChatDetailPending] = [:]
     private var updatingDetails: Set<String> = []
     /// Fences older catalog/detail reads and automatic acknowledgements against
     /// an explicit read-status change, independently of pin changes.
     private var readRevisions: [String: Int] = [:]
-    /// In-memory detail cache bound; open, recent, pinned and first-page threads always stay.
-    private static let detailLimit = 120
     #if WONDER_DIAGNOSTICS
     private var previewFilesDetail: ProjectConversationDetail?
     private var previewFilesScope: String?
@@ -201,13 +190,13 @@ import WonderPairing
             continuations.values.forEach { $0.cancel() }; continuations = [:]; stillReadingAnswers = [:]
             createdDuringThreadRead = [:]
             includeWorktrees = nil; savingWorktrees = false; worktreesFailure = nil
-            autoArchive = nil; savingAutoArchive = false; autoArchiveFailure = nil
             continuation = nil; savingContinuation = false; continuationFailure = nil
             cancellingResume = []; resumeFailures = [:]
             projects = []; families = []; loadingProjects = false; failure = nil; partial = []
             threads = [:]; details = [:]; supportsProjects = nil; options = nil; chatDetail = nil
+            t3Providers = nil; t3ProvidersUnreadable = false; t3ChatFamilies = []
             supportsTerminal = false; supportsModes = false; supportsArchive = false; supportsArchiveList = false; pinned = []; unavailable = []; unavailableHistory = []; unavailableDetails = []; manuallyUnread = []; recentlyOpened = RecentlyOpenedConversations()
-            supportsArchiveBatch = false; supportsDelete = false; supportsProjectDelete = false
+            supportsDelete = false; supportsProjectDelete = false
             archivedReferences = []
             pendingPins = [:]; detailRevisions = [:]; updatingDetails = []; readRevisions = [:]
             restoreCache()
@@ -220,25 +209,12 @@ import WonderPairing
         scope == expected && model?.assignmentScope == expected && model?.accessEnded == false && !Task.isCancelled
     }
 
+    /// T3's chat list stream keeps Projects and threads current (`installT3`),
+    /// so a refresh has only the open chat's detail to settle.
     func refresh(refreshVisibleDetail: Bool = true) async {
-        guard let expected = fenced() else { return }
-        if let refreshTask {
-            let id = refreshID, revision = refreshPinRevision
-            await refreshTask.value
-            guard isCurrent(expected) else { return }
-            if refreshID == id { self.refreshTask = nil; refreshID = nil }
-            // A save that joined an older catalog read needs a fresh read.
-            if revision != pinRevision { await refresh(refreshVisibleDetail: refreshVisibleDetail); return }
-            if refreshVisibleDetail, let current = model?.selectedChat, model?.isProject(current) == true { await refreshDetail(current.id) }
-            return
-        }
-        let id = UUID()
-        refreshID = id; refreshPinRevision = pinRevision
-        let task = Task { await performRefresh() }
-        refreshTask = task
-        await task.value
-        if isCurrent(expected), refreshID == id { refreshTask = nil; refreshID = nil }
-        if isCurrent(expected), refreshVisibleDetail, let current = model?.selectedChat, model?.isProject(current) == true { await refreshDetail(current.id) }
+        guard let expected = fenced(), isCurrent(expected), refreshVisibleDetail,
+              let current = model?.selectedChat, model?.isProject(current) == true else { return }
+        await refreshDetail(current.id)
     }
 
     /// Event-driven list reads never reload an unrelated open chat's detail.
@@ -279,194 +255,91 @@ import WonderPairing
         for task in tasks { await task.value }
     }
 
-    private func performRefresh() async {
-        guard let model, let scope = fenced(), !model.previewMode else { return }
-        loadingProjects = true
-        defer { if scope == self.scope { loadingProjects = false } }
-        // Read beside the catalog; a failed read keeps the cached choice.
-        let chatDetailRevisionAtStart = chatDetailRevision
-        async let chatDetailRead: ChatDetailSettings? = try? model.manage(ChatDetailSettings.path)
-        let pinRevisionAtStart = pinRevision
-        let projectSavesAtStart = projectSaveRevision
-        let readsAtStart = readRevisions
-        do {
-            let response: ProjectsResponse = try await model.manage("/api/v1/projects")
-            guard isCurrent(scope) else { return }
-            setIfChanged(\.supportsProjects, true)
-            let previous = Dictionary(projects.map { ($0.id, $0.rootsRevision) }, uniquingKeysWith: { _, last in last })
-            let removedProjects = Set(projects.map(\.id)).subtracting(response.projects.map(\.id))
-            if let host = model.connection?.credential.hostInstallationId, (response.partial ?? []).isEmpty {
-                sidebarOrder.removeProjects(host: host, ids: removedProjects)
-            }
-            if projectSaveRevision == projectSavesAtStart { setIfChanged(\.projects, response.projects) }
-            setIfChanged(\.families, response.families)
-            setIfChanged(\.partial, response.partial ?? [])
-            setIfChanged(\.supportsTerminal, (response.terminalVersion ?? 0) >= 1)
-            setIfChanged(\.supportsModes, (response.modesVersion ?? 0) >= 1)
-            setIfChanged(\.supportsDelete, (response.deleteVersion ?? 0) >= 1)
-            setIfChanged(\.supportsProjectDelete, (response.projectDeleteVersion ?? 0) >= 1)
-            setIfChanged(\.supportsArchive, (response.archiveVersion ?? 0) >= 1)
-            setIfChanged(\.supportsArchiveList, (response.archiveVersion ?? 0) >= 2)
-            setIfChanged(\.supportsArchiveBatch, (response.archiveVersion ?? 0) >= 3)
-            // A pin changed while this request was in flight; the next refresh reports it.
-            if pinRevision == pinRevisionAtStart, pendingPins.isEmpty, updatingDetails.isEmpty {
-                if let host = model.connection?.credential.hostInstallationId, let pins = response.pinned, (response.partial ?? []).isEmpty {
-                    sidebarOrder.reconcilePinned(host: host, threads: pins.map(\.thread))
-                }
-                archivedReferences.subtract((response.pinned ?? []).map(\.thread.reference))
-                setIfChanged(\.pinned, (response.pinned ?? []).map {
-                    PinnedProjectThread(projectId: $0.projectId, thread: reconcilingRead($0.thread, startedAt: readsAtStart))
-                })
-            }
-            setIfChanged(\.failure, nil)
-            for project in projects where threads[project.id] != nil {
-                if previous[project.id] != project.rootsRevision {
-                    threadTasks[project.id]?.cancel(); threadTasks[project.id] = nil; pendingMore.remove(project.id)
-                    createdDuringThreadRead[project.id] = nil
-                    threads[project.id] = threads[project.id]?.restartingPaging()
-                }
-                loadThreads(project.id)
-            }
-            if let read = await chatDetailRead, isCurrent(scope), chatDetailRevision == chatDetailRevisionAtStart,
-               chatDetail != read {
-                chatDetail = read
-            }
-            saveCache(refreshed: true)
-        } catch is CancellationError {
-        } catch {
-            guard isCurrent(scope) else { return }
-            // Cached projects stay readable; the sidebar notice under this
-            // computer explains the refresh and offers Retry.
-            failure = model.macConnected == false ? nil : projects.isEmpty
-                ? "Projects couldn’t be loaded."
-                : "Projects couldn’t be updated. Showing saved ones."
+    /// The sidebar from T3's shell (`T3Projection.catalog`), in place of the
+    /// catalog, thread-page and detail reads: T3 sends the whole list and
+    /// every later change, so nothing here pages or polls.
+    func installT3(_ catalog: T3Projection.Catalog) {
+        guard let model, fenced() != nil else { return }
+        let host = model.connection?.credential.hostInstallationId
+        setIfChanged(\.supportsProjects, true)
+        // T3 opens a thread's shell in its folder (`T3Terminal`).
+        setIfChanged(\.supportsTerminal, true)
+        // Each chat's own Show choice is kept on this device for this computer.
+        if let host {
+            let chats = PhoneChatDetail.chats(host: host)
+            if chatDetail?.chats != chats { chatDetail = ChatDetailSettings(providers: chatDetail?.providers ?? [], chats: chats) }
         }
+        // T3 renames, pins, archives, deletes and lists archived chats one at a
+        // time (`T3ThreadActions`), and removes Projects (`projects.mutate`).
+        setIfChanged(\.supportsDelete, true)
+        setIfChanged(\.supportsProjectDelete, true)
+        setIfChanged(\.supportsArchive, true)
+        setIfChanged(\.supportsArchiveList, true)
+        let removed = Set(projects.map(\.id)).subtracting(catalog.projects.map(\.id))
+        if let host, !removed.isEmpty { sidebarOrder.removeProjects(host: host, ids: removed) }
+        setIfChanged(\.projects, catalog.projects)
+        t3ChatFamilies = catalog.families
+        setIfChanged(\.families, t3Families())
+        setIfChanged(\.partial, [])
+        setIfChanged(\.olderSettled, SidebarOlderSettled(unread: catalog.olderSettled, loading: catalog.olderSettledLoading,
+                                                         failed: catalog.olderSettledFailed))
+        if let host { sidebarOrder.reconcilePinned(host: host, threads: catalog.pinned.map(\.thread)) }
+        setIfChanged(\.pinned, catalog.pinned)
+        for (project, rows) in catalog.threads {
+            var state = ProjectThreadsState()
+            state.threads = rows
+            state.hasLoaded = true
+            if let host { sidebarOrder.reconcileThreads(host: host, project: project, state: state) }
+            setIfChanged(\.threads[project], state)
+        }
+        for project in threads.keys where catalog.threads[project] == nil { threads[project] = nil }
+        // A chat archived here leaves T3's live list; its detail stays so an open chat still reads as archived.
+        var nextDetails = catalog.details
+        for (id, detail) in details where nextDetails[id] == nil && detail.isArchived == true { nextDetails[id] = detail }
+        setIfChanged(\.details, nextDetails)
+        let gone = unavailable.subtracting(unavailableHistory)
+        if !gone.isEmpty { unavailable.subtract(gone); unavailableDetails = [] }
+        setIfChanged(\.failure, nil)
+        if loadingProjects { loadingProjects = false }
+        saveCache(refreshed: true)
+    }
+
+    /// T3's providers first, in its order; an agent only a chat names is
+    /// listed after them, chosen only when T3 has not said otherwise.
+    private func t3Families() -> [ProjectFamilyAvailability] {
+        guard let t3Providers else {
+            return t3ChatFamilies.map { ProjectFamilyAvailability(family: $0, available: true, capabilities: .t3) }
+        }
+        return t3Providers.providers.map { provider in
+            // Usage shows for an agent T3 reads account limits for (`T3UsageLimits`).
+            var capabilities = ProviderCapabilities.t3
+            capabilities.usageLimits = provider.usageLimits != nil
+            return ProjectFamilyAvailability(family: provider.family, available: provider.isAvailable, capabilities: capabilities)
+        } + t3ChatFamilies.filter { t3Providers.provider($0) == nil }.map {
+            ProjectFamilyAvailability(family: $0, available: false, capabilities: .t3)
+        }
+    }
+
+    func installT3Providers(_ catalog: T3ProviderCatalog) {
+        guard fenced() != nil else { return }
+        setIfChanged(\.t3Providers, catalog)
+        setIfChanged(\.t3ProvidersUnreadable, false)
+        setIfChanged(\.options, catalog.options)
+        setIfChanged(\.families, t3Families())
+    }
+
+    func t3ProvidersFailed() {
+        guard fenced() != nil, t3Providers == nil else { return }
+        setIfChanged(\.t3ProvidersUnreadable, true)
     }
 
     /// First page on expansion, then explicit Show more. Identical requests
     /// share one task; a replaced connection cancels them.
-    func loadThreads(_ projectID: String, more: Bool = false) {
-        guard let model, let scope = fenced(), !model.previewMode else { return }
-        guard let rootsRevision = projects.first(where: { $0.id == projectID })?.rootsRevision else { return }
-        let key = projectID
-        continuations[key]?.cancel(); continuations[key] = nil
-        guard threadTasks[key] == nil else {
-            // Show more tapped during a refresh reads its page right after it.
-            if more, threads[projectID]?.nextCursor != nil { pendingMore.insert(key); threads[projectID]?.isLoadingMore = true }
-            return
-        }
-        var state = threads[projectID] ?? ProjectThreadsState()
-        if more && state.nextCursor == nil { state.isLoadingMore = false; threads[projectID] = state; return }
-        // A refresh re-reads the rows already shown, so Show more pages stay.
-        let limit = more ? 10 : state.hasLoaded || !state.threads.isEmpty ? state.refreshLimit : SidebarProjection.initialThreads
-        state.isLoading = true
-        state.isLoadingMore = more
-        threads[projectID] = state
-        let cursor = more ? state.nextCursor : nil
-        let pinRevisionAtStart = pinRevision
-        let readsAtStart = readRevisions
-        threadTasks[key] = Task { [weak self] in
-            var continueAfter: Int?
-            defer {
-                if let self, self.scope == scope, self.projects.first(where: { $0.id == projectID })?.rootsRevision == rootsRevision {
-                    self.threadTasks[key] = nil
-                    self.createdDuringThreadRead[projectID] = nil
-                    if self.threads[projectID]?.isLoadingMore == true { self.threads[projectID]?.isLoadingMore = false }
-                    if self.pendingMore.remove(key) != nil { self.loadThreads(projectID, more: true) }
-                    else if let continueAfter { self.continueReading(projectID, attempt: continueAfter, scope: scope) }
-                }
-            }
-            var path = "/api/v1/projects/\(ConnectionModel.escape(projectID))/threads?limit=\(limit)"
-            if let cursor { path += "&cursor=" + ConnectionModel.escape(cursor) }
-            do {
-                let page: ProjectThreadsPage = try await model.manage(path)
-                guard let self, self.isCurrent(scope) && self.projects.first(where: { $0.id == projectID })?.rootsRevision == rootsRevision, !Task.isCancelled else { return }
-                var next = self.threads[projectID] ?? ProjectThreadsState()
-                let before = next.threads
-                next.apply(self.reconcilingReads(self.reconcilingPins(page, startedAt: pinRevisionAtStart, continuing: more), startedAt: readsAtStart), replacing: !more)
-                if !more {
-                    self.preserveCreatedDuringRead(in: &next, previous: before, projectID: projectID)
-                    continueAfter = self.noteStillReading(projectID, in: &next)
-                }
-                next.isLoading = false
-                if let host = model.connection?.credential.hostInstallationId {
-                    self.sidebarOrder.reconcileThreads(host: host, project: projectID, state: next)
-                }
-                self.setIfChanged(\.threads[projectID], next)
-                if !more { self.saveCache(refreshed: true) }
-            } catch PairingFailure.response(410) {
-                // The catalog changed between pages: reload from the top.
-                guard let self, self.isCurrent(scope) && self.projects.first(where: { $0.id == projectID })?.rootsRevision == rootsRevision else { return }
-                self.threads[projectID]?.isLoading = false
-                self.threads[projectID]?.nextCursor = nil
-                // Retry inside this task so its cleanup cannot erase a newer
-                // request's handle and allow overlapping pagination.
-                do {
-                    let revision = self.pinRevision
-                    let reads = self.readRevisions
-                    let page: ProjectThreadsPage = try await model.manage("/api/v1/projects/\(ConnectionModel.escape(projectID))/threads?limit=\(SidebarProjection.initialThreads)")
-                    guard self.isCurrent(scope) && self.projects.first(where: { $0.id == projectID })?.rootsRevision == rootsRevision else { return }
-                    var next = self.threads[projectID] ?? ProjectThreadsState()
-                    let before = next.threads
-                    next.apply(self.reconcilingReads(self.reconcilingPins(page, startedAt: revision), startedAt: reads), replacing: true); next.isLoading = false
-                    self.preserveCreatedDuringRead(in: &next, previous: before, projectID: projectID)
-                    continueAfter = self.noteStillReading(projectID, in: &next)
-                    self.setIfChanged(\.threads[projectID], next)
-                    self.saveCache(refreshed: true)
-                } catch {
-                    guard self.isCurrent(scope) && self.projects.first(where: { $0.id == projectID })?.rootsRevision == rootsRevision else { return }
-                    self.threads[projectID]?.failure = "Threads could not be loaded."
-                }
-            } catch {
-                guard let self, self.isCurrent(scope) && self.projects.first(where: { $0.id == projectID })?.rootsRevision == rootsRevision, !(error is CancellationError) else { return }
-                self.threads[projectID]?.isLoading = false
-                // An offline computer shows its red dot alone, not a failure row.
-                self.threads[projectID]?.failure = model.macConnected == false ? nil : "Threads could not be loaded."
-            }
-        }
-    }
-
-    /// A first page the Mac sent while still reading a provider is read
-    /// again by itself, a little later each time, so the list fills in
-    /// without Show more. After a few, the list says why chats may be
-    /// missing and offers Retry; the regular refresh keeps reading.
-    /// Returns the attempt to continue with, if any.
-    private func noteStillReading(_ projectID: String, in state: inout ProjectThreadsState) -> Int? {
-        guard state.isStillReading else { stillReadingAnswers[projectID] = nil; return nil }
-        let attempt = stillReadingAnswers[projectID, default: 0] + 1
-        stillReadingAnswers[projectID] = attempt
-        guard attempt < Self.stillReadingRetries else {
-            state.failure = "\(model?.macName ?? "Your computer") is slow to respond, so some chats may be missing."
-            return nil
-        }
-        return attempt
-    }
-
-    private func continueReading(_ projectID: String, attempt: Int, scope: String) {
-        continuations[projectID]?.cancel()
-        let delay = stillReadingDelay * attempt
-        continuations[projectID] = Task { [weak self] in
-            do { try await Task.sleep(for: delay) } catch { return }
-            guard let self, self.isCurrent(scope) else { return }
-            self.continuations[projectID] = nil
-            self.loadThreads(projectID)
-        }
-    }
-
-    private func preserveCreatedDuringRead(in state: inout ProjectThreadsState, previous: [ProjectThreadSummary], projectID: String) {
-        guard let created = createdDuringThreadRead[projectID] else { return }
-        // The page may contain an earlier title, pin or archive state for a row
-        // created during this request. The current local row wins; if it was
-        // archived, its absence removes a stale server copy too.
-        state.threads.removeAll { row in
-            guard let id = row.conversationId else { return false }
-            return created.contains(id)
-        }
-        for row in previous.reversed() {
-            guard let id = row.conversationId, created.contains(id) else { continue }
-            state.threads.insert(row, at: 0)
-        }
-    }
+    /// Nothing to read: T3's chat list carries every thread of every Project
+    /// (`installT3`). The sidebar's retry and Show more rows that call this
+    /// can no longer appear; removing them with `SidebarProjection`'s paging
+    /// is its own change.
+    func loadThreads(_ projectID: String, more: Bool = false) {}
 
     func project(_ id: String) -> ProjectSummary? { projects.first { $0.id == id } }
 
@@ -479,32 +352,78 @@ import WonderPairing
 
     func createProject(requestID: String, name: String, folders: [String], primaryIndex: Int) async throws -> ProjectSummary {
         guard let model, let scope = fenced() else { throw PairingFailure.response(401) }
-        let body = try JSONSerialization.data(withJSONObject: ["requestId": requestID, "name": name, "folders": folders, "primaryIndex": primaryIndex])
-        let created: ProjectSummary = try await model.manage("/api/v1/projects", method: "POST", body: body)
-        guard isCurrent(scope) else { throw CancellationError() }
-        upsert(created)
-        return created
+        if model.t3Active {
+            // A T3 Project is one folder: the primary one.
+            guard folders.indices.contains(primaryIndex) else { throw PairingFailure.response(422) }
+            return try await t3Create(requestID: requestID, name: name, folder: folders[primaryIndex], createFolder: false, scope: scope)
+        }
+        throw PairingFailure.missingIdentity
     }
 
     /// Creates an empty folder named `name` in `parent` (the Mac's home folder
     /// when nil) and a project for it. A retry with the same request reuses it.
     func createProject(requestID: String, name: String, newFolderParent parent: String?) async throws -> ProjectSummary {
         guard let model, let scope = fenced() else { throw PairingFailure.response(401) }
-        let body = try JSONSerialization.data(withJSONObject: ["requestId": requestID, "name": name,
-                                                               "newFolder": parent.map { ["parent": $0] } ?? [:]])
-        let created: ProjectSummary = try await model.manage("/api/v1/projects", method: "POST", body: body)
+        if model.t3Active {
+            // No parent is the computer's home folder, as T3 resolves "~".
+            let base: String
+            if let parent { base = parent } else { base = try await model.t3Folders(nil, showHidden: false).path }
+            guard isCurrent(scope) else { throw CancellationError() }
+            let folder = (base.hasSuffix("/") ? base : base + "/") + name
+            return try await t3Create(requestID: requestID, name: name, folder: folder, createFolder: true, scope: scope)
+        }
+        throw PairingFailure.missingIdentity
+    }
+
+    /// `projects.mutate` create. The Project's ID follows the request, so a
+    /// retry after a lost answer names the same Project; T3 refuses it as a
+    /// duplicate, and the chat list already shows it.
+    private func t3Create(requestID: String, name: String, folder: String, createFolder: Bool, scope: String) async throws -> ProjectSummary {
+        guard let model else { throw PairingFailure.response(401) }
+        let projectId = T3ProjectMutation.projectId(requestId: requestID)
+        let result = try await model.t3Call(T3ProjectMutation.tag, payload: T3ProjectMutation.create(
+            commandId: "cupola:project-create:" + requestID, projectId: projectId, title: name, workspaceRoot: folder,
+            createFolder: createFolder), as: T3ProjectMutation.Result.self)
         guard isCurrent(scope) else { throw CancellationError() }
+        // The chat list holds it from here, so a list published before T3's own delta keeps it
+        // (without it, New chat fell back to an older Project and stayed there).
+        model.t3Adopt(created: result.shell)
+        let created = result.summary(keeping: nil)
         upsert(created)
         return created
     }
 
     func update(_ projectID: String, fields: [String: Any]) async throws -> ProjectSummary {
         guard let model, let scope = fenced() else { throw PairingFailure.response(401) }
-        let updated: ProjectSummary = try await model.manage("/api/v1/projects/\(ConnectionModel.escape(projectID))",
-            method: "PATCH", body: JSONSerialization.data(withJSONObject: fields))
+        if model.t3Active {
+            guard let current = project(projectID) else { throw PairingFailure.response(404) }
+            let title = fields["name"] as? String
+            var root: String?
+            if let folders = fields["folders"] as? [String] {
+                let index = fields["primaryIndex"] as? Int ?? 0
+                guard folders.indices.contains(index) else { throw PairingFailure.response(422) }
+                if folders[index] != current.folders.first(where: \.isPrimary)?.path { root = folders[index] }
+            }
+            let result = try await model.t3Call(T3ProjectMutation.tag, payload: T3ProjectMutation.update(
+                commandId: ConnectionModel.t3CommandId("project-update"), projectId: projectID, title: title, workspaceRoot: root,
+                pinned: fields["isPinned"] as? Bool, archived: (fields["isIncluded"] as? Bool).map { !$0 }),
+                as: T3ProjectMutation.Result.self)
+            guard isCurrent(scope) else { throw CancellationError() }
+            let updated = result.summary(keeping: current)
+            upsert(updated)
+            return updated
+        }
+        throw PairingFailure.missingIdentity
+    }
+
+    /// Saves a Project's icon, actions and new-chat defaults on T3 (`projects.mutate` update).
+    /// T3's chat list carries the saved Project back to every device.
+    func updateT3Settings(_ projectID: String, _ settings: T3ProjectSettings, from current: T3ProjectSettings) async throws {
+        guard let model, model.t3Active, let scope = fenced() else { throw PairingFailure.response(401) }
+        let mutation = settings.mutation(commandId: ConnectionModel.t3CommandId("project-settings"), projectId: projectID, from: current)
+        guard !mutation.isEmpty else { return }
+        _ = try await model.t3Call(T3ProjectMutation.tag, payload: mutation, as: T3ProjectMutation.Result.self)
         guard isCurrent(scope) else { throw CancellationError() }
-        upsert(updated)
-        return updated
     }
 
     /// `conversationIds`: every Cupola chat the computer deleted with the Project, so chats this
@@ -516,8 +435,18 @@ import WonderPairing
     /// still working) leaves everything as it was.
     func delete(project: ProjectSummary) async throws {
         guard supportsProjectDelete, let model, let scope = fenced() else { throw PairingFailure.response(422) }
-        let response: ProjectDeleteResponse = try await model.manage(
-            "/api/v1/projects/\(ConnectionModel.escape(project.id))", method: "DELETE")
+        guard model.t3Active else { throw PairingFailure.missingIdentity }
+        let response: ProjectDeleteResponse
+        do {
+            // T3 deletes the Project with its threads (`force`); the folders stay.
+            let chats = model.t3ShellSnapshot.map { shell in
+                (shell.threads + shell.archivedThreads).filter { $0.projectId == project.id }.map(\.id)
+            } ?? []
+            _ = try await model.t3Call(T3ProjectMutation.tag, payload: T3ProjectMutation.delete(
+                commandId: ConnectionModel.t3CommandId("project-delete"), projectId: project.id),
+                as: T3JSON.self)
+            response = ProjectDeleteResponse(projectId: project.id, deleted: true, conversationIds: chats)
+        }
         guard isCurrent(scope) else { throw CancellationError() }
         guard response.deleted, response.projectId == project.id else { throw ReadFailure.wrongConversation }
         let chats = Set((threads[project.id]?.threads.compactMap(\.conversationId) ?? [])
@@ -552,28 +481,10 @@ import WonderPairing
         saveCache()
     }
 
-    func loadOptions() async {
-        guard let model, let scope = fenced(), options == nil, !model.previewMode else { return }
-        // A default or hidden model chosen while this computer was out of reach lands now.
-        await LocalModelSettings.flush(model, refreshOptions: false)
-        guard isCurrent(scope) else { return }
-        let fetched: AgentOptions? = try? await model.manage("/api/v1/agent-options")
-        guard isCurrent(scope) else { return }
-        options = fetched
-    }
-
-    /// Reads the model list again after a default or hidden model changed.
-    func refreshOptions() async {
-        guard let model, let scope = fenced(), !model.previewMode else { return }
-        guard let fetched: AgentOptions = try? await model.manage("/api/v1/agent-options"), isCurrent(scope) else { return }
-        options = fetched
-    }
-
     func candidates() async throws -> ProjectCandidatesResponse {
-        guard let model, let scope = fenced() else { throw PairingFailure.response(401) }
-        let response: ProjectCandidatesResponse = try await model.manage("/api/v1/projects/candidates")
-        guard isCurrent(scope) else { throw CancellationError() }
-        return response
+        guard fenced() != nil else { throw PairingFailure.response(401) }
+        // T3 has no folder suggestions; Add Project offers T3 Code's chats instead.
+        return ProjectCandidatesResponse(candidates: [], partial: [])
     }
 
     /// Opening a catalog thread attaches it; this starts no model work.
@@ -590,19 +501,12 @@ import WonderPairing
     /// Attaches a native thread by its catalog reference (a list row or a
     /// search result) and returns its conversation; this starts no model work.
     func attach(_ projectID: String, reference: String, expected: String? = nil) async throws -> String {
-        guard let model, let scope = fenced() else { throw PairingFailure.response(401) }
-        let attached: ProjectThreadSummary = try await model.manage(
-            "/api/v1/projects/\(ConnectionModel.escape(projectID))/threads/attach", method: "POST",
-            body: JSONSerialization.data(withJSONObject: ["reference": reference]))
-        guard isCurrent(scope), let id = attached.conversationId else { throw CancellationError() }
-        if let expected, expected != id { throw ReadFailure.wrongConversation }
-        if var state = threads[projectID], let index = state.threads.firstIndex(where: { $0.reference == reference }) {
-            // Reattachment can still report the pin from before the local save.
-            // Keep the optimistic move until PATCH confirms it or rolls it back.
-            state.threads[index] = pendingPins[reference].map { attached.settingPinned($0) } ?? attached
-            threads[projectID] = state
-        }
-        return id
+        guard fenced() != nil else { throw PairingFailure.response(401) }
+        // T3's chat list names each thread `family:threadId`; nothing is attached on the computer.
+        let parts = reference.split(separator: ":", maxSplits: 1).map(String.init)
+        guard parts.count == 2, !parts[1].isEmpty else { throw PairingFailure.response(404) }
+        if let expected, expected != parts[1] { throw ReadFailure.wrongConversation }
+        return parts[1]
     }
 
     @discardableResult func loadDetail(_ conversationID: String, afterCurrentRead: Bool = false) async throws -> ProjectConversationDetail {
@@ -616,22 +520,8 @@ import WonderPairing
     }
 
     private func performDetailRead(_ conversationID: String) async throws -> ProjectConversationDetail {
-        guard let model, let scope = fenced() else { throw PairingFailure.response(401) }
-        let revision = detailRevisions[conversationID, default: 0]
-        let detail: ProjectConversationDetail = try await model.manage("/api/v1/project-conversations/\(ConnectionModel.escape(conversationID))")
-        guard isCurrent(scope) else { throw CancellationError() }
-        guard detail.conversationId == conversationID else { throw ReadFailure.wrongConversation }
-        if revision != detailRevisions[conversationID, default: 0] || updatingDetails.contains(conversationID) {
-            guard let current = details[conversationID] else { throw CancellationError() }
-            return current
-        }
-        // Every refresh reloads the open thread's detail; most are unchanged.
-        setIfChanged(\.details[conversationID], detail)
-        if detail.isArchived == true { removeArchivedRows(conversationID) }
-        unavailableDetails.remove(conversationID)
-        if !unavailableHistory.contains(conversationID), unavailable.contains(conversationID) { unavailable.remove(conversationID) }
-        trimDetails(keeping: conversationID)
-        saveCache()
+        // T3's shell already says everything a detail holds.
+        guard fenced() != nil, let detail = details[conversationID] else { throw PairingFailure.response(404) }
         return detail
     }
 
@@ -665,9 +555,26 @@ import WonderPairing
                 if changesRead { readRevisions[conversationID, default: 0] += 1 }
             }
         }
-        let detail: ProjectConversationDetail = try await model.manage(
-            "/api/v1/project-conversations/\(ConnectionModel.escape(conversationID))", method: "PATCH",
-            body: JSONSerialization.data(withJSONObject: fields))
+        let detail: ProjectConversationDetail
+        if model.t3Active {
+            // One T3 command per change, in order; the chat list confirms them
+            // as it moves, and meanwhile the detail shows what was sent.
+            guard let current = details[conversationID] else { throw PairingFailure.response(404) }
+            let now = Date().formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+            // T3 keeps the chat's model, effort and speed as one selection: a change to one sends all three.
+            let provider = t3Providers?.provider(current.family)
+            let selection = provider.flatMap { provider in
+                current.model.map { T3DefaultModel(instanceId: provider.instanceId, model: $0, effort: current.effort, speed: current.serviceTier) }
+            }
+            for change in T3ThreadActions.changes(fields, instanceId: provider?.instanceId, current: selection,
+                                                  models: provider?.settingsModels ?? []) {
+                try await model.t3Send(T3ThreadActions.command(change, threadId: conversationID,
+                                                               commandId: ConnectionModel.t3CommandId("thread"), visitedAt: now))
+            }
+            detail = Self.applying(fields, to: current)
+        } else {
+            throw PairingFailure.missingIdentity
+        }
         guard isCurrent(scope) else { throw CancellationError() }
         if let unread = fields["hasUnread"] as? Bool {
             if unread { manuallyUnread.insert(conversationID) }
@@ -699,28 +606,30 @@ import WonderPairing
         saveCache()
     }
 
-    /// Reads started before a local pin save must not put the old pin back.
-    /// Reads started during the optimistic sidebar change keep that state too.
-    private func reconcilingPins(_ page: ProjectThreadsPage, startedAt revision: Int, continuing: Bool = false) -> ProjectThreadsPage {
-        guard revision != pinRevision || !pendingPins.isEmpty || !updatingDetails.isEmpty else {
-            // A continuation may have buffered rows before the archive even
-            // when this request started later. Only a fresh list can restore
-            // those identities; explicit Restore clears its exclusion itself.
-            if continuing {
-                return page.replacingThreads(page.threads.filter { !archivedReferences.contains($0.reference) })
+    /// Moves an open T3 chat to another agent (`provider.switch`), starting on
+    /// `next`'s model there. Once the computer takes it, the chat reads as that
+    /// agent's here too; the chat list then confirms it. Throws what the
+    /// computer answered and leaves the chat as it was.
+    func switchProvider(_ conversationID: String, to next: ProjectMessageModel) async throws {
+        guard let model, let scope = fenced(), model.t3Active else { throw PairingFailure.response(401) }
+        guard let current = details[conversationID], let instance = t3Providers?.provider(next.family)?.instanceId
+        else { throw PairingFailure.response(404) }
+        guard updatingDetails.insert(conversationID).inserted else { throw PairingFailure.response(409) }
+        detailRevisions[conversationID, default: 0] += 1
+        defer {
+            if self.scope == scope, model.assignmentScope == scope {
+                updatingDetails.remove(conversationID)
+                detailRevisions[conversationID, default: 0] += 1
             }
-            archivedReferences.subtract(page.threads.map(\.reference))
-            return page
         }
-        let rows = page.threads.filter { !archivedReferences.contains($0.reference) }.map { row in
-            if let value = pendingPins[row.reference] { return row.settingPinned(value) }
-            if let id = row.conversationId, let detail = details[id] { return row.settingPinned(detail.isPinned) }
-            if let current = threads.values.lazy.flatMap({ $0.threads }).first(where: { $0.reference == row.reference }) {
-                return row.settingPinned(current.isPinned)
-            }
-            return row
-        }
-        return page.replacingThreads(rows)
+        try await model.t3Send(T3ThreadActions.switchProvider(threadId: conversationID, instanceId: instance, model: next.model,
+                                                              commandId: ConnectionModel.t3CommandId("switch")))
+        guard isCurrent(scope) else { throw CancellationError() }
+        // The chat list may already have moved the chat while the answer was on its way.
+        let latest = details[conversationID] ?? current
+        guard latest.family != next.family || latest.model != next.model else { return }
+        details[conversationID] = Self.applying(["family": next.family.rawValue, "model": next.model], keys: ["family", "model"], to: latest)
+        saveCache()
     }
 
     // MARK: Opening, pinning and renaming threads
@@ -754,6 +663,25 @@ import WonderPairing
     }
 
     /// Pinning shows in the Pinned list at once; a failure puts everything back.
+    /// Puts a chat on T3's Settled shelf, or brings it back (`thread.settle`,
+    /// `thread.unsettle`). T3's chat list moves the row when it confirms.
+    func setSettled(_ projectID: String, thread: ProjectThreadSummary, _ value: Bool) async throws -> String {
+        guard model?.t3Active == true else { throw PairingFailure.response(422) }
+        let conversation = try await attach(projectID, thread: thread)
+        try await updateConversation(conversation, fields: ["isSettled": value])
+        return conversation
+    }
+
+    /// Snoozes a chat until `until`, or wakes it now (nil): T3's `thread.snooze`
+    /// and `thread.unsnooze`. T3's chat list moves the row when it confirms.
+    func setSnoozed(_ projectID: String, thread: ProjectThreadSummary, until: Date?) async throws -> String {
+        guard model?.t3Active == true else { throw PairingFailure.response(422) }
+        let conversation = try await attach(projectID, thread: thread)
+        let value: Any = until.map { $0.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)) } ?? NSNull()
+        try await updateConversation(conversation, fields: ["snoozedUntil": value])
+        return conversation
+    }
+
     func setPinned(_ projectID: String, thread: ProjectThreadSummary, _ value: Bool) async throws {
         guard let scope = fenced() else { throw PairingFailure.response(401) }
         let reference = thread.reference
@@ -794,16 +722,7 @@ import WonderPairing
         try await updateConversation(conversation, fields: ["title": title])
     }
 
-    /// Whether a thread can be archived: in the provider (once it has a
-    /// provider thread) or in Wonder, as the provider's record says.
-    func canArchive(_ thread: ProjectThreadSummary) -> Bool {
-        switch capabilities(thread.family).archive {
-        case .provider: supportsArchive && thread.nativeID != nil
-        case .wonder: supportsArchiveList
-        }
-    }
-
-    /// The same rule for an open conversation: a provider archives it once it
+    /// Whether an open conversation can be archived: a provider archives it once it
     /// has a provider session.
     func canArchive(_ detail: ProjectConversationDetail) -> Bool {
         switch capabilities(detail.family).archive {
@@ -812,22 +731,6 @@ import WonderPairing
         }
     }
 
-    /// Whether Chats lists this conversation as working. The open chat's
-    /// Archive checks it too, so a thread Chats shows as running can't be
-    /// archived from its header while the chat's own activity is still loading.
-    /// The Chats rows that show work running, which the working watchdog keeps
-    /// re-reading until the Mac's list says they ended. A native session not yet
-    /// attached has no conversation, so it can only be found again by a catalog read.
-    var workingRows: (conversations: Set<String>, unattached: Bool) {
-        var ids = Set<String>(), unattached = false
-        func note(_ thread: ProjectThreadSummary) {
-            guard thread.isWorking else { return }
-            if let id = thread.conversationId { ids.insert(id) } else { unattached = true }
-        }
-        for entry in pinned { note(entry.thread) }
-        for state in threads.values { state.threads.forEach(note) }
-        return (ids, unattached)
-    }
     func listsWorking(_ conversationID: String) -> Bool {
         pinned.contains { $0.thread.conversationId == conversationID && $0.thread.isWorking }
             || threads.values.contains { $0.threads.contains { $0.conversationId == conversationID && $0.isWorking } }
@@ -837,14 +740,6 @@ import WonderPairing
     /// the confirmation and Undo; nil when it changes Cupola only.
     func archiveAlsoIn(_ family: AgentFamily) -> String? {
         capabilities(family).archive == .provider ? family.title : nil
-    }
-
-    /// Returns the archived conversation, which Undo restores.
-    @discardableResult func archive(_ projectID: String, thread: ProjectThreadSummary) async throws -> String {
-        guard canArchive(thread) else { throw PairingFailure.response(422) }
-        let conversation = try await attach(projectID, thread: thread)
-        try await archive(conversation: conversation)
-        return conversation
     }
 
     /// Archives an attached conversation, such as the one open on screen.
@@ -867,8 +762,13 @@ import WonderPairing
                 pinRevision += 1; detailRevisions[conversation, default: 0] += 1
             }
         }
-        let response: DeleteResponse = try await model.manage(
-            "/api/v1/project-conversations/\(ConnectionModel.escape(conversation))", method: "DELETE")
+        let response: DeleteResponse
+        if model.t3Active {
+            try await model.t3Send(T3ThreadActions.delete(threadId: conversation, commandId: ConnectionModel.t3CommandId("delete")))
+            response = DeleteResponse(conversationId: conversation, deleted: true)
+        } else {
+            throw PairingFailure.missingIdentity
+        }
         guard isCurrent(scope) else { throw CancellationError() }
         guard response.deleted, response.conversationId == conversation else { throw ReadFailure.wrongConversation }
         removeArchivedRows(conversation)
@@ -887,86 +787,50 @@ import WonderPairing
         catch { model.leaveDeletedConversation(conversation) }
     }
 
-    struct ArchiveOutcome: Decodable, Sendable {
-        let reference: String
-        let conversationId: String?
-        let error: String?
+    /// A computer's archived chats grouped by Project, each newest first
+    /// (T3's `orchestration.getArchivedShellSnapshot`): Settings › Archive
+    /// is the one place they are listed. Agent tasks and side chats are
+    /// never listed, as in every thread list.
+    struct ArchivedChats: Equatable {
+        struct Row: Equatable, Identifiable {
+            let thread: ProjectThreadSummary
+            let archivedAt: Date?
+            var id: String { thread.reference }
+        }
+        struct Group: Equatable, Identifiable {
+            let id: String
+            let name: String
+            var rows: [Row]
+        }
+        var groups: [Group]
+        var isEmpty: Bool { groups.isEmpty }
+        func removing(_ reference: String) -> ArchivedChats {
+            ArchivedChats(groups: groups.compactMap { group in
+                var next = group
+                next.rows.removeAll { $0.thread.reference == reference }
+                return next.rows.isEmpty ? nil : next
+            })
+        }
     }
-    private struct ArchiveResponse: Decodable, Sendable { let results: [ArchiveOutcome] }
-    static let archiveBatchLimit = 50
 
-    /// At most 50 writes, in list order. Older hosts use the same ordered
-    /// single-item operations; neither path reloads the list after archiving.
-    func archive(_ projectID: String, threads selected: [ProjectThreadSummary]) async throws -> [ArchiveOutcome] {
+    func archivedChats() async throws -> ArchivedChats {
         guard let model, let scope = fenced() else { throw PairingFailure.response(401) }
-        guard !selected.isEmpty, selected.count <= Self.archiveBatchLimit,
-              Set(selected.map(\.reference)).count == selected.count else { throw PairingFailure.response(422) }
-        if !supportsArchiveBatch {
-            var results: [ArchiveOutcome] = []
-            for thread in selected {
-                guard isCurrent(scope) else { throw CancellationError() }
-                do {
-                    try await archive(projectID, thread: thread)
-                    results.append(ArchiveOutcome(reference: thread.reference, conversationId: thread.conversationId, error: nil))
-                } catch is CancellationError { throw CancellationError() }
-                catch { results.append(ArchiveOutcome(reference: thread.reference, conversationId: nil, error: managementError(error))) }
-            }
-            return results
-        }
-        // Fence catalog and detail requests already in flight. A successful
-        // response removes every placement, retaining the remaining page cursor.
-        let ids = selected.compactMap(\.conversationId)
-        guard ids.allSatisfy({ !updatingDetails.contains($0) }) else { throw PairingFailure.response(409) }
-        pinRevision += 1
-        for id in ids { detailRevisions[id, default: 0] += 1; updatingDetails.insert(id) }
-        defer {
-            if self.scope == scope, model.assignmentScope == scope {
-                pinRevision += 1
-                for id in ids { detailRevisions[id, default: 0] += 1; updatingDetails.remove(id) }
-            }
-        }
-        let items: [[String: Any]] = selected.map { thread in
-            var item: [String: Any] = ["reference": thread.reference]
-            if let id = thread.conversationId { item["conversationId"] = id }
-            return item
-        }
-        let response: ArchiveResponse = try await model.manage(
-            "/api/v1/projects/\(ConnectionModel.escape(projectID))/threads/archive", method: "POST",
-            body: JSONSerialization.data(withJSONObject: ["threads": items]))
+        guard model.t3Active else { throw PairingFailure.response(404) }
+        // The archive is its own query on T3; the live chat list only drops archived chats.
+        let archive = try await model.t3Call(T3ThreadActions.archiveTag, payload: T3JSON.object([:]), as: T3ArchivedShellSnapshot.self)
         guard isCurrent(scope) else { throw CancellationError() }
-        guard response.results.count == selected.count else { throw ReadFailure.wrongConversation }
-        for (thread, result) in zip(selected, response.results) {
-            guard thread.reference == result.reference,
-                  result.error != nil || (result.conversationId != nil
-                    && (thread.conversationId == nil || thread.conversationId == result.conversationId)) else {
-                throw ReadFailure.wrongConversation
-            }
+        func at(_ thread: T3ThreadShell) -> Double { T3Projection.milliseconds(thread.archivedAt ?? thread.updatedAt) ?? 0 }
+        let listed = archive.threads.filter(T3Projection.isListed)
+        // Projects in T3's order; a chat whose Project is gone is listed last under its own heading.
+        var groups = archive.projects.map { ArchivedChats.Group(id: $0.id, name: $0.title, rows: []) }
+        var orphans = ArchivedChats.Group(id: "", name: "Other chats", rows: [])
+        for thread in listed.sorted(by: { at($0) == at($1) ? $0.id < $1.id : at($0) > at($1) }) {
+            let row = ArchivedChats.Row(thread: T3Projection.projectThread(thread),
+                                        archivedAt: thread.archivedAt.flatMap(T3Projection.milliseconds).map { Date(timeIntervalSince1970: $0 / 1000) })
+            if let index = groups.firstIndex(where: { $0.id == thread.projectId }) { groups[index].rows.append(row) }
+            else { orphans.rows.append(row) }
         }
-        let successes = response.results.filter { $0.error == nil }
-        let archivedIDs = Set(successes.compactMap(\.conversationId))
-        removeArchivedRows(conversationIDs: archivedIDs, references: Set(successes.map(\.reference)))
-        // A later read must confirm archived detail rather than keep a
-        // previously cached, sendable conversation after a lost selection.
-        if !archivedIDs.isEmpty { details = details.filter { !archivedIDs.contains($0.key) } }
-        saveCache()
-        widgetSnapshotChanged?()
-        return response.results
-    }
-
-    /// A Project's archived threads, newest first.
-    func archivedThreads(_ projectID: String) async throws -> ArchivedProjectThreadsPage {
-        guard let model, let scope = fenced() else { throw PairingFailure.response(401) }
-        let page: ArchivedProjectThreadsPage = try await model.manage(
-            "/api/v1/projects/\(ConnectionModel.escape(projectID))/threads/archived")
-        guard isCurrent(scope) else { throw CancellationError() }
-        return page
-    }
-
-    /// Restores an archived thread: in Codex for a Codex thread, in Wonder for
-    /// Claude Code. It returns to the sidebar on the next read.
-    func unarchive(_ projectID: String, thread: ProjectThreadSummary) async throws {
-        let conversation = try await attach(projectID, thread: thread)
-        try await unarchive(conversation: conversation, reference: thread.reference)
+        return ArchivedChats(groups: (groups + [orphans]).filter { !$0.rows.isEmpty })
     }
 
     /// Restores an attached conversation (Undo, or Restore on an archived
@@ -974,10 +838,16 @@ import WonderPairing
     /// returns, so a screen showing "Chat archived" can reopen the chat.
     func unarchive(conversation: String, reference: String? = nil) async throws {
         try await updateConversation(conversation, fields: ["isArchived": false])
+        goneFromSearch.remove(conversation)
         if let reference { archivedReferences.remove(reference) }
         await refresh()
         if let projectID = details[conversation]?.projectId, threads[projectID] != nil { loadThreads(projectID) }
     }
+
+    /// Chats deleted or archived from this phone since it connected: message
+    /// search shows neither. Posted with the chats' IDs and references.
+    static let chatsLeftSearch = Notification.Name("ProjectLibrary.chatsLeftSearch")
+    private(set) var goneFromSearch: Set<String> = []
 
     private func removeArchivedRows(_ conversationID: String) {
         removeArchivedRows(conversationIDs: [conversationID], references: [])
@@ -987,6 +857,11 @@ import WonderPairing
         func matches(_ row: ProjectThreadSummary) -> Bool {
             references.contains(row.reference) || row.conversationId.map { conversationIDs.contains($0) } == true
         }
+        // Search results already on screen drop these chats now, and a search
+        // answered from a list read before the computer's own update skips them.
+        goneFromSearch.formUnion(conversationIDs)
+        NotificationCenter.default.post(name: Self.chatsLeftSearch, object: self,
+                                        userInfo: ["conversations": conversationIDs, "references": references])
         archivedReferences.formUnion(references)
         for (project, var state) in threads {
             let oldCount = state.threads.count
@@ -1028,15 +903,6 @@ import WonderPairing
 
     func readRevision(_ conversationID: String) -> Int { readRevisions[conversationID, default: 0] }
 
-    private func reconcilingRead(_ row: ProjectThreadSummary, startedAt revisions: [String: Int]) -> ProjectThreadSummary {
-        guard let id = row.conversationId, readRevision(id) != revisions[id, default: 0] else { return row }
-        return row.settingUnread(hasUnread(id))
-    }
-
-    private func reconcilingReads(_ page: ProjectThreadsPage, startedAt revisions: [String: Int]) -> ProjectThreadsPage {
-        page.replacingThreads(page.threads.map { reconcilingRead($0, startedAt: revisions) })
-    }
-
     /// Applies a read acknowledgement the Mac has confirmed.
     func markRead(_ conversationID: String) {
         readRevisions[conversationID, default: 0] += 1
@@ -1057,18 +923,27 @@ import WonderPairing
         saveCache()
     }
 
+    /// `detail` with a sidebar or composer PATCH body's changes, as the computer
+    /// will report it: the model, effort and speed just chosen show at once.
+    static func applying(_ fields: [String: Any],
+                         keys: [String] = ["title", "isPinned", "hasUnread", "isArchived", "model", "effort", "serviceTier"],
+                         to detail: ProjectConversationDetail) -> ProjectConversationDetail {
+        guard var object = (try? JSONEncoder().encode(detail)).flatMap({ try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+        else { return detail }
+        for key in keys {
+            guard let value = fields[key] else { continue }
+            // A cleared effort or speed (JSON null) leaves the detail without one.
+            if value is NSNull { object[key] = nil } else { object[key] = value }
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: object),
+              let next = try? JSONDecoder().decode(ProjectConversationDetail.self, from: data) else { return detail }
+        return next
+    }
+
     private func replaceThread(_ projectID: String, reference: String, _ transform: (ProjectThreadSummary) -> ProjectThreadSummary) {
         guard var state = threads[projectID], let index = state.threads.firstIndex(where: { $0.reference == reference }) else { return }
         state.threads[index] = transform(state.threads[index])
         threads[projectID] = state
-    }
-
-    /// Drops details nothing can show or reopen quickly once the cache grows.
-    private func trimDetails(keeping loaded: String) {
-        guard details.count > Self.detailLimit else { return }
-        let keep = detailIDsToPersist().union([loaded])
-        let trimmed = details.filter { keep.contains($0.key) }
-        if trimmed.count != details.count { details = trimmed }
     }
 
     private func detailIDsToPersist() -> Set<String> {
@@ -1081,8 +956,60 @@ import WonderPairing
 
     /// The first message creates the native thread; the request ID makes a
     /// lost response retry the same creation instead of starting another.
+    /// New chat on T3: `thread.create` for the request's own thread, then the
+    /// chat once T3's chat list has it (its detail is read from there). The
+    /// first message is the chat's pending send, dispatched as any other.
+    /// The permission mode a New chat on T3 starts in: the draft's own choice,
+    /// else the computer's default for new chats (Settings › Agents › New
+    /// chats), else Ask first while that default has not been read.
+    static func t3NewChatRuntimeMode(_ draft: NewChatDraft, settings: T3AgentSettings?) -> T3RuntimeMode {
+        draft.t3RuntimeMode ?? settings?.runtimeMode ?? .approvalRequired
+    }
+
+    private func t3CreateThread(projectID: String, draft: NewChatDraft, body: String, family: AgentFamily,
+                                modelID: String) async throws -> CreateProjectThreadResponse {
+        guard let model, let scope = fenced() else { throw PairingFailure.response(401) }
+        let threadId = T3Outgoing.newThreadId(requestID: draft.requestID)
+        let instance = t3Providers?.provider(family)?.instanceId ?? (family == .claude ? "claudeAgent" : family.rawValue) // provider identity: T3 names Claude claudeAgent
+        let slug = modelID.hasPrefix(family.rawValue + ":") ? String(modelID.dropFirst(family.rawValue.count + 1)) : modelID
+        // A refusal (an unknown Project) comes back in T3's words; a lost connection retries.
+        // The draft's effort and speed go as the model's own options.
+        let options = t3Providers?.provider(instanceId: instance)?.settingsModels.first { $0.id == slug }?
+            .options(effort: draft.effort, speed: draft.serviceTier) ?? []
+        if let workspace = draft.t3Workspace, workspace.isWorktree {
+            // A worktree is prepared by T3 before the first run, so the chat and its first
+            // message go together (`orchestration.launchThread`, as T3's own composer sends them).
+            let launch = T3Outgoing.launchThread(threadId: threadId, projectId: projectID, body: body, instanceId: instance, model: slug,
+                                                 options: options, runtimeMode: Self.t3NewChatRuntimeMode(draft, settings: model.t3AgentSettings),
+                                                 plan: draft.planMode == true, requestID: draft.requestID, workspace: workspace,
+                                                 startFromOrigin: model.t3AgentSettings?.startFromRemote == true)
+            let result = try await model.t3Call(T3Outgoing.launchTag, payload: launch, as: T3ThreadLaunchResult.self)
+            guard isCurrent(scope) else { throw CancellationError() }
+            let deadline = ContinuousClock.now + .seconds(15)
+            while model.t3ShellSnapshot?.threads.first(where: { $0.id == result.threadId }) == nil {
+                guard isCurrent(scope), ContinuousClock.now < deadline else { throw isCurrent(scope) ? URLError(.timedOut) : CancellationError() }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            guard let shell = model.t3ShellSnapshot?.threads.first(where: { $0.id == result.threadId }) else { throw CancellationError() }
+            let receipt = T3Outgoing.launchReceipt(requestID: draft.requestID, body: body, threadId: result.threadId)
+            return CreateProjectThreadResponse(conversation: T3Projection.projectThread(shell), receipt: receipt)
+        }
+        try await model.t3Send(T3Outgoing.createThread(threadId: threadId, projectId: projectID, body: body, instanceId: instance,
+                                                       model: slug, options: options, runtimeMode: Self.t3NewChatRuntimeMode(draft, settings: model.t3AgentSettings),
+                                                       plan: draft.planMode == true, requestID: draft.requestID))
+        // The chat list's stream brings the new chat; give it the time a slow link needs.
+        let deadline = ContinuousClock.now + .seconds(15)
+        while model.t3ShellSnapshot?.threads.first(where: { $0.id == threadId }) == nil || details[threadId] == nil {
+            guard isCurrent(scope), ContinuousClock.now < deadline else { throw isCurrent(scope) ? URLError(.timedOut) : CancellationError() }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        guard isCurrent(scope), let shell = model.t3ShellSnapshot?.threads.first(where: { $0.id == threadId }) else { throw CancellationError() }
+        return CreateProjectThreadResponse(conversation: T3Projection.projectThread(shell))
+    }
+
     func createThread(projectID: String, draft: NewChatDraft, body: String, deviceID: String) async throws -> CreateProjectThreadResponse {
         guard let model, let scope = fenced(), let family = draft.family, let modelID = draft.model else { throw PairingFailure.response(422) }
+        if model.t3Active { return try await t3CreateThread(projectID: projectID, draft: draft, body: body, family: family, modelID: modelID) }
         var fields: [String: Any] = ["deviceId": deviceID, "clientMessageId": draft.requestID, "family": family.rawValue,
                                      "model": modelID, "body": body, "prepareOnly": true]
         let provider = capabilities(family)
@@ -1131,46 +1058,49 @@ import WonderPairing
     /// the new conversation's ID.
     func fork(_ conversationID: String, lastTurnID: String?) async throws -> String {
         guard let model, let scope = fenced() else { throw PairingFailure.response(401) }
-        let created: ProjectThreadSummary = try await model.manage(
-            "/api/v1/project-conversations/\(ConnectionModel.escape(conversationID))/fork", method: "POST",
-            body: ForkConversationRequest(lastTurnId: lastTurnID).body())
-        guard isCurrent(scope), let id = created.conversationId else { throw CancellationError() }
-        if let projectID = details[conversationID]?.projectId, var state = threads[projectID],
-           !state.threads.contains(where: { $0.conversationId == id }) {
-            if let host = model.connection?.credential.hostInstallationId {
-                sidebarOrder.insertedThread(host: host, thread: created)
-            }
-            state.threads.insert(created, at: 0)
-            threads[projectID] = state
-            if threadTasks[projectID] != nil { createdDuringThreadRead[projectID, default: []].insert(id) }
-            saveCache()
+        if model.t3Active {
+            // The phone names the fork, so the chat it opens is the one T3 made.
+            let target = "thread:cupola:" + UUID().uuidString.lowercased()
+            try await model.t3Send(T3ThreadActions.fork(sourceThreadId: conversationID, targetThreadId: target,
+                                                        runId: lastTurnID, commandId: ConnectionModel.t3CommandId("fork")))
+            guard isCurrent(scope) else { throw CancellationError() }
+            return target
         }
-        return id
+        throw PairingFailure.missingIdentity
     }
 
     /// Edit from here: the Mac cuts the provider's history back to before the
     /// owner's message that opened `turnID` (`ConversationRewind`).
     func rewind(_ conversationID: String, turnID: String, restoreFiles: Bool) async throws -> RewindConversationResponse {
         guard let model, let scope = fenced() else { throw PairingFailure.response(401) }
-        let response: RewindConversationResponse = try await model.manage(
-            "/api/v1/conversations/\(ConnectionModel.escape(conversationID))/rewind", method: "POST",
-            body: RewindConversationRequest(turnId: turnID, restoreFiles: restoreFiles).body())
-        guard isCurrent(scope) else { throw CancellationError() }
-        return response
+        if model.t3Active {
+            guard let projection = model.t3Projection(conversationID) else { throw PairingFailure.response(409) }
+            let command: T3Command
+            do {
+                command = try T3ThreadActions.rollback(projection, beforeRunId: turnID, restoreFiles: restoreFiles,
+                                                       commandId: ConnectionModel.t3CommandId("rollback"))
+            } catch .unknownRun {
+                throw PairingFailure.hostMessage(409, "This message changed on \(model.macName). Reopen the chat and try again.")
+            } catch .noCheckpoint {
+                throw PairingFailure.hostMessage(422, "\(model.macName) kept no restore point from before this message, so the chat can’t go back to it.")
+            }
+            let removed = T3ThreadActions.removedTurns(projection, from: turnID)
+            try await model.t3Send(command)
+            guard isCurrent(scope) else { throw CancellationError() }
+            return RewindConversationResponse(historyRevision: 0, removedTurns: removed, filesRestored: restoreFiles)
+        }
+        throw PairingFailure.missingIdentity
     }
 
     func refreshWorktreeSettings() async {
         guard let model, let scope = fenced() else { return }
-        let revision = worktreesRevision, archiveRevision = autoArchiveRevision
+        let revision = worktreesRevision
         let continuing = continuationRevision
         do {
             let settings: ProjectDiscoverySettings = try await model.manage(ProjectDiscoverySettings.path)
             guard isCurrent(scope) else { return }
             if continuing == continuationRevision, !savingContinuation {
                 continuation = settings.continuation; continuationFailure = nil
-            }
-            if archiveRevision == autoArchiveRevision, !savingAutoArchive {
-                autoArchive = settings.autoArchive; autoArchiveFailure = nil
             }
             guard revision == worktreesRevision, !savingWorktrees else { return }
             includeWorktrees = settings.includeWorktrees
@@ -1219,138 +1149,24 @@ import WonderPairing
         if let projectID = details[conversationID]?.projectId { loadThreads(projectID) }
     }
 
-    func setAutoArchive(_ rule: AutoArchiveRule) async {
-        guard let model, let scope = fenced(), !savingAutoArchive else { return }
-        autoArchiveRevision += 1
-        savingAutoArchive = true; autoArchiveFailure = nil
-        defer { if isCurrent(scope) { savingAutoArchive = false } }
-        do {
-            let settings: ProjectDiscoverySettings = try await model.manage(ProjectDiscoverySettings.path,
-                method: "PUT", body: JSONEncoder().encode(AutoArchiveSettingsUpdate(rule)))
-            guard isCurrent(scope) else { return }
-            autoArchive = settings.autoArchive
-        } catch {
-            guard isCurrent(scope) else { return }
-            autoArchiveFailure = "Auto-archive could not be saved. Try again."
-        }
-    }
-
-    func setIncludeWorktrees(_ enabled: Bool) async {
-        guard let model, let scope = fenced(), !savingWorktrees else { return }
-        worktreesRevision += 1
-        savingWorktrees = true; worktreesFailure = nil
-        defer { if isCurrent(scope) { savingWorktrees = false } }
-        do {
-            let settings: ProjectDiscoverySettings = try await model.manage(ProjectDiscoverySettings.path,
-                method: "PUT", body: JSONEncoder().encode(ProjectDiscoverySettings(includeWorktrees: enabled)))
-            guard isCurrent(scope) else { return }
-            includeWorktrees = settings.includeWorktrees
-            // Cancel snapshots begun before the host saved the choice. The
-            // refreshed catalog supplies both pins and rows; no history is deleted.
-            refreshTask?.cancel(); refreshTask = nil; refreshID = nil
-            threadTasks.values.forEach { $0.cancel() }; threadTasks = [:]
-            continuations.values.forEach { $0.cancel() }; continuations = [:]; stillReadingAnswers = [:]
-            pendingMore = []; createdDuringThreadRead = [:]
-            let loadedProjects = Array(threads.keys)
-            threads = Dictionary(uniqueKeysWithValues: loadedProjects.map { ($0, ProjectThreadsState()) })
-            pinned = []
-            await refresh()
-        } catch {
-            guard isCurrent(scope) else { return }
-            worktreesFailure = "Project settings could not be saved. Try again."
-        }
-    }
-
-    /// Whether each provider that can restore files on rewind keeps backups on this Mac.
-    func fileRestoreSettings() async throws -> FileRestoreSettings {
-        guard let model, let scope = fenced() else { throw PairingFailure.response(401) }
-        let response: FileRestoreSettings = try await model.manage("/api/v1/settings/file-restore")
-        guard isCurrent(scope) else { throw CancellationError() }
-        return response
-    }
-
-    func setFileRestore(_ family: AgentFamily, enabled: Bool) async throws -> FileRestoreSettings {
-        guard let model, let scope = fenced() else { throw PairingFailure.response(401) }
-        let response: FileRestoreSettings = try await model.manage(
-            "/api/v1/settings/file-restore/\(ConnectionModel.escape(family.rawValue))", method: "PUT",
-            body: JSONEncoder().encode(["enabled": enabled]))
-        guard isCurrent(scope) else { throw CancellationError() }
-        return response
-    }
 
     /// What `family`'s conversations show on this Mac.
     func chatDetail(for family: AgentFamily?) -> ChatDetailLevel { chatDetail?.detail(for: family) ?? .everything }
-
-    /// Reads this Mac's chat detail alone (Settings); false when the Mac didn't answer.
-    @discardableResult func refreshChatDetail() async -> Bool {
-        guard let model, let scope = fenced(), !model.previewMode else { return false }
-        let revision = chatDetailRevision
-        guard let read: ChatDetailSettings = try? await model.manage(ChatDetailSettings.path) else { return false }
-        guard isCurrent(scope), chatDetailRevision == revision else { return true }
-        if chatDetail != read { chatDetail = read; saveCache() }
-        return true
-    }
-
-    /// Saves `detail` on this Mac, which answers with every provider's choice.
-    func setChatDetail(_ family: AgentFamily, _ detail: ChatDetailLevel) async throws {
-        guard let model, let scope = fenced() else { throw PairingFailure.response(401) }
-        chatDetailRevision += 1
-        let response: ChatDetailSettings = try await model.manage(
-            ChatDetailSettings.path(family), method: "PUT", body: ChatDetailSettings.request(detail))
-        guard isCurrent(scope) else { throw CancellationError() }
-        chatDetail = response
-        saveCache()
-    }
 
     /// The level `conversationID` overrides its provider with, if it does.
     func chatDetailOverride(_ conversationID: String?) -> ChatDetailLevel? {
         conversationID.flatMap { chatDetail?.chats[$0] }
     }
 
-    /// Shows `level` in one chat (nil follows its provider again). The chat
-    /// changes at once. A Mac that doesn't save it puts the chat back to what the
-    /// Mac last confirmed, and with several taps in flight only the newest one
-    /// decides what the chat shows.
+    /// Shows `level` in one chat (nil follows its provider again). On T3 the
+    /// choice is this device's (`PhoneChatDetail`): saved here, shown at once.
     func setChatDetail(chat conversationID: String, to level: ChatDetailLevel?) async throws {
-        guard let model, let scope = fenced() else { throw PairingFailure.response(401) }
-        chatDetailRevision += 1
-        var pending = chatDetailPending[conversationID] ?? ChatDetailPending(confirmed: chatDetailOverride(conversationID))
-        pending.latest += 1
-        pending.inFlight += 1
-        let ticket = pending.latest
-        chatDetailPending[conversationID] = pending
-        chatDetail = (chatDetail ?? ChatDetailSettings(providers: [])).setting(chat: conversationID, to: level)
-        defer {
-            chatDetailPending[conversationID]?.inFlight -= 1
-            if chatDetailPending[conversationID]?.inFlight == 0 { chatDetailPending[conversationID] = nil }
-        }
-        do {
-            let response: ChatDetailSettings = try await model.manage(
-                ChatDetailSettings.path(chat: ConnectionModel.escape(conversationID)), method: "PUT",
-                body: ChatDetailSettings.request(chat: level))
-            guard isCurrent(scope) else { throw CancellationError() }
-            chatDetailPending[conversationID]?.confirmed = response.chats[conversationID]
-            guard chatDetailPending[conversationID]?.latest == ticket else { return }
-            chatDetailRevision += 1
-            chatDetail = response
-            saveCache()
-        } catch {
-            if isCurrent(scope), let pending = chatDetailPending[conversationID], pending.latest == ticket {
-                chatDetailRevision += 1
-                chatDetail = chatDetail?.setting(chat: conversationID, to: pending.confirmed)
-            }
-            throw error
-        }
+        guard let model, fenced() != nil else { throw PairingFailure.response(401) }
+        guard model.t3Active, let host = model.connection?.credential.hostInstallationId else { throw PairingFailure.missingIdentity }
+        PhoneChatDetail.set(host: host, chat: conversationID, to: level)
+        chatDetail = ChatDetailSettings(providers: chatDetail?.providers ?? [], chats: PhoneChatDetail.chats(host: host))
     }
 
-    func continuation(_ conversationID: String) async throws -> DesktopContinuation {
-        guard let model, let scope = fenced() else { throw PairingFailure.response(401) }
-        let response: DesktopContinuation = try await model.manage("/api/v1/conversations/\(ConnectionModel.escape(conversationID))/desktop-continuation")
-        guard isCurrent(scope) else { throw CancellationError() }
-        return response
-    }
-
-    // Bounded offline cache: the project list and each first thread page.
     private struct Cache: Codable, Equatable, Sendable {
         let projects: [ProjectSummary]
         let threads: [String: [ProjectThreadSummary]]
@@ -1627,96 +1443,6 @@ final class ProjectCatalogWriter: @unchecked Sendable {
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in flush { done.resume() } }
     }
     #endif
-}
-
-/// Selection is keyed independently of placement: moving a pinned row, changing
-/// search or paging never selects a different conversation.
-@MainActor final class ThreadArchiveSelection: ObservableObject {
-    struct Target: Identifiable {
-        let host: String
-        let scope: String
-        let project: String
-        let thread: ProjectThreadSummary
-        var id: String { host + "/" + thread.reference }
-    }
-    struct Failure: Identifiable {
-        let target: Target
-        let message: String
-        var id: String { target.id }
-    }
-    @Published private(set) var isSelecting = false
-    @Published private(set) var selected: [Target] = []
-    @Published private(set) var isArchiving = false
-    @Published private(set) var failures: [Failure] = []
-    @Published private(set) var notice: String?
-    @Published private(set) var requestID: UUID?
-    private var selectedIDs: Set<String> = []
-
-    func contains(_ id: String) -> Bool { selectedIDs.contains(id) }
-    func begin() { isSelecting = true; notice = nil; failures = [] }
-    func toggle(_ target: Target) {
-        guard !isArchiving else { return }
-        if !isSelecting { begin() }
-        if contains(target.id) { selected.removeAll { $0.id == target.id }; selectedIDs.remove(target.id) }
-        else { selected.append(target); selectedIDs.insert(target.id) }
-        failures.removeAll { $0.id == target.id }
-        notice = nil
-    }
-    func selectAll(_ targets: [Target]) {
-        guard !isArchiving else { return }
-        if !isSelecting { begin() }
-        for target in targets where selectedIDs.insert(target.id).inserted { selected.append(target) }
-        notice = nil; failures = []
-    }
-    func cancel() {
-        guard !isArchiving else { return }
-        selected = []; selectedIDs = []; failures = []; notice = nil; isSelecting = false; requestID = nil
-    }
-    func requestArchive() {
-        guard !selected.isEmpty, !isArchiving else { return }
-        requestID = UUID()
-    }
-
-    /// The view's task owns this work. Group only adjacent rows from the same
-    /// computer/Project, preserving selection order across hosts and pages.
-    func run(resolve: (String) -> ConnectionModel?, archived: (Target) -> Void) async {
-        guard requestID != nil, !isArchiving else { return }
-        isArchiving = true; failures = []; notice = nil
-        defer { isArchiving = false; requestID = nil }
-        let pending = selected
-        var succeeded = 0
-        var index = 0
-        while index < pending.count {
-            guard !Task.isCancelled else { break }
-            let first = pending[index]
-            var end = index + 1
-            while end < pending.count, end - index < ProjectLibrary.archiveBatchLimit,
-                  pending[end].host == first.host, pending[end].scope == first.scope,
-                  pending[end].project == first.project { end += 1 }
-            let batch = Array(pending[index..<end])
-            do {
-                guard let model = resolve(first.host), model.assignmentScope == first.scope else { throw CancellationError() }
-                let results = try await model.projects.archive(first.project, threads: batch.map(\.thread))
-                guard !Task.isCancelled, model.assignmentScope == first.scope else { break }
-                for (target, result) in zip(batch, results) {
-                    if let message = result.error { failures.append(Failure(target: target, message: message)) }
-                    else {
-                        selected.removeAll { $0.id == target.id }
-                        selectedIDs.remove(target.id)
-                        succeeded += 1
-                        archived(target)
-                    }
-                }
-            } catch is CancellationError { break }
-            catch {
-                failures += batch.map { Failure(target: $0, message: managementError(error)) }
-            }
-            index = end
-        }
-        if selected.isEmpty { isSelecting = false }
-        if !failures.isEmpty { notice = "Archived \(succeeded); \(failures.count) could not be archived." }
-        else if succeeded > 0 { notice = "Archived \(succeeded)" }
-    }
 }
 
 extension ConnectionModel {

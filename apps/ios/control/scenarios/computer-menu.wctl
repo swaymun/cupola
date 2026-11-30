@@ -16,7 +16,7 @@ wait --id computer-session-whole-screen --contains Selected --timeout 15
 shot computer-menu-current
 tap --id computer-session-whole-screen
 wait --id computer-session-more --timeout 15
-wait --id computer-session-window-view-only --gone
+wait --id computer-session-view-only --gone
 wait --id computer-session-control-active --timeout 15
 tap --id computer-session-more
 wait --label Trackpad

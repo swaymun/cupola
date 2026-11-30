@@ -1,0 +1,682 @@
+{
+  "channels": [
+    {
+      "about": "tests/contracts/native/sealed-v1.json's handshake, reproduced",
+      "clientKey": "hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo",
+      "clientPrivate": "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a",
+      "clientToHostKey": "43d31255dc921006ba2011ef1e15334e40be263593eb92351c16134bd5313550",
+      "frames": [
+        {
+          "direction": "clientToHost",
+          "plaintext": "{\"session\":\"vector-session\"}",
+          "sealed": "WSA9cqpBLhIPt8PXbBUQKSyUyU02Hd9_eOpYEXIXqC73rzZD8dgnQg1eQ6E"
+        },
+        {
+          "direction": "clientToHost",
+          "plaintext": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"auth.challenge\"}",
+          "sealed": "y3-Vu1LU68VoH_dArrjWtSLXmyhyBADII04wfLi8DDG8AT6RUae6wD7oTjUk2g4aazMDIRFQEoxqSnF17Q5mLtcm"
+        },
+        {
+          "direction": "hostToClient",
+          "plaintext": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}",
+          "sealed": "VinpS5sIuJFTFfO2dWPDNQQH3_wRhDF79oQJxyTO7GpICajxIgfzTImUuS_nqybQuTg-hA"
+        },
+        {
+          "direction": "clientToHost",
+          "plaintext": "",
+          "sealed": "VcM97q3MYl1A3ywqf553hA"
+        }
+      ],
+      "handshakeNonce": "x1n6ZLZynkROuy9kXdAiRKB0OJWenvUSGtUcfSRcbmg",
+      "hello": "{\"v\":\"wonder-sealed-v1\",\"clientKey\":\"hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo\"}",
+      "hostKeyPin": "Hw9F8Z_bwViioFxKVV0j4UTDzD8slCEHDjfDDeaO-J8",
+      "hostSecret": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+      "hostToClientKey": "1b54bd1c0edc1482bbc2fb2450bdc76ba5b7c2395609dca2dd0fc48e18661226",
+      "id": "channel.rfc7748",
+      "name": "rfc7748",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "otherOrigin": "https://other.example",
+      "serverKey": "3p7bfXt9wbTTW2HC7OQ1Nz-DQ8hbeGdNrfx-FG-IK08",
+      "serverPrivate": "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb",
+      "sharedSecret": "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742",
+      "side": "both",
+      "transcriptHashHex": "c759fa64b6729e444ebb2f645dd02244a07438959e9ef5121ad51c7d245c6e68",
+      "welcome": "{\"serverKey\":\"3p7bfXt9wbTTW2HC7OQ1Nz-DQ8hbeGdNrfx-FG-IK08\",\"proof\":{\"hostKey\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEr3bgGyVInLcVULoAPMq6iogLkm0W-lun29mm5OdjskEdKV8Dhrb4N8hj0y24Vn46SCya5Qox4rK33yKM4pFWhA\",\"signature\":\"AvLtsIhepGzZuCTd8uljiKONGVKhih7u9hCbFxTkaZfVoUhXGllwjcI71-41fV6hKyz7BAiYBJHIodfH5gfM4g\"}}"
+    },
+    {
+      "about": "seeded keys; a renewal (Opening::Renew, Renewal::Challenge, RenewAnswer, Renewal::Renewed), then a 1 KB multi-block frame, a session opening and an empty frame",
+      "clientKey": "_PDTcMBoz76AYDFCzE5K-_xGVMOKlzlrrEsbBbxGLjk",
+      "clientPrivate": "7b504248b2dfcb79f51870295f3e773ba6d313b35ca73ce83916d5adab8cef38",
+      "clientToHostKey": "5f2671790c9603a4136a9b045a6ceaf5c6318d3e9b3b67096d9da126d4189df6",
+      "frames": [
+        {
+          "counter": 0,
+          "direction": "clientToHost",
+          "plaintext": "{\"renew\":{\"deviceId\":\"9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01\"}}",
+          "sealed": "np5sGsBznuzFaQvttQylccv2qqddA88SgH6hKc5PYjduazaxJ0MMrP30fNHri63bOxJ4NDvluMe2dFunQ5y3OX-x1F6BL5mqWW4RnuU"
+        },
+        {
+          "counter": 0,
+          "direction": "hostToClient",
+          "plaintext": "{\"challenge\":{\"challengeId\":\"5c0d7e21-8f4a-4b36-9e1d-2a7c6b5f0e93\",\"deviceId\":\"9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01\",\"nonce\":\"M5khBKpljzblGJ42YbrHKdApAF4-2ciQZ8AjIPzb1Oc\",\"origin\":\"https://studio.tail1234.ts.net\",\"hostInstallationId\":\"install-oracle-1\",\"offerId\":\"authenticated-session\",\"issuedAtMs\":1763251200000,\"expiresAtMs\":1763251260000}}",
+          "sealed": "GLmOVblS0x0kNnB9Te_XPOPNZNaSKZZCu24YcC5tTzg1TCX54cvhq7VSpmGYbp3mwjgxnoa1rF23mVDcSBYYwrcdklMyo7jfjV6_VYgLLmMVg2Ao5ZXFFFPeEAwW4Md31PSBnNpSr3QR5aCesJJP5FFxCWIOiin239QKKTBcFajQY3uoUq-iV4H1lyAI33NR3Og8mc9cj9HXtQJ2yWyrDf6XrgJVnoRp0LRCIjg40UM923PL_iloagnNjxHqAxc7pALCxC-mwiymavFjnWTv3ftp2A_9xi4ed6_oUD8iLgNEvm4TRqOezZmgUgFjMEDQaKQKT6j3JeSZj1SxwNcikW2ncDehe74-aeygOxQ1VGRtVt6SGFutGwFiaHrvMBy89qzOnYNqU68AuWcPT3oquZlNNS_YT5eAcO8i_eDcS6UkvZuTHRMXQwTRoVEbKSSHXcVqFfApEUZtofSoDwqar5pojxC1zgo"
+        },
+        {
+          "counter": 1,
+          "direction": "clientToHost",
+          "plaintext": "{\"challengeId\":\"5c0d7e21-8f4a-4b36-9e1d-2a7c6b5f0e93\",\"signature\":\"utF3ICUjKwDZ6M-9lraPjVzNj-pGTIS4iaeyjgojuJAFM_rJO1Kzb4HlRD02ddQRmTLCCO8URyc25GUnRfUhgg\"}",
+          "sealed": "vqmr3KUitUgwi___N2orWbWAkbVQW9B33XFrA8Hr8_cWAiAn4S_YmYl-H7NH35lfkm5l8jXejRVmXcWAi_T1z5NBACTMVSoLoIpr-L9kZu8A0Jvzz3OKfK1FBoPwUCGM_ePHE5QpXH8DmnG2bc6JKCopBl20THV1bHWkjD5QXpJPUsnL3jsALknAxaXsaICL1M9o54Z6cT6oG4tABBNvhGct3d_a-4EFM0Rj"
+        },
+        {
+          "counter": 1,
+          "direction": "hostToClient",
+          "plaintext": "{\"renewed\":{\"sessionToken\":\"HqX9WmukxaiclU7gY_55Wemy3E1ps03ohaPI4XeuSQs\",\"csrfToken\":\"nhtu3VoCKRvRMfZPy6-dvnJAsXMYmU4l0s6M7B57qUk\",\"deviceId\":\"9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01\",\"hostInstallationId\":\"install-oracle-1\"}}",
+          "sealed": "Nn4plTg6LHESovn8k5gQ6e5vp7h5vurGs6m-7OPK5CiVGQiqoKao2POA5_hHJdSz6s7licxGXTUoHT_bNgwZrxDQSuTd1xuK3BcfkbRf7Ht6D0sFkiHlfvBSt6lLzrC2kdwprKeQsrhi2aTWMqNoBLP3BoZ_Zm2xeMg22Qg4GFpR4tkrN2S-FwhdeFXQEmd1E64TY1HUZRD5kVH5yCOD2lefeHbhkTcwgvyRKqDa-F7hHN6lmGjbu_CYxHJn68SnAgBNaym0tXWVswubbnQG10TZ2YF4UbTNXjGqyx8GsLET_jJpDSx1OykODiaV8g"
+        },
+        {
+          "counter": 2,
+          "direction": "clientToHost",
+          "plaintext": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"http.request\",\"params\":{\"method\":\"POST\",\"path\":\"/api/v1/echo\",\"body\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}}",
+          "sealed": "bNILF98MoTC3GsAvdtrlNqJTc1WeGpz3Xv5_3Jq_doUgHJQyFr06sMj6MkQno1kUbezQvZXb83DVQ3umuMr212ZBZs-bThl1MA6_VZeQ310do8TJ5fkWZLriwBdbHigqdanbh_J8kL7yNm4bxxjvGppQ8zrcwIpFtzqaqs5znoNk-5Yz5wPdSEeUv6wSE0F-h-fpoVfozgQy5Oa1IP7K8JRPpwMPOwN05rZOUFwko6ZZtIUvMpq-iO0Wt3PoFIesD_j8wBHNizZ-bmGLPmrf-yZwnskb098VSCkkQ4EP7XQ9em4ci6N8GKpWzwTve0QTqZA_hgWQNQn2-xGWWzgwQPHTwSGHpC_VqZEX6uIp162ZJTV3zl772z-ChhC2vEMRESrqdVEly9WAKOS72WiOPdArFmFJAjykMYPMgsgzhK9XNnk5-900otmS8DLPWXlfc8bwbw3Tfv9YyrpNKpkyDVhBz6RRZTsanrkYNcUw64eqb9IVz8cp00fZmUTHNCd6QBAncZUsTbiTlfAAsdy9LHYYQ9JF1a1b-Y0Ek5Piwf5epSh8PHysIyMLCVpXmBxL4rnBGimufcZ1lnYy_VkRProImtdgw76VJODYyIGMLRkfTAXteKOy8Be94C94dKX-1R6Ltl7Nj2g2T_1Tajza_VmhqF2AlvDRs5nlLTiBiJiC7iv6IKtJTFKQ1yEu-_kXFugn5abk6VOW6wBNkvMG_aeJibwCEqKcLxDxn8Bq2sMZb1cKpSrAmXszGjz-ODen5tJFOh5_KPYf_ti0rjvPfcdARMNoh-OLZyW62wzYxmJ0WE64KxIAIyb4LB6XAvA17PKn5H3P6qTIUd89eRI0vKt5o8CyizIGsEMy9d5sAUdBY5IWZsoaCaze7yQm4fnEPv1vvnNQyUrp6ckxdcJHqkH1WtVefhrm5n-zMn1UOAHmDX_ROniVV7ws6dUDpq30aO2wd8ZTYGeRvBR0vdni97mU0y5cdWVs5l0g4xs2wURlFDwy3gitQ9A17sjjBM6OmBWi8RBfcYJ0elrvyrE21MEFMzWWQA7MYswGMum-0E2iKSBukyf_zA5R6_oHNVgCnnm-0GxfAJKjRoGCn4ASmRMlaHjCgLskqAFElp6-JrP0TM-udImpsE4YQU1hpnOEKbfyotP2JSJhrXagYr7vDSKqHNwZtfC23SwI_V0jc1ZmCZxH_blUOzmKDschNA0nVda9e3kUreybtbPUVLO5H7GRcOs-lCbH7lrPqxpNazqIWy-Tpab1SoPcQnsR6X-tFxaJgiTe4JQX6un8Q25pMMSS6P2Ytb9nWIXT16q4qpYJhWnVCdOKN9QWpwg2keRG5iHDQm7q_uQalkxVvI3h5RnK1RcriIEGKuA5WqG--QlM53xAofjux3klL518CWZRLXu4j7jzs4-b4Rka4ZDlNWgiFoYM6qRAbpT7xNNuKJmhI5Y-qYgm6uM8LSw22CYfaKpq6eAeOUt2JCrRNccB-Wx78w"
+        },
+        {
+          "counter": 3,
+          "direction": "clientToHost",
+          "plaintext": "{\"session\":\"HqX9WmukxaiclU7gY_55Wemy3E1ps03ohaPI4XeuSQs\"}",
+          "sealed": "TfZdxvegzC8u560UUccKOXCKvTPXzE1XD0NQvT4tqC8u2w1kjnTf76jo_hUX7mJ5S2JJiNbqqYYUM4GsacF1uWbYehM0GqPjwg"
+        },
+        {
+          "counter": 2,
+          "direction": "hostToClient",
+          "plaintext": "",
+          "sealed": "0uG8Id5yxR4saEJcXWqh4A"
+        }
+      ],
+      "handshakeNonce": "hYmc5bQ0WphcBTBGfNGfObS8w34nb8cHV-7SMH2SogY",
+      "hello": "{\"v\":\"wonder-sealed-v1\",\"clientKey\":\"_PDTcMBoz76AYDFCzE5K-_xGVMOKlzlrrEsbBbxGLjk\"}",
+      "hostKeyPin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "hostSecret": "7041a039688a25eb6a34959a91a8be9104f19cee1ae084e114f43855a808898e",
+      "hostToClientKey": "046ed61b1d0dd91f2917f6374417ee1e2aa3207ea590ccb319db12610b16f42d",
+      "id": "channel.seeded-renewal",
+      "name": "seeded-renewal",
+      "origin": "https://studio.tail1234.ts.net",
+      "otherOrigin": "https://other.example",
+      "serverKey": "n4nCbP3mDsGTRTW-UDBg8taehIA5DL61PbmBpd0zgHU",
+      "serverPrivate": "a3bbe3067995bce41800d2f3a776a4754019c251499be01d80a5b0ff3f8d9972",
+      "sharedSecret": "a97d5babb32be7a0bcfd863d440c012450de150070883ad567234e16cb7f9c18",
+      "side": "both",
+      "transcriptHashHex": "85899ce5b4345a985c0530467cd19f39b4bcc37e276fc70757eed2307d92a206",
+      "welcome": "{\"serverKey\":\"n4nCbP3mDsGTRTW-UDBg8taehIA5DL61PbmBpd0zgHU\",\"proof\":{\"hostKey\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w\",\"signature\":\"pxmWoHw-IlxXgyP5pmPvRIH40LflzGayJO4F9sFZxMqgma60JOfzH5jdF2Y81-c3hKDki3t4v2GTKNsPKpGPfQ\"}}"
+    }
+  ],
+  "constants": {
+    "aad": "none",
+    "clientToHostInfo": "wonder-sealed-v1 client to host",
+    "hostToClientInfo": "wonder-sealed-v1 host to client",
+    "maxHandshakeBytes": 4096,
+    "nonce": "4 zero bytes || u64 frame counter, big-endian; one counter per direction, from 0",
+    "tagBytes": 16,
+    "transcriptHash": "SHA-256(\"wonder-sealed-v1\\n\" || clientKey || serverKey)"
+  },
+  "counterFrames": [
+    {
+      "counter": "0",
+      "key": "clientToHostKey",
+      "plaintext": "{\"n\":1}",
+      "sealed": "np5wXZQnlIwAxdSZWno87HrZKTE3ou4"
+    },
+    {
+      "counter": "1",
+      "key": "clientToHostKey",
+      "plaintext": "{\"n\":1}",
+      "sealed": "vqmmlv5_pHnVnDSG-OFTqjqcTGnbV88"
+    },
+    {
+      "counter": "255",
+      "key": "clientToHostKey",
+      "plaintext": "{\"n\":1}",
+      "sealed": "vjFVS7v_RUaY3Hr0lq9aDmmBq8x9X8Y"
+    },
+    {
+      "counter": "256",
+      "key": "clientToHostKey",
+      "plaintext": "{\"n\":1}",
+      "sealed": "unsE1nSNHmShqvT49WnDQuB4a-fW68g"
+    },
+    {
+      "counter": "65536",
+      "key": "clientToHostKey",
+      "plaintext": "{\"n\":1}",
+      "sealed": "dwfJ6PjTYtZnncjC-Jo9QW051OUkbzc"
+    },
+    {
+      "counter": "4294967296",
+      "key": "clientToHostKey",
+      "plaintext": "{\"n\":1}",
+      "sealed": "k9w02E_2i9u4DtD--JI1CwPnPO-WuHQ"
+    },
+    {
+      "counter": "9223372036854775808",
+      "key": "clientToHostKey",
+      "plaintext": "{\"n\":1}",
+      "sealed": "NlhXhbPE2SStPntmu65JEmbbEoHKocY"
+    },
+    {
+      "counter": "18446744073709551614",
+      "key": "clientToHostKey",
+      "plaintext": "{\"n\":1}",
+      "sealed": "MoZzeaFFqO_SXVT0e888E5_23h6a49Y"
+    }
+  ],
+  "exhausted": {
+    "about": "a direction whose counter reached u64::MAX refuses to seal or open (Sealer::seal, Opener::open)",
+    "counter": "18446744073709551615",
+    "error": "exhausted",
+    "id": "frame.exhausted",
+    "kind": "rule",
+    "side": "both",
+    "source": "rule (rpc/sealed.rs); counters cannot be set through the public API"
+  },
+  "frameErrors": [
+    {
+      "about": "frame 0 with the last tag byte flipped, then the real frame 0",
+      "channel": "seeded-renewal",
+      "id": "frame.badTag",
+      "openWith": "clientToHostKey",
+      "side": "both",
+      "steps": [
+        {
+          "error": "frame",
+          "sealed": "np5sGsBznuzFaQvttQylccv2qqddA88SgH6hKc5PYjduazaxJ0MMrP30fNHri63bOxJ4NDvluMe2dFunQ5y3OX-x1F6BL5mqWW4RnuQ"
+        },
+        {
+          "opens": "{\"renew\":{\"deviceId\":\"9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01\"}}",
+          "sealed": "np5sGsBznuzFaQvttQylccv2qqddA88SgH6hKc5PYjduazaxJ0MMrP30fNHri63bOxJ4NDvluMe2dFunQ5y3OX-x1F6BL5mqWW4RnuU"
+        }
+      ]
+    },
+    {
+      "about": "frame 0 with its first byte flipped, then the real frame 0",
+      "channel": "seeded-renewal",
+      "id": "frame.badCiphertext",
+      "openWith": "clientToHostKey",
+      "side": "both",
+      "steps": [
+        {
+          "error": "frame",
+          "sealed": "n55sGsBznuzFaQvttQylccv2qqddA88SgH6hKc5PYjduazaxJ0MMrP30fNHri63bOxJ4NDvluMe2dFunQ5y3OX-x1F6BL5mqWW4RnuU"
+        },
+        {
+          "opens": "{\"renew\":{\"deviceId\":\"9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01\"}}",
+          "sealed": "np5sGsBznuzFaQvttQylccv2qqddA88SgH6hKc5PYjduazaxJ0MMrP30fNHri63bOxJ4NDvluMe2dFunQ5y3OX-x1F6BL5mqWW4RnuU"
+        }
+      ]
+    },
+    {
+      "about": "frame 0 without its last byte",
+      "channel": "seeded-renewal",
+      "id": "frame.truncated",
+      "openWith": "clientToHostKey",
+      "side": "both",
+      "steps": [
+        {
+          "error": "frame",
+          "sealed": "np5sGsBznuzFaQvttQylccv2qqddA88SgH6hKc5PYjduazaxJ0MMrP30fNHri63bOxJ4NDvluMe2dFunQ5y3OX-x1F6BL5mqWW4Rng"
+        }
+      ]
+    },
+    {
+      "about": "15 bytes",
+      "channel": "seeded-renewal",
+      "id": "frame.shorterThanTag",
+      "openWith": "clientToHostKey",
+      "side": "both",
+      "steps": [
+        {
+          "error": "frame",
+          "sealed": "np5sGsBznuzFaQvttQyl"
+        }
+      ]
+    },
+    {
+      "about": "zero bytes",
+      "channel": "seeded-renewal",
+      "id": "frame.empty",
+      "openWith": "clientToHostKey",
+      "side": "both",
+      "steps": [
+        {
+          "error": "frame",
+          "sealed": ""
+        }
+      ]
+    },
+    {
+      "about": "frame 0 twice, then frame 1",
+      "channel": "seeded-renewal",
+      "id": "frame.replay",
+      "openWith": "clientToHostKey",
+      "side": "both",
+      "steps": [
+        {
+          "opens": "{\"renew\":{\"deviceId\":\"9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01\"}}",
+          "sealed": "np5sGsBznuzFaQvttQylccv2qqddA88SgH6hKc5PYjduazaxJ0MMrP30fNHri63bOxJ4NDvluMe2dFunQ5y3OX-x1F6BL5mqWW4RnuU"
+        },
+        {
+          "error": "frame",
+          "sealed": "np5sGsBznuzFaQvttQylccv2qqddA88SgH6hKc5PYjduazaxJ0MMrP30fNHri63bOxJ4NDvluMe2dFunQ5y3OX-x1F6BL5mqWW4RnuU"
+        },
+        {
+          "opens": "{\"challengeId\":\"5c0d7e21-8f4a-4b36-9e1d-2a7c6b5f0e93\",\"signature\":\"utF3ICUjKwDZ6M-9lraPjVzNj-pGTIS4iaeyjgojuJAFM_rJO1Kzb4HlRD02ddQRmTLCCO8URyc25GUnRfUhgg\"}",
+          "sealed": "vqmr3KUitUgwi___N2orWbWAkbVQW9B33XFrA8Hr8_cWAiAn4S_YmYl-H7NH35lfkm5l8jXejRVmXcWAi_T1z5NBACTMVSoLoIpr-L9kZu8A0Jvzz3OKfK1FBoPwUCGM_ePHE5QpXH8DmnG2bc6JKCopBl20THV1bHWkjD5QXpJPUsnL3jsALknAxaXsaICL1M9o54Z6cT6oG4tABBNvhGct3d_a-4EFM0Rj"
+        }
+      ]
+    },
+    {
+      "about": "frame 1 before frame 0",
+      "channel": "seeded-renewal",
+      "id": "frame.reordered",
+      "openWith": "clientToHostKey",
+      "side": "both",
+      "steps": [
+        {
+          "error": "frame",
+          "sealed": "vqmr3KUitUgwi___N2orWbWAkbVQW9B33XFrA8Hr8_cWAiAn4S_YmYl-H7NH35lfkm5l8jXejRVmXcWAi_T1z5NBACTMVSoLoIpr-L9kZu8A0Jvzz3OKfK1FBoPwUCGM_ePHE5QpXH8DmnG2bc6JKCopBl20THV1bHWkjD5QXpJPUsnL3jsALknAxaXsaICL1M9o54Z6cT6oG4tABBNvhGct3d_a-4EFM0Rj"
+        },
+        {
+          "opens": "{\"renew\":{\"deviceId\":\"9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01\"}}",
+          "sealed": "np5sGsBznuzFaQvttQylccv2qqddA88SgH6hKc5PYjduazaxJ0MMrP30fNHri63bOxJ4NDvluMe2dFunQ5y3OX-x1F6BL5mqWW4RnuU"
+        },
+        {
+          "opens": "{\"challengeId\":\"5c0d7e21-8f4a-4b36-9e1d-2a7c6b5f0e93\",\"signature\":\"utF3ICUjKwDZ6M-9lraPjVzNj-pGTIS4iaeyjgojuJAFM_rJO1Kzb4HlRD02ddQRmTLCCO8URyc25GUnRfUhgg\"}",
+          "sealed": "vqmr3KUitUgwi___N2orWbWAkbVQW9B33XFrA8Hr8_cWAiAn4S_YmYl-H7NH35lfkm5l8jXejRVmXcWAi_T1z5NBACTMVSoLoIpr-L9kZu8A0Jvzz3OKfK1FBoPwUCGM_ePHE5QpXH8DmnG2bc6JKCopBl20THV1bHWkjD5QXpJPUsnL3jsALknAxaXsaICL1M9o54Z6cT6oG4tABBNvhGct3d_a-4EFM0Rj"
+        }
+      ]
+    },
+    {
+      "about": "frame 0 then frame 2",
+      "channel": "seeded-renewal",
+      "id": "frame.skipped",
+      "openWith": "clientToHostKey",
+      "side": "both",
+      "steps": [
+        {
+          "opens": "{\"renew\":{\"deviceId\":\"9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01\"}}",
+          "sealed": "np5sGsBznuzFaQvttQylccv2qqddA88SgH6hKc5PYjduazaxJ0MMrP30fNHri63bOxJ4NDvluMe2dFunQ5y3OX-x1F6BL5mqWW4RnuU"
+        },
+        {
+          "error": "frame",
+          "sealed": "bNILF98MoTC3GsAvdtrlNqJTc1WeGpz3Xv5_3Jq_doUgHJQyFr06sMj6MkQno1kUbezQvZXb83DVQ3umuMr212ZBZs-bThl1MA6_VZeQ310do8TJ5fkWZLriwBdbHigqdanbh_J8kL7yNm4bxxjvGppQ8zrcwIpFtzqaqs5znoNk-5Yz5wPdSEeUv6wSE0F-h-fpoVfozgQy5Oa1IP7K8JRPpwMPOwN05rZOUFwko6ZZtIUvMpq-iO0Wt3PoFIesD_j8wBHNizZ-bmGLPmrf-yZwnskb098VSCkkQ4EP7XQ9em4ci6N8GKpWzwTve0QTqZA_hgWQNQn2-xGWWzgwQPHTwSGHpC_VqZEX6uIp162ZJTV3zl772z-ChhC2vEMRESrqdVEly9WAKOS72WiOPdArFmFJAjykMYPMgsgzhK9XNnk5-900otmS8DLPWXlfc8bwbw3Tfv9YyrpNKpkyDVhBz6RRZTsanrkYNcUw64eqb9IVz8cp00fZmUTHNCd6QBAncZUsTbiTlfAAsdy9LHYYQ9JF1a1b-Y0Ek5Piwf5epSh8PHysIyMLCVpXmBxL4rnBGimufcZ1lnYy_VkRProImtdgw76VJODYyIGMLRkfTAXteKOy8Be94C94dKX-1R6Ltl7Nj2g2T_1Tajza_VmhqF2AlvDRs5nlLTiBiJiC7iv6IKtJTFKQ1yEu-_kXFugn5abk6VOW6wBNkvMG_aeJibwCEqKcLxDxn8Bq2sMZb1cKpSrAmXszGjz-ODen5tJFOh5_KPYf_ti0rjvPfcdARMNoh-OLZyW62wzYxmJ0WE64KxIAIyb4LB6XAvA17PKn5H3P6qTIUd89eRI0vKt5o8CyizIGsEMy9d5sAUdBY5IWZsoaCaze7yQm4fnEPv1vvnNQyUrp6ckxdcJHqkH1WtVefhrm5n-zMn1UOAHmDX_ROniVV7ws6dUDpq30aO2wd8ZTYGeRvBR0vdni97mU0y5cdWVs5l0g4xs2wURlFDwy3gitQ9A17sjjBM6OmBWi8RBfcYJ0elrvyrE21MEFMzWWQA7MYswGMum-0E2iKSBukyf_zA5R6_oHNVgCnnm-0GxfAJKjRoGCn4ASmRMlaHjCgLskqAFElp6-JrP0TM-udImpsE4YQU1hpnOEKbfyotP2JSJhrXagYr7vDSKqHNwZtfC23SwI_V0jc1ZmCZxH_blUOzmKDschNA0nVda9e3kUreybtbPUVLO5H7GRcOs-lCbH7lrPqxpNazqIWy-Tpab1SoPcQnsR6X-tFxaJgiTe4JQX6un8Q25pMMSS6P2Ytb9nWIXT16q4qpYJhWnVCdOKN9QWpwg2keRG5iHDQm7q_uQalkxVvI3h5RnK1RcriIEGKuA5WqG--QlM53xAofjux3klL518CWZRLXu4j7jzs4-b4Rka4ZDlNWgiFoYM6qRAbpT7xNNuKJmhI5Y-qYgm6uM8LSw22CYfaKpq6eAeOUt2JCrRNccB-Wx78w"
+        }
+      ]
+    },
+    {
+      "about": "the host's own frame 0 reflected back to it",
+      "channel": "seeded-renewal",
+      "id": "frame.wrongDirection",
+      "openWith": "clientToHostKey",
+      "side": "both",
+      "steps": [
+        {
+          "error": "frame",
+          "sealed": "GLmOVblS0x0kNnB9Te_XPOPNZNaSKZZCu24YcC5tTzg1TCX54cvhq7VSpmGYbp3mwjgxnoa1rF23mVDcSBYYwrcdklMyo7jfjV6_VYgLLmMVg2Ao5ZXFFFPeEAwW4Md31PSBnNpSr3QR5aCesJJP5FFxCWIOiin239QKKTBcFajQY3uoUq-iV4H1lyAI33NR3Og8mc9cj9HXtQJ2yWyrDf6XrgJVnoRp0LRCIjg40UM923PL_iloagnNjxHqAxc7pALCxC-mwiymavFjnWTv3ftp2A_9xi4ed6_oUD8iLgNEvm4TRqOezZmgUgFjMEDQaKQKT6j3JeSZj1SxwNcikW2ncDehe74-aeygOxQ1VGRtVt6SGFutGwFiaHrvMBy89qzOnYNqU68AuWcPT3oquZlNNS_YT5eAcO8i_eDcS6UkvZuTHRMXQwTRoVEbKSSHXcVqFfApEUZtofSoDwqar5pojxC1zgo"
+        }
+      ]
+    },
+    {
+      "about": "frame 0 of channel rfc7748 (another connection's keys)",
+      "channel": "seeded-renewal",
+      "id": "frame.wrongKey",
+      "openWith": "clientToHostKey",
+      "side": "both",
+      "steps": [
+        {
+          "error": "frame",
+          "sealed": "WSA9cqpBLhIPt8PXbBUQKSyUyU02Hd9_eOpYEXIXqC73rzZD8dgnQg1eQ6E"
+        }
+      ]
+    },
+    {
+      "about": "frame 0 with one extra byte",
+      "channel": "seeded-renewal",
+      "id": "frame.appendedByte",
+      "openWith": "clientToHostKey",
+      "side": "both",
+      "steps": [
+        {
+          "error": "frame",
+          "sealed": "np5sGsBznuzFaQvttQylccv2qqddA88SgH6hKc5PYjduazaxJ0MMrP30fNHri63bOxJ4NDvluMe2dFunQ5y3OX-x1F6BL5mqWW4RnuUA"
+        }
+      ]
+    },
+    {
+      "about": "the client's frame 0 opened with the client's incoming key",
+      "channel": "seeded-renewal",
+      "id": "frame.clientOpensOwnFrame",
+      "openWith": "hostToClientKey",
+      "side": "both",
+      "steps": [
+        {
+          "error": "frame",
+          "sealed": "np5sGsBznuzFaQvttQylccv2qqddA88SgH6hKc5PYjduazaxJ0MMrP30fNHri63bOxJ4NDvluMe2dFunQ5y3OX-x1F6BL5mqWW4RnuU"
+        }
+      ]
+    }
+  ],
+  "header": {
+    "covers": "wonder-sealed-v1: X25519, HKDF-SHA256 key schedule, ChaCha20-Poly1305 framing, nonces and sequence, the renewal exchange, and every refused hello, welcome and frame",
+    "file": "sealed.json",
+    "format": "cupola-crypto-oracle-v1",
+    "generator": "crates/wonderd/tests/crypto_oracle.rs",
+    "regenerate": "not possible: the Rust host that generated these (crates/wonderd/tests/crypto_oracle.rs, last at main 664cd4636) is removed; the values are frozen",
+    "seeds": "scalar(label) = SHA-256(\"cupola-crypto-oracle-v1/\" || label)",
+    "sources": [
+      "crates/wonderd/src/rpc/sealed.rs",
+      "crates/wonderd/src/rpc/server.rs (open_sealed, renew_sealed)",
+      "docs/protocol/RPC.md",
+      "tests/contracts/native/sealed-v1.json"
+    ]
+  },
+  "hellos": [
+    {
+      "about": "this version's hello",
+      "accepted": true,
+      "hello": "{\"v\":\"wonder-sealed-v1\",\"clientKey\":\"_PDTcMBoz76AYDFCzE5K-_xGVMOKlzlrrEsbBbxGLjk\"}",
+      "id": "hello.valid",
+      "side": "host"
+    },
+    {
+      "about": "a valid hello padded with spaces to exactly MAX_HANDSHAKE_BYTES",
+      "accepted": true,
+      "hello": "{\"v\":\"wonder-sealed-v1\",\"clientKey\":\"_PDTcMBoz76AYDFCzE5K-_xGVMOKlzlrrEsbBbxGLjk\"}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              ",
+      "id": "hello.paddedTo4096",
+      "side": "host"
+    },
+    {
+      "about": "MAX_HANDSHAKE_BYTES + 1 bytes",
+      "error": "handshake",
+      "hello": "{\"v\":\"wonder-sealed-v1\",\"clientKey\":\"_PDTcMBoz76AYDFCzE5K-_xGVMOKlzlrrEsbBbxGLjk\"}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               ",
+      "id": "hello.oversized",
+      "side": "host"
+    },
+    {
+      "about": "no text",
+      "error": "handshake",
+      "hello": "",
+      "id": "hello.empty",
+      "side": "host"
+    },
+    {
+      "about": "{}",
+      "error": "handshake",
+      "hello": "{}",
+      "id": "hello.emptyObject",
+      "side": "host"
+    },
+    {
+      "about": "v is wonder-sealed-v0",
+      "error": "handshake",
+      "hello": "{\"clientKey\":\"_PDTcMBoz76AYDFCzE5K-_xGVMOKlzlrrEsbBbxGLjk\",\"v\":\"wonder-sealed-v0\"}",
+      "id": "hello.oldVersion",
+      "side": "host"
+    },
+    {
+      "about": "clientKey is not 32 bytes",
+      "error": "handshake",
+      "hello": "{\"clientKey\":\"short\",\"v\":\"wonder-sealed-v1\"}",
+      "id": "hello.shortKey",
+      "side": "host"
+    },
+    {
+      "about": "a field the hello does not define",
+      "error": "handshake",
+      "hello": "{\"clientKey\":\"_PDTcMBoz76AYDFCzE5K-_xGVMOKlzlrrEsbBbxGLjk\",\"extra\":1,\"v\":\"wonder-sealed-v1\"}",
+      "id": "hello.extraField",
+      "side": "host"
+    },
+    {
+      "about": "clientKey in standard base64 with padding",
+      "error": "handshake",
+      "hello": "{\"clientKey\":\"/PDTcMBoz76AYDFCzE5K+/xGVMOKlzlrrEsbBbxGLjk=\",\"v\":\"wonder-sealed-v1\"}",
+      "id": "hello.standardAlphabet",
+      "side": "host"
+    },
+    {
+      "about": "the all-zero X25519 point",
+      "error": "handshake",
+      "hello": "{\"clientKey\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"v\":\"wonder-sealed-v1\"}",
+      "id": "hello.smallOrderKey",
+      "side": "host"
+    }
+  ],
+  "nonces": [
+    {
+      "counter": "0",
+      "nonceHex": "000000000000000000000000"
+    },
+    {
+      "counter": "1",
+      "nonceHex": "000000000000000000000001"
+    },
+    {
+      "counter": "255",
+      "nonceHex": "0000000000000000000000ff"
+    },
+    {
+      "counter": "256",
+      "nonceHex": "000000000000000000000100"
+    },
+    {
+      "counter": "65536",
+      "nonceHex": "000000000000000000010000"
+    },
+    {
+      "counter": "4294967296",
+      "nonceHex": "000000000000000100000000"
+    },
+    {
+      "counter": "9223372036854775808",
+      "nonceHex": "000000008000000000000000"
+    },
+    {
+      "counter": "18446744073709551614",
+      "nonceHex": "00000000fffffffffffffffe"
+    }
+  ],
+  "oversizedFrame": {
+    "about": "the sealed socket's WebSocket message and frame cap (rpc/server.rs MAX_SEALED_FRAME_BYTES = MAX_REQUEST_BYTES + 1024 + TAG_BYTES); a larger binary message closes the socket before it is opened. The cipher itself has no limit (a 300 KiB frame opens in reference_channel_matches_production).",
+    "id": "frame.oversized",
+    "kind": "rule",
+    "maxPlaintextBytes": 263168,
+    "maxRequestBytes": 262144,
+    "maxSealedFrameBytes": 263184,
+    "refusedSealedFrameBytes": 263185,
+    "side": "host",
+    "source": "rule (rpc/server.rs); not executed here"
+  },
+  "version": "wonder-sealed-v1",
+  "welcomes": [
+    {
+      "about": "the welcome for this client, origin and pinned key",
+      "channel": "seeded-renewal",
+      "clientToHostKey": "5f2671790c9603a4136a9b045a6ceaf5c6318d3e9b3b67096d9da126d4189df6",
+      "hostToClientKey": "046ed61b1d0dd91f2917f6374417ee1e2aa3207ea590ccb319db12610b16f42d",
+      "id": "welcome.valid",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "side": "client",
+      "welcome": "{\"serverKey\":\"n4nCbP3mDsGTRTW-UDBg8taehIA5DL61PbmBpd0zgHU\",\"proof\":{\"hostKey\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w\",\"signature\":\"N2BvyksJnA3LggceHwbrl9mEWwgwzItgm3SqUpzIWTbrRrNVPIa81qxwp6gfnFT37b4N_u_rrGZsNaCzmSV0NA\"}}"
+    },
+    {
+      "about": "a valid welcome padded with spaces to exactly MAX_HANDSHAKE_BYTES",
+      "channel": "seeded-renewal",
+      "clientToHostKey": "5f2671790c9603a4136a9b045a6ceaf5c6318d3e9b3b67096d9da126d4189df6",
+      "hostToClientKey": "046ed61b1d0dd91f2917f6374417ee1e2aa3207ea590ccb319db12610b16f42d",
+      "id": "welcome.paddedTo4096",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "side": "client",
+      "welcome": "{\"serverKey\":\"n4nCbP3mDsGTRTW-UDBg8taehIA5DL61PbmBpd0zgHU\",\"proof\":{\"hostKey\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w\",\"signature\":\"N2BvyksJnA3LggceHwbrl9mEWwgwzItgm3SqUpzIWTbrRrNVPIa81qxwp6gfnFT37b4N_u_rrGZsNaCzmSV0NA\"}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               "
+    },
+    {
+      "about": "a valid welcome padded to MAX_HANDSHAKE_BYTES + 1",
+      "channel": "seeded-renewal",
+      "error": "handshake",
+      "id": "welcome.oversized",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "side": "client",
+      "welcome": "{\"serverKey\":\"n4nCbP3mDsGTRTW-UDBg8taehIA5DL61PbmBpd0zgHU\",\"proof\":{\"hostKey\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w\",\"signature\":\"N2BvyksJnA3LggceHwbrl9mEWwgwzItgm3SqUpzIWTbrRrNVPIa81qxwp6gfnFT37b4N_u_rrGZsNaCzmSV0NA\"}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                "
+    },
+    {
+      "about": "no text",
+      "channel": "seeded-renewal",
+      "error": "handshake",
+      "id": "welcome.empty",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "side": "client",
+      "welcome": ""
+    },
+    {
+      "about": "{}",
+      "channel": "seeded-renewal",
+      "error": "handshake",
+      "id": "welcome.emptyObject",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "side": "client",
+      "welcome": "{}"
+    },
+    {
+      "about": "JSON null",
+      "channel": "seeded-renewal",
+      "error": "handshake",
+      "id": "welcome.null",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "side": "client",
+      "welcome": "null"
+    },
+    {
+      "about": "serverKey only",
+      "channel": "seeded-renewal",
+      "error": "handshake",
+      "id": "welcome.noProof",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "side": "client",
+      "welcome": "{\"serverKey\":\"n4nCbP3mDsGTRTW-UDBg8taehIA5DL61PbmBpd0zgHU\"}"
+    },
+    {
+      "about": "a field the welcome does not define. The Rust client (rpc/client.rs, Welcome has deny_unknown_fields) refuses it; the phone (Swift JSONDecoder) and clients/chrome/link ignore it. A host must not add welcome fields while the Rust client is in use.",
+      "channel": "seeded-renewal",
+      "error": "handshake",
+      "id": "welcome.extraField",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "side": "client",
+      "welcome": "{\"extra\":1,\"proof\":{\"hostKey\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w\",\"signature\":\"N2BvyksJnA3LggceHwbrl9mEWwgwzItgm3SqUpzIWTbrRrNVPIa81qxwp6gfnFT37b4N_u_rrGZsNaCzmSV0NA\"},\"serverKey\":\"n4nCbP3mDsGTRTW-UDBg8taehIA5DL61PbmBpd0zgHU\"}"
+    },
+    {
+      "about": "proof.hostKey is a number",
+      "channel": "seeded-renewal",
+      "error": "handshake",
+      "id": "welcome.proofNotString",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "side": "client",
+      "welcome": "{\"proof\":{\"hostKey\":1,\"signature\":\"N2BvyksJnA3LggceHwbrl9mEWwgwzItgm3SqUpzIWTbrRrNVPIa81qxwp6gfnFT37b4N_u_rrGZsNaCzmSV0NA\"},\"serverKey\":\"n4nCbP3mDsGTRTW-UDBg8taehIA5DL61PbmBpd0zgHU\"}"
+    },
+    {
+      "about": "a 31-byte serverKey",
+      "channel": "seeded-renewal",
+      "error": "handshake",
+      "id": "welcome.serverKeyShort",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "side": "client",
+      "welcome": "{\"proof\":{\"hostKey\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w\",\"signature\":\"N2BvyksJnA3LggceHwbrl9mEWwgwzItgm3SqUpzIWTbrRrNVPIa81qxwp6gfnFT37b4N_u_rrGZsNaCzmSV0NA\"},\"serverKey\":\"n4nCbP3mDsGTRTW-UDBg8taehIA5DL61PbmBpd0zgA\"}"
+    },
+    {
+      "about": "a 33-byte serverKey",
+      "channel": "seeded-renewal",
+      "error": "handshake",
+      "id": "welcome.serverKeyLong",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "side": "client",
+      "welcome": "{\"proof\":{\"hostKey\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w\",\"signature\":\"N2BvyksJnA3LggceHwbrl9mEWwgwzItgm3SqUpzIWTbrRrNVPIa81qxwp6gfnFT37b4N_u_rrGZsNaCzmSV0NA\"},\"serverKey\":\"n4nCbP3mDsGTRTW-UDBg8taehIA5DL61PbmBpd0zgHUA\"}"
+    },
+    {
+      "about": "serverKey with base64 padding",
+      "channel": "seeded-renewal",
+      "error": "handshake",
+      "id": "welcome.serverKeyPadded",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "side": "client",
+      "welcome": "{\"proof\":{\"hostKey\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w\",\"signature\":\"N2BvyksJnA3LggceHwbrl9mEWwgwzItgm3SqUpzIWTbrRrNVPIa81qxwp6gfnFT37b4N_u_rrGZsNaCzmSV0NA\"},\"serverKey\":\"n4nCbP3mDsGTRTW-UDBg8taehIA5DL61PbmBpd0zgHU=\"}"
+    },
+    {
+      "about": "signed by a host key other than the pinned one",
+      "channel": "seeded-renewal",
+      "error": "hostProof",
+      "id": "welcome.impostorHost",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "side": "client",
+      "welcome": "{\"serverKey\":\"n4nCbP3mDsGTRTW-UDBg8taehIA5DL61PbmBpd0zgHU\",\"proof\":{\"hostKey\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEZLK8FRwDug_GLGVHA4PpRJIqKh_5Oete09424d-1NHPMGqhAdYG9QwPVTpZ9gg6TgeUpMMyOUc86BxEprIsjQQ\",\"signature\":\"9sBY0Dleck2gooZaUrd3VrGz1vV5LF3is4ppH5iUvdl9aZ5VERTeqdMT4NFWLzUvML_mpwrRAC8u44_7k_LOYw\"}}"
+    },
+    {
+      "about": "signed by the pinned key for another origin",
+      "channel": "seeded-renewal",
+      "error": "hostProof",
+      "id": "welcome.otherOrigin",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "side": "client",
+      "welcome": "{\"serverKey\":\"n4nCbP3mDsGTRTW-UDBg8taehIA5DL61PbmBpd0zgHU\",\"proof\":{\"hostKey\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w\",\"signature\":\"vQiVVQUJJyUxKyM7DwMnU8-lpZD4pvwQl6InOTAOUUQEfcTo59vnx918EXEP7o7reM-IUvyEM5gTcB05pscU_Q\"}}"
+    },
+    {
+      "about": "a welcome made for another client key (a replayed welcome)",
+      "channel": "seeded-renewal",
+      "error": "hostProof",
+      "id": "welcome.otherClient",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "side": "client",
+      "welcome": "{\"serverKey\":\"n4nCbP3mDsGTRTW-UDBg8taehIA5DL61PbmBpd0zgHU\",\"proof\":{\"hostKey\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w\",\"signature\":\"j7TtGJ-Zc1ZtTdqmnKK6FJ_d8EdrcWRYUuJGM6gnWIsjHQpgfjjM7Dp3QLCbQlWXgBEiaesi7g0VDddE_PcTyQ\"}}"
+    },
+    {
+      "about": "the valid welcome with one signature bit flipped",
+      "channel": "seeded-renewal",
+      "error": "hostProof",
+      "id": "welcome.flippedSignature",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "side": "client",
+      "welcome": "{\"proof\":{\"hostKey\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w\",\"signature\":\"N2BvyksJnA3LggYeHwbrl9mEWwgwzItgm3SqUpzIWTbrRrNVPIa81qxwp6gfnFT37b4N_u_rrGZsNaCzmSV0NA\"},\"serverKey\":\"n4nCbP3mDsGTRTW-UDBg8taehIA5DL61PbmBpd0zgHU\"}"
+    },
+    {
+      "about": "a correctly signed welcome naming the all-zero X25519 point",
+      "channel": "seeded-renewal",
+      "error": "handshake",
+      "id": "welcome.smallOrderServerKey",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "uUzqtZa6kL-sV18HwQXBRFvGisRWAqH_8ROw6OJdNgE",
+      "side": "client",
+      "welcome": "{\"serverKey\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"proof\":{\"hostKey\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w\",\"signature\":\"7B0GgdhSUBK5-yBpdR299-3NnclqYshn2M5cFZUwAPq9rkVMcIqwyjf4qLJMwrntgTUeRpbAGie3EZwdfeKpCw\"}}"
+    },
+    {
+      "about": "the valid welcome checked against the pin of another host key",
+      "channel": "seeded-renewal",
+      "error": "hostProof",
+      "id": "welcome.wrongPin",
+      "origin": "https://r-k7x2q.getcupola.app",
+      "pin": "W0eCDcZVJIMWFe5sMtxVatsYOrCQWy9-vY0JwXxKvV0",
+      "side": "client",
+      "welcome": "{\"serverKey\":\"n4nCbP3mDsGTRTW-UDBg8taehIA5DL61PbmBpd0zgHU\",\"proof\":{\"hostKey\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWSWv0aScy3nhb8OGCF6_n1ARIBlhUBLWClHsKcmXttE6AjdW5lD3JCHGE9ikItNyz1tCUXQJX8XqbHFYhAxN3w\",\"signature\":\"N2BvyksJnA3LggceHwbrl9mEWwgwzItgm3SqUpzIWTbrRrNVPIa81qxwp6gfnFT37b4N_u_rrGZsNaCzmSV0NA\"}}"
+    }
+  ]
+}

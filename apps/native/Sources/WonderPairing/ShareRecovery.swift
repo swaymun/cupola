@@ -7,9 +7,10 @@ import Foundation
 /// always gets a new item, even with identical content.
 public struct PendingShare: Codable, Identifiable, Sendable {
     public enum Destination: Codable, Equatable, Sendable {
-        /// An existing thread. `attach` asks the computer for its conversation first.
+        /// An existing thread. `attach` asks the computer for its conversation
+        /// first (route-era computers; a T3 thread is always a chat).
         case existing(targetID: String, projectID: String, reference: String, conversationID: String?, attach: Bool)
-        /// A new Project thread, created with exactly `request`.
+        /// A new Project thread, created with exactly `request` (T3's encoded `thread.create`).
         case newThread(projectID: String, request: Data)
     }
     public struct File: Codable, Equatable, Sendable {
@@ -33,9 +34,8 @@ public struct PendingShare: Codable, Identifiable, Sendable {
     public let title: String
     public let createdAt: Date
     public var conversationID: String?
-    /// Verified uploads, by file ID.
+    /// Verified uploads, by file ID: the attachments T3 holds for the message.
     public var uploads: [String: ConversationFile] = [:]
-    public var uploadIDs: [String: String]?
     public var request: SendRequest?
 
     public init(id: String = UUID().uuidString.lowercased(), host: String, deviceID: String, target: String, destination: Destination,

@@ -13,8 +13,8 @@
 launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture send-states --fixture host-down
 wait --id open-sidebar --timeout 30
 sidebar open
-wait --id pinned-thread:codex:read-fixture --timeout 20
-tap --id pinned-thread:codex:read-fixture
+wait --id pinned-thread:codex:fixture-parent-conversation --timeout 20
+tap --id pinned-thread:codex:fixture-parent-conversation
 wait --id message-draft --timeout 15
 wait --id composer-rescue-restart --timeout 40
 wait --contains "Cupola stopped on" --timeout 5
@@ -25,8 +25,8 @@ shot rescue-chats
 launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture send-states --fixture host-down
 wait --id open-sidebar --timeout 30
 sidebar open
-wait --id pinned-thread:codex:read-fixture --timeout 20
-tap --id pinned-thread:codex:read-fixture
+wait --id pinned-thread:codex:fixture-parent-conversation --timeout 20
+tap --id pinned-thread:codex:fixture-parent-conversation
 wait --id message-draft --timeout 15
 wait --id composer-rescue-restart --timeout 40
 tap --id composer-rescue-restart
@@ -37,8 +37,8 @@ shot rescue-reconnected
 launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture send-states --fixture host-down --fixture host-down-early --fixture host-down-stays
 wait --id open-sidebar --timeout 30
 sidebar open
-wait --id pinned-thread:codex:read-fixture --timeout 20
-tap --id pinned-thread:codex:read-fixture
+wait --id pinned-thread:codex:fixture-parent-conversation --timeout 20
+tap --id pinned-thread:codex:fixture-parent-conversation
 
 wait --id chat-rescue-restart --timeout 60
 wait --contains "Cupola stopped on" --timeout 5

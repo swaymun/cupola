@@ -26,6 +26,9 @@ launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-un
 wait --id open-sidebar --timeout 30
 sidebar open
 tap --id sidebar-settings
+# This iPhone sits below Agents; on the folded cover Chats starts under the fold.
+reveal up --id settings-chats
+tap --id settings-chats
 reveal up --id settings-open-links --max 6
 wait --id settings-open-links --contains "In Cupola" --timeout 10
 tap --id settings-open-links

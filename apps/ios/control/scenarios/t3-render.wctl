@@ -1,0 +1,34 @@
+# On a computer that serves T3, a forked chat shows T3's lines that are not work as quiet rows in the timeline, none of them the generic "New activity" row: the fork, a notice, the owner's answers to two questions (option labels, not values), a Codex chat it started, a secret still waiting (its card answers it) with the agent's reason, and a linked machine with its access. Scripted T3 server only, no model
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,notices
+assert --path t3wire.active --equals true --timeout 20
+assert --path t3wire.live --equals true --timeout 20
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-thread:claude:thread:fixture:notices --timeout 20
+tap --id project-thread:claude:thread:fixture:notices
+# The waiting secret opens as its card (t3-wire-services answers it); the Secret pill returns to the chat.
+wait --id secret-label --timeout 15
+tap --id question-dock-open
+wait --id secret-label --gone --timeout 10
+wait --contains "The preview is ready to deploy once the staging key is saved." --timeout 15
+wait --id "thread-notice:run:thread:fixture:notices:1/item:thread:fixture:notices:question" --contains "Which branch should the preview build from?: The release branch"
+wait --id "thread-notice:run:thread:fixture:notices:1/item:thread:fixture:notices:question" --contains "What should the preview include?: Changelog"
+wait --id "thread-notice:run:thread:fixture:notices:1/item:thread:fixture:notices:created" --contains "Started a Codex chat · Write the release notes"
+wait --id "thread-notice:run:thread:fixture:notices:1/item:thread:fixture:notices:secret" --contains "Staging API key · Waiting for you. To deploy the preview to staging."
+wait --id "thread-notice:run:thread:fixture:notices:1/item:thread:fixture:notices:link" --contains "Linked Studio · Auto-accept edits"
+wait --contains "New activity" --gone --timeout 5
+driver on
+assert --path t3wire.open.thread:fixture:notices.status --equals '"live"' --timeout 15
+assert --path t3wire.open.thread:fixture:notices.turnStatus --equals '"completed"'
+assert --path t3wire.chatRouteRequests --equals '[]'
+driver off
+shot t3-render-notices
+# The first lines are above the fold on the folded Duo: scroll up to them.
+swipe down --in conversation-scroll
+wait --id "thread-notice:t3-item:item:thread:fixture:notices:fork/item:thread:fixture:notices:fork" --contains "Forked from another chat" --timeout 10
+wait --id "thread-notice:t3-item:item:thread:fixture:notices:notice/item:thread:fixture:notices:notice" --contains "Claude Code was updated to 2.3. New runs use it."
+# T3 Code v0.1.10 leaves this under a run its restart cancelled: the title, then the reason.
+wait --id "thread-notice:t3-item:item:thread:fixture:notices:server-recovery/item:thread:fixture:notices:server-recovery" --contains "Server restarted. Cancelled because the server restarted before the provider work completed."
+shot t3-render-notices-top

@@ -5,36 +5,39 @@
 # and a horizontal fold (the tall unfolded window, hinge across the middle) keeps the header to one row: sidebar, title, Usage.
 # Shots are named by picture shape: `wide` is the vertical hinge (header inline, rail on the right), `tall` the horizontal one.
 # Folded (cover) then unfolded (inner, primary-1).
+# On T3 the access chip is T3's Permissions menu (t3-mode-menu; t3-wire-modes asserts the old chip is gone), after voice.
 hinge 0
 orient portrait
 launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture project-speed --fixture send-states --fixture voice-preview --fixture open-project-thread --fixture long-thread-title
-wait --id project-composer-access --timeout 30
+wait --id t3-mode-menu --timeout 30
 wait --id conversation-loading --gone --timeout 15
-order --axis x --ids project-composer-access,dictate-message,voice-start
+order --axis x --ids composer-actions,dictate-message,voice-start,t3-mode-menu
 wait --id fork-from-here --gone --timeout 3
-wait --id context-usage-ring --timeout 10
+# The context ring shows only once T3 reports the thread's usage (T3Projection.contextUsage); these fixtures report
+# none, so it is absent here (demo-tour asserts it).
+wait --id context-usage-ring --gone --timeout 10
 shot ux-duo-1-after-duo-folded-chat
 hinge 180
 orient portrait
-wait --id project-composer-access --timeout 20
+wait --id t3-mode-menu --timeout 20
 wait --id conversation-loading --gone --timeout 15
-order --axis x --ids project-composer-access,dictate-message,voice-start
+order --axis x --ids composer-actions,dictate-message,voice-start,t3-mode-menu
 shot ux-duo-1-after-duo-unfolded-wide-chat --display primary-1
 orient landscape-left
-wait --id project-composer-access --timeout 20
+wait --id t3-mode-menu --timeout 20
 wait --id conversation-loading --gone --timeout 15
-order --axis x --ids project-composer-access,dictate-message,voice-start
+order --axis x --ids composer-actions,dictate-message,voice-start,t3-mode-menu
 shot ux-duo-1-after-duo-unfolded-tall-chat --display primary-1
 # Dark, folded then unfolded wide.
 hinge 0
 orient portrait
 launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture project-speed --fixture send-states --fixture voice-preview --fixture open-project-thread --fixture long-thread-title --fixture theme --arg cupola-dark
-wait --id project-composer-access --timeout 30
+wait --id t3-mode-menu --timeout 30
 wait --id conversation-loading --gone --timeout 15
-order --axis x --ids project-composer-access,dictate-message,voice-start
+order --axis x --ids composer-actions,dictate-message,voice-start,t3-mode-menu
 shot ux-duo-1-after-duo-folded-dark-chat
 hinge 180
 orient portrait
-wait --id project-composer-access --timeout 20
+wait --id t3-mode-menu --timeout 20
 wait --id conversation-loading --gone --timeout 15
 shot ux-duo-1-after-duo-unfolded-wide-dark-chat --display primary-1

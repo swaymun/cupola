@@ -1,0 +1,16 @@
+# Several computers: an Agents page's title is the computer menu and switches computers. Fixture computers only, no model.
+# devices: iphone
+# Source: AgentsComputerPage (SettingsPages.swift).
+launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture project-actions --fixture several-computers
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id sidebar-settings --timeout 10
+tap --id sidebar-settings
+wait --id settings-keep-working --timeout 10
+tap --id settings-keep-working
+wait --id settings-computer-menu --contains "Synthetic fixture" --timeout 10
+shot settings-root-keep-working
+tap --id settings-computer-menu
+tap --label Studio --type Button
+wait --id settings-computer-menu --contains "Studio" --timeout 10
+shot settings-root-computer-menu

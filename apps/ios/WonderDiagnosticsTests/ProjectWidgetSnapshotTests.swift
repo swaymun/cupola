@@ -181,79 +181,59 @@ final class ProjectWidgetSnapshotTests: XCTestCase {
             MessageRecoveryURLProtocol.reset(); UserDefaults.standard.removeObject(forKey: fixture.key)
             NewChatDraftStore.remove(host: fixture.host); try? FileManager.default.removeItem(at: root)
         }
+        let computer = try await shortcutT3(fixture.model)
         let library = ConnectionLibrary(diagnosticModels: [fixture.model])
-        let address = ProjectShortcutAddress(host: fixture.host, device: "phone", project: "project-0")
+        let address = ProjectShortcutAddress(host: fixture.host, device: "phone", project: T3FixtureRecipe.IDs.cupolaProject)
         for text in [" ", String(repeating: "é", count: 32769)] {
-            do { _ = try await library.askShortcut(address, family: .codex, message: text); XCTFail("Invalid message sent") }
+            do { _ = try await library.askShortcut(address, family: .claude, message: text); XCTFail("Invalid message sent") }
             catch { }
         }
-        XCTAssertTrue(MessageRecoveryURLProtocol.bodies(path: "/api/v1/projects", includingEmpty: true).isEmpty)
-        try enqueueAskShortcut(fixture.model, family: .codex, creates: false)
-        MessageRecoveryURLProtocol.fail(path: "/api/v1/projects/project-0/threads", error: .networkConnectionLost)
-        do { _ = try await library.askShortcut(address, family: .codex, message: "Keep this request"); XCTFail("Unconfirmed creation reported sent") }
+        XCTAssertEqual(computer.commands, [])
+
+        // T3 never confirms the creation: the request stays reviewable and nothing is sent.
+        computer.loseCreate = true
+        do { _ = try await library.askShortcut(address, family: .claude, message: "Keep this request", timeout: .seconds(10)); XCTFail("Unconfirmed creation reported sent") }
         catch { }
+        computer.loseCreate = false
         let pending = try XCTUnwrap(NewChatDraftStore.savedMessages(host: fixture.host).first)
         XCTAssertEqual(pending.submittedBody, "Keep this request")
         XCTAssertEqual(pending.submittedDeviceID, "phone")
         XCTAssertNil(pending.preparedConversationID)
-        XCTAssertTrue(MessageRecoveryURLProtocol.bodies(path: "/api/v1/conversations/recovery-chat/messages").isEmpty)
+        XCTAssertFalse(computer.commands.contains("message.dispatch"))
         XCTAssertNil(library.shortcutNavigation)
 
-        MessageRecoveryURLProtocol.reset()
-        try enqueueAskShortcut(fixture.model, family: .codex)
-        MessageRecoveryURLProtocol.hold(path: "/api/v1/projects")
+        // A shortcut that times out while T3 holds its creation reports nothing sent.
+        computer.hold()
         do {
-            _ = try await library.askShortcut(address, family: .codex, message: "Timeout must not send", timeout: .milliseconds(40))
+            _ = try await library.askShortcut(address, family: .claude, message: "Timeout must not send", timeout: .milliseconds(500))
             XCTFail("Timed out request reported sent")
         } catch { }
-        MessageRecoveryURLProtocol.releaseHeld()
-        XCTAssertTrue(MessageRecoveryURLProtocol.bodies(path: "/api/v1/projects/project-0/threads").isEmpty)
-        XCTAssertEqual(NewChatDraftStore.savedMessages(host: fixture.host).map(\.requestID), [pending.requestID])
+        computer.discardHeld()
+        XCTAssertFalse(computer.commands.contains("message.dispatch"))
+        XCTAssertNil(library.shortcutNavigation)
 
-        MessageRecoveryURLProtocol.reset()
-        try enqueueAskShortcut(fixture.model, family: .codex)
-        do { _ = try await library.askShortcut(address, family: .claude, message: "Unavailable agent"); XCTFail("Unavailable agent sent") }
-        catch { }
-        XCTAssertTrue(MessageRecoveryURLProtocol.bodies(path: "/api/v1/projects/project-0/threads").isEmpty)
+        // An agent the computer cannot run is refused before T3 is asked.
+        let before = computer.commands
+        do { _ = try await library.askShortcut(address, family: .opencode, message: "Unavailable agent"); XCTFail("Unavailable agent sent") }
+        catch ProjectShortcutFailure.agent { }
+        XCTAssertEqual(computer.commands, before)
 
-        MessageRecoveryURLProtocol.reset()
-        try enqueueAskShortcut(fixture.model, family: .codex)
-        MessageRecoveryURLProtocol.hold(path: "/api/v1/projects")
-        let run = Task { @MainActor in try await library.askShortcut(address, family: .codex, message: "Do not send") }
-        for _ in 0..<100 {
-            if !MessageRecoveryURLProtocol.bodies(path: "/api/v1/projects", includingEmpty: true).isEmpty { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        // A replaced pairing never sends, even once T3 answers.
+        computer.hold()
+        let run = Task { @MainActor in try await library.askShortcut(address, family: .claude, message: "Do not send") }
+        for _ in 0..<1000 where !computer.heldCommands.contains("thread.create") { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(computer.heldCommands.contains("thread.create"))
         fixture.model.connection = try shortcutConnection(host: fixture.host, device: "replacement")
-        MessageRecoveryURLProtocol.releaseHeld()
+        computer.discardHeld()
         do { _ = try await run.value; XCTFail("Replaced pairing sent") } catch { }
-        XCTAssertTrue(MessageRecoveryURLProtocol.bodies(path: "/api/v1/projects/project-0/threads").isEmpty)
-        XCTAssertEqual(NewChatDraftStore.savedMessages(host: fixture.host).map(\.requestID), [pending.requestID])
+        XCTAssertFalse(computer.commands.contains("message.dispatch"))
+        XCTAssertNil(library.shortcutNavigation)
+        let dispatched = await computer.server.dispatched
+        XCTAssertTrue(dispatched.isEmpty)
     }
 
-    @MainActor private func enqueueAskShortcut(_ model: ConnectionModel, family: AgentFamily, creates: Bool = true) throws {
-        let project: [String: Any] = ["id":"project-0", "name":"Current project", "isIncluded":true,
-            "isPinned":false, "rootsRevision":7, "createdAt":"x", "folders":[[
-                "id":"primary", "path":"/fixture", "name":"Fixture", "isPrimary":true, "isAvailable":true]]]
-        MessageRecoveryURLProtocol.enqueue(path: "/api/v1/projects", method: "GET", body: try JSONSerialization.data(withJSONObject:
-            ["projects":[project], "families":[["family":family.rawValue, "available":true,
-                "capabilities":ProviderCapabilities.fixtureMacJSON(family)]], "modesVersion":1]))
-        MessageRecoveryURLProtocol.enqueue(path: "/api/v1/agent-options", method: "GET", body: try JSONSerialization.data(withJSONObject:
-            ["models":[["id":"fixture-default", "displayName":"Fixture", "agentFamily":family.rawValue, "hidden":false,
-                "isDefault":true, "defaultReasoningEffort":"low", "reasoningEfforts":[["id":"low", "label":"Low"]]]],
-             "allowedApprovalPolicies":[String]()]))
-        let thread: [String: Any] = ["reference":"wonder:recovery-chat", "conversationId":"recovery-chat", "title":"Review",
-            "family":family.rawValue, "updatedAt":1, "isPinned":false, "hasUnread":false, "isWorking":false]
-        if creates {
-            MessageRecoveryURLProtocol.enqueue(path: "/api/v1/projects/project-0/threads", method: "POST",
-                body: try JSONSerialization.data(withJSONObject: ["conversation":thread]))
-        }
-        var detail = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(try XCTUnwrap(model.projects.details["archived"]))) as? [String: Any])
-        detail["conversationId"] = "recovery-chat"; detail["family"] = family.rawValue; detail["isArchived"] = false
-        MessageRecoveryURLProtocol.enqueue(path: "/api/v1/project-conversations/recovery-chat", method: "GET",
-            body: try JSONSerialization.data(withJSONObject: detail))
-    }
-
+    // Status comes whole from T3's chat list: a chat waiting on an approval or
+    // a question needs input, a running one is working, the rest are idle.
     @MainActor func testProjectStatusShortcutRejectsIncompleteCatalogAndChangedPairing() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let fixture = try shortcutFixture(root: root)
@@ -261,64 +241,53 @@ final class ProjectWidgetSnapshotTests: XCTestCase {
             MessageRecoveryURLProtocol.reset(); UserDefaults.standard.removeObject(forKey: fixture.key)
             try? FileManager.default.removeItem(at: root)
         }
+        let computer = try await shortcutT3(fixture.model)
         let library = ConnectionLibrary(diagnosticModels: [fixture.model])
-        let address = ProjectShortcutAddress(host: fixture.host, device: "phone", project: "project-0")
-        let path = "/api/v1/projects/project-0/threads"
-        let partial = try JSONDecoder().decode(ProjectPartialFailure.self, from: Data(#"{"family":"codex","detail":"Unavailable"}"#.utf8))
-        let row = ProjectThreadSummary(reference: "wonder:missing", conversationId: "missing", title: "Unavailable chat", family: .codex, updatedAt: 1)
-        let oversized = (0..<301).map {
-            ProjectThreadSummary(reference: "wonder:row-\($0)", conversationId: "row-\($0)", title: "Work", family: .codex, updatedAt: 1)
-        }
-        // A missing exact read is unknown, never idle. An empty complete Project
-        // is distinct from an incomplete, looping or oversized catalog.
-        for (pages, expected) in [
-            ([ProjectThreadsPage(threads: [row], nextCursor: nil, partial: [])], "Current project: 0 working, 0 need input, 0 idle.\nStatus incomplete for 1 chat.\nUnavailable chat: Status unavailable" as String?),
-            ([ProjectThreadsPage(threads: [], nextCursor: nil, partial: [])], "Current project: 0 working, 0 need input, 0 idle."),
-            ([ProjectThreadsPage(threads: [], nextCursor: nil, partial: [partial])], nil),
-            ([ProjectThreadsPage(threads: oversized, nextCursor: nil, partial: [])], nil),
-            (Array(repeating: ProjectThreadsPage(threads: [], nextCursor: "repeat", partial: []), count: 2), nil),
-            ((0..<10).map { ProjectThreadsPage(threads: [], nextCursor: "page-\($0)", partial: []) }, nil)
-        ] {
-            MessageRecoveryURLProtocol.reset()
-            try enqueueProjectStatusCatalog(fixture.model)
-            for page in pages { MessageRecoveryURLProtocol.enqueue(path: path, body: try JSONEncoder().encode(page)) }
-            if let expected {
-                let result = try await library.shortcutProjectStatus(address)
-                XCTAssertEqual(result, expected)
-            }
-            else {
-                do { _ = try await library.shortcutProjectStatus(address); XCTFail("Incomplete catalogs cannot report all-clear") }
-                catch ProjectShortcutFailure.projectStatus { }
-            }
-            XCTAssertEqual(MessageRecoveryURLProtocol.bodies(path: path, includingEmpty: true).count, pages.count)
-        }
-        MessageRecoveryURLProtocol.reset()
-        try enqueueProjectStatusCatalog(fixture.model)
-        MessageRecoveryURLProtocol.hold(path: path)
+        let cupola = ProjectShortcutAddress(host: fixture.host, device: "phone", project: T3FixtureRecipe.IDs.cupolaProject)
+        let notes = ProjectShortcutAddress(host: fixture.host, device: "phone", project: T3FixtureRecipe.IDs.notesProject)
+        let status = try await library.shortcutProjectStatus(cupola)
+        XCTAssertEqual(status, "Cupola: 1 working, 1 needs input, 2 idle.\nPlan the release notes: Needs input\nAdd a dark mode toggle: Working")
+        let approval = ProjectShortcutAddress(host: fixture.host, device: "phone", project: T3FixtureRecipe.IDs.notesProject,
+                                              family: .claude, reference: "wonder:" + T3FixtureRecipe.IDs.approvalThread)
+        XCTAssertEqual(ProjectShortcutAddress(id: approval.id), approval, "T3's IDs survive the saved shortcut")
+        let chat = try await library.shortcutStatus(approval)
+        XCTAssertEqual(chat, "Clean up old drafts: Needs input")
+        // The chat named under another Project is not this one.
+        let moved = ProjectShortcutAddress(host: fixture.host, device: "phone", project: T3FixtureRecipe.IDs.cupolaProject,
+                                           family: .claude, reference: "wonder:" + T3FixtureRecipe.IDs.approvalThread)
+        do { _ = try await library.shortcutStatus(moved); XCTFail("A chat in another Project reported status") }
+        catch ProjectShortcutFailure.thread { }
+
+        // A chat list that has not caught up is never reported, with or without a deadline.
+        computer.hold()
+        await computer.server.dropConnections()
+        for _ in 0..<1000 where fixture.model.t3?.store.shell.status == .live { try await Task.sleep(for: .milliseconds(10)) }
         let start = ContinuousClock.now
-        do { _ = try await library.shortcutProjectStatus(address, timeout: .milliseconds(30)); XCTFail("Must time out") }
+        do { _ = try await library.shortcutProjectStatus(notes, timeout: .milliseconds(30)); XCTFail("Must time out") }
         catch ProjectShortcutFailure.timedOut { }
         XCTAssertLessThan(start.duration(to: .now), .seconds(1))
-        MessageRecoveryURLProtocol.reset()
-        try enqueueProjectStatusCatalog(fixture.model)
-        MessageRecoveryURLProtocol.enqueue(path: path, body: try JSONEncoder().encode(ProjectThreadsPage(threads: [], nextCursor: nil, partial: [])))
-        MessageRecoveryURLProtocol.hold(path: path)
-        let run = Task { try await library.shortcutProjectStatus(address) }
-        for _ in 0..<100 where MessageRecoveryURLProtocol.bodies(path: path, includingEmpty: true).isEmpty {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        XCTAssertEqual(MessageRecoveryURLProtocol.bodies(path: path, includingEmpty: true).count, 1)
+        let run = Task { try await library.shortcutProjectStatus(notes) }
+        try await Task.sleep(for: .milliseconds(200))
         fixture.model.connection = try shortcutConnection(host: fixture.host, device: "replacement")
-        MessageRecoveryURLProtocol.releaseHeld()
+        computer.releaseHeld()
         do { _ = try await run.value; XCTFail("A replaced pairing cannot return status") } catch { }
         XCTAssertNil(library.shortcutNavigation)
     }
 
-    @MainActor private func enqueueProjectStatusCatalog(_ model: ConnectionModel) throws {
-        var project = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(try XCTUnwrap(model.projects.projects.first))) as? [String: Any])
-        project["name"] = "Current project"
-        MessageRecoveryURLProtocol.enqueue(path: "/api/v1/projects", body: try JSONSerialization.data(withJSONObject:
-            ["projects":[project], "families":[]]))
+    /// The scripted T3 computer behind the fixture's connection, its chat list live.
+    @MainActor private func shortcutT3(_ model: ConnectionModel) async throws -> ShortcutT3Computer {
+        let computer = ShortcutT3Computer()
+        model.diagnosticT3Pipe = computer
+        let reachable = await model.connectionReady()
+        XCTAssertTrue(reachable)
+        let shell = await model.t3ShortcutShell()
+        XCTAssertNotNil(shell)
+        for _ in 0..<1000 where model.projects.t3Providers == nil ||
+            !model.projects.includedProjects.contains(where: { $0.id == T3FixtureRecipe.IDs.cupolaProject }) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertNotNil(model.projects.t3Providers)
+        return computer
     }
 
     @MainActor private func shortcutConnection(host: String, device: String, origin: String = "https://camera-unit.invalid",
@@ -387,4 +356,68 @@ final class ProjectWidgetSnapshotTests: XCTestCase {
         return (try shortcutModel(host: host, device: "phone", root: root), key, host)
     }
 
+}
+
+/// A scripted T3 computer for the shortcut tests. It records each command
+/// type the app sends. `loseCreate` drops the connection instead of passing a
+/// `thread.create` on, so T3 never confirms it; `hold()` keeps every frame
+/// until `releaseHeld()` or `discardHeld()` (which drops the connection).
+private final class ShortcutT3Computer: T3Pipe, @unchecked Sendable {
+    let server = T3ScriptedServer(recipe: T3FixtureRecipe(names: "projects,chats,running-turn,approval,question,providers")!)
+    private let base = T3ScriptedPipe()
+    private let lock = NSLock()
+    private var sent: [String] = []
+    private var held: [(Connection, String)]?
+    private var lose = false
+    init() { let server = server, base = base; Task { await server.serve(base) } }
+    var commands: [String] { lock.withLock { sent } }
+    var heldCommands: [String] { lock.withLock { (held ?? []).compactMap { Self.command($0.1) } } }
+    var loseCreate: Bool {
+        get { lock.withLock { lose } }
+        set { lock.withLock { lose = newValue } }
+    }
+    func hold() { lock.withLock { if held == nil { held = [] } } }
+    func releaseHeld() {
+        let frames = lock.withLock { let frames = held ?? []; held = nil; return frames }
+        for (connection, frame) in frames { connection.pass(frame) }
+    }
+    func discardHeld() {
+        let frames = lock.withLock { let frames = held ?? []; held = nil; return frames }
+        for connection in Set(frames.map { ObjectIdentifier($0.0) }).compactMap({ id in frames.first { ObjectIdentifier($0.0) == id }?.0 }) {
+            connection.drop()
+        }
+    }
+    func connect() async throws -> any T3PipeConnection { Connection(base: try await base.connect(), computer: self) }
+
+    private static func command(_ frame: String) -> String? {
+        guard let range = frame.range(of: #""type":""#) else { return nil }
+        let rest = frame[range.upperBound...]
+        return rest.firstIndex(of: "\"").map { String(rest[..<$0]) }.flatMap { $0.contains(".") ? $0 : nil }
+    }
+
+    fileprivate func take(_ frame: String, from connection: Connection) -> Bool {
+        lock.withLock {
+            if held != nil { held?.append((connection, frame)); return false }
+            if let command = Self.command(frame) {
+                if lose, command == "thread.create" { return false }
+                sent.append(command)
+            }
+            return true
+        }
+    }
+
+    final class Connection: T3PipeConnection, @unchecked Sendable {
+        let base: any T3PipeConnection
+        unowned let computer: ShortcutT3Computer
+        init(base: any T3PipeConnection, computer: ShortcutT3Computer) { self.base = base; self.computer = computer }
+        var frames: AsyncThrowingStream<String, Error> { base.frames }
+        var refusals: AsyncStream<T3SocketRefusal>? { base.refusals }
+        func send(_ frame: String) {
+            if computer.take(frame, from: self) { base.send(frame) }
+            else if computer.loseCreate, frame.contains(#""type":"thread.create""#) { drop() }
+        }
+        func pass(_ frame: String) { if computer.take(frame, from: self) { base.send(frame) } }
+        func drop() { (base as? T3ScriptedConnection)?.drop() }
+        func close() { base.close() }
+    }
 }

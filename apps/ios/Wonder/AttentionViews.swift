@@ -806,9 +806,10 @@ struct AttentionInboxView: View {
                 }
             }
         }
-        // As tall as its rows, scrolling past about four.
-        .fixedSize(horizontal: false, vertical: true)
+        // As tall as its rows, scrolling past about four. The cap goes inside the fixed size:
+        // outside it, the frame took all the height offered and left a band above and below two rows.
         .frame(maxHeight: rowHeight * 3.5)
+        .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("needs-you-list")
     }
@@ -846,7 +847,8 @@ struct SecretRequestView: View {
                 SecureField(summary.label, text: $value, prompt: Text(summary.label).foregroundStyle(theme.secondaryText))
                     .textFieldStyle(.wonder).autocorrectionDisabled().textInputAutocapitalization(.never)
                     .accessibilityIdentifier("secret-field")
-                Text("Saved in this Project’s Keychain vault on your computer. The agent receives a private reference.")
+                Text(request.t3 == nil ? "Saved in this Project’s Keychain vault on your computer. The agent receives a private reference."
+                     : "Kept on your computer for this request only. The agent receives a private reference.")
                     .font(.caption).foregroundStyle(theme.secondaryText).fixedSize(horizontal: false, vertical: true)
             }
             if let authenticationError { Text(authenticationError).font(.caption).foregroundStyle(theme.secondaryText).accessibilityIdentifier("secret-auth-error") }

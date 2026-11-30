@@ -32,15 +32,14 @@ New installation
      mkdir -p ~/.local/bin
      ln -s /Applications/Cupola.app/Contents/MacOS/cupola ~/.local/bin/cupola
 
-   If `cupola version` then says "command not found", add the folder to your
+   If `cupola --version` then says "command not found", add the folder to your
    PATH and open a new Terminal window:
 
      echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile
 
 3. Set up the host, start it now and at every login, and pair your iPhone:
 
-     cupola init
-     cupola service install
+     cupola setup --autostart
      cupola pair
 
    If macOS asks whether to open an app downloaded from the internet,
@@ -52,16 +51,16 @@ New installation
 
 4. Check that everything is ready:
 
-     cupola doctor
+     cupola status --check
      cupola status
 
    Screen sharing is off until you turn it on. To let your iPhone view and
    control this Mac's screen:
 
      cupola stop
-     cupola init --computer
+     cupola setup --computer
      cupola permissions grant
-     cupola service restart
+     cupola stop && cupola start
 
    and allow Screen Recording and Accessibility for Cupola in System
    Settings. Your iPhone stays paired. To allow viewing but not control,
@@ -76,7 +75,7 @@ Mac from anywhere, install Tailscale on this Mac and your iPhone, sign both in
 to the same tailnet and turn on HTTPS certificates for it. The host notices
 Tailscale by itself; there is no need to set up or pair again. `cupola routes`
 shows every way your iPhone can reach this Mac. To stop same Wi-Fi
-connections, run `cupola lan off` and `cupola service restart`.
+connections, run `cupola setup --lan off` and `cupola stop && cupola start`.
 
 
 Upgrading
@@ -86,9 +85,9 @@ A zip install has no update feed, so `cupola update` does not work on it:
 download each new zip. (Homebrew and the install.sh installer can update.)
 
 From an earlier Cupola.app: run `cupola stop`, replace
-/Applications/Cupola.app with the new one, then run `cupola service restart`
+/Applications/Cupola.app with the new one, then run `cupola stop && cupola start`
 (or `cupola start` if you never installed the login service). Do not run
-`cupola init` again; your iPhone stays paired.
+`cupola setup` again; your iPhone stays paired.
 
 From "Cupola CLI.app" (earlier releases used that name):
 
@@ -96,24 +95,24 @@ From "Cupola CLI.app" (earlier releases used that name):
      # Drag the new Cupola.app into Applications, then move
      # "/Applications/Cupola CLI.app" to the Trash.
      ln -sfn /Applications/Cupola.app/Contents/MacOS/cupola ~/.local/bin/cupola
-     cupola service restart
+     cupola stop && cupola start
      cupola status
 
-`cupola service restart` points the login service at Cupola.app; use
-`cupola start` instead if you never installed the service. Screen Recording,
+`cupola stop && cupola start` restarts the host from the new Cupola.app (the
+login service starts that same app at your next sign-in). Screen Recording,
 Accessibility and Automation permissions carry over, because the app keeps the
 same identity. macOS may ask once more about incoming network connections;
 choose Allow. If you installed Cupola with Homebrew, use
-`brew upgrade --cask cupola` and then `cupola service restart` instead.
+`brew upgrade --cask cupola` and then `cupola stop && cupola start` instead.
 
 
 Uninstalling
 ------------
 
-     cupola service uninstall
+     cupola stop --uninstall
      rm ~/.local/bin/cupola
 
-Run `cupola stop` instead of `cupola service uninstall` if you never
+Run `cupola stop` instead of `cupola stop --uninstall` if you never
 installed the login service. Then move /Applications/Cupola.app to the Trash.
 ~/.cupola is kept; delete it too only if you want to remove your
 conversations and pairing.

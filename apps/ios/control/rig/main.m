@@ -145,13 +145,17 @@ static uint64_t touchSender(void *client, NSString *wanted) {
     return sender;
 }
 
-/// Xcode 27.2 reports no Product for any digitizer, so no service matches by name. The
-/// simulator's own built-in digitizers (registered before this command's) are in display
-/// order: ordinal 0 is the primary (cover) display, 1 the inner one.
-static uint64_t builtInDigitizerSender(void *client, NSString *own, int ordinal) {
+/// Xcode 27.2 reports no Product for any digitizer, so no service matches by name. Each of the
+/// simulator's own built-in digitizers names its display in `displayUUID`: that one is the
+/// sender. Their order is not stable (on Xcode 27.1 the mini's Duo cover was second on
+/// 2026-11-19 and first on 2026-11-25), so `ordinal` (0 the primary cover display, 1 the
+/// inner one) only decides when no digitizer names a display.
+static uint64_t builtInDigitizerSender(void *client, NSString *own, NSString *display, int ordinal) {
     CFArrayRef services = ((CFArrayRef (*)(void *))sym("IOHIDEventSystemClientCopyServices"))(client);
     NSMutableArray<NSNumber *> *found = [NSMutableArray array];
+    uint64_t named = 0;
     for (id item in (__bridge NSArray *)services) {
+        CFTypeRef shown = ((CFTypeRef (*)(void *, CFStringRef))sym("IOHIDServiceClientCopyProperty"))((__bridge void *)item, CFSTR("displayUUID"));
         CFTypeRef page = ((CFTypeRef (*)(void *, CFStringRef))sym("IOHIDServiceClientCopyProperty"))((__bridge void *)item, CFSTR("PrimaryUsagePage"));
         CFTypeRef usage = ((CFTypeRef (*)(void *, CFStringRef))sym("IOHIDServiceClientCopyProperty"))((__bridge void *)item, CFSTR("PrimaryUsage"));
         CFTypeRef builtIn = ((CFTypeRef (*)(void *, CFStringRef))sym("IOHIDServiceClientCopyProperty"))((__bridge void *)item, CFSTR("Built-In"));
@@ -161,7 +165,11 @@ static uint64_t builtInDigitizerSender(void *client, NSString *own, int ordinal)
         uint64_t value = 0;
         if ([(__bridge id)page isEqual:@13] && [(__bridge id)usage isEqual:@4] && [(__bridge id)builtIn isEqual:@YES] &&
             ![(__bridge id)product isEqual:own] && ![(__bridge id)transport isEqual:@"CoreDevice"] && registry && CFGetTypeID(registry) == CFNumberGetTypeID() &&
-            CFNumberGetValue(registry, kCFNumberSInt64Type, &value)) [found addObject:@(value)];
+            CFNumberGetValue(registry, kCFNumberSInt64Type, &value)) {
+            [found addObject:@(value)];
+            if ([(__bridge id)shown isKindOfClass:NSString.class] && [(__bridge NSString *)shown caseInsensitiveCompare:display] == NSOrderedSame) named = value;
+        }
+        if (shown) CFRelease(shown);
         if (page) CFRelease(page);
         if (usage) CFRelease(usage);
         if (builtIn) CFRelease(builtIn);
@@ -169,11 +177,14 @@ static uint64_t builtInDigitizerSender(void *client, NSString *own, int ordinal)
         if (transport) CFRelease(transport);
     }
     if (services) CFRelease(services);
+    if (named) return named;
     return (NSUInteger)ordinal < found.count ? [[found sortedArrayUsingSelector:@selector(compare:)][ordinal] unsignedLongLongValue] : 0;
 }
 
+/// `hold` keeps the finger still after it lands, before it moves: a list lifts a row for
+/// reordering after a short press, and opens its menu after a longer one.
 static int touch(double x, double y, double endX, double endY, double width, double height,
-                 double duration, NSString *display, int ordinal) {
+                 double duration, double hold, NSString *display, int ordinal) {
     void *client = ((void *(*)(CFAllocatorRef, int, CFDictionaryRef))sym("IOHIDEventSystemClientCreateWithType"))(kCFAllocatorDefault, 0, NULL);
     if (!client) return 1;
     NSString *wanted = [NSString stringWithFormat:@"CoreDevice touchscreen(%@)", display];
@@ -190,7 +201,7 @@ static int touch(double x, double y, double endX, double endY, double width, dou
             @"Product": wanted, @"Transport": @"CoreDevice", @"Built-In": @YES };
         touchService = startService(touchDelegate, 0.5);
         sender = touchSender(client, wanted);
-        if (!sender) sender = builtInDigitizerSender(client, wanted, ordinal);
+        if (!sender) sender = builtInDigitizerSender(client, wanted, display, ordinal);
         out([NSString stringWithFormat:@"wonder-simrig: registered command-scoped touchscreen on %@", display]);
     }
     if (!sender) {
@@ -206,6 +217,13 @@ static int touch(double x, double y, double endX, double endY, double width, dou
         BOOL down = step <= moves;
         double progress = moves ? fmin((double)step / moves, 1) : 0;
         double px = x + (endX - x) * progress, py = y + (endY - y) * progress;
+        if (hold > 0 && step > 0) {
+            // A lifted row becomes a drag only once the finger leaves the press point; a slow
+            // start opens the row's menu instead. Leave at once, then cover the rest evenly.
+            double distance = hypot(endX - x, endY - y), jump = fmin(16, distance);
+            double along = distance > 0 ? (jump + (distance - jump) * progress) / distance : 0;
+            px = x + (endX - x) * along; py = y + (endY - y) * along;
+        }
         uint32_t mask = step > 0 && step <= moves ? 4 : 3; // position vs range/touch change
         uint64_t now = mach_absolute_time();
         // Match the external CoreDevice touchscreen stream, not in-process UIKit
@@ -223,12 +241,15 @@ static int touch(double x, double y, double endX, double endY, double width, dou
         ((void (*)(void *, IOHIDEventRef))sym("IOHIDEventSystemClientDispatchEvent"))(client, event);
         CFRelease(event);
         spin(down && moves ? duration / moves : 0.08);
+        if (step == 0 && hold > 0) spin(hold);
+        // A dragged row settles under a resting finger before it is dropped.
+        if (step == moves && hold > 0) spin(0.4);
     }
     spin(0.5);
     if (touchService) stopService(touchService, 0);
     CFRelease(client);
     out([NSString stringWithFormat:@"wonder-simrig: %@ %.1f,%.1f to %.1f,%.1f in %.1fx%.1f on %@: submitted (assert resulting UI)",
-         moves ? @"swipe" : @"tap", x, y, endX, endY, width, height, display]);
+         hold > 0 ? @"drag" : moves ? @"swipe" : @"tap", x, y, endX, endY, width, height, display]);
     return 0;
 }
 
@@ -261,7 +282,7 @@ static BOOL number(const char *s, double *value) {
     return end != s && !*end && isfinite(*value);
 }
 static int usage(void) {
-    out(@"usage: wonder-simrig tap X Y WIDTH HEIGHT DISPLAY_UUID [DISPLAY_ORDINAL] | swipe X Y END_X END_Y WIDTH HEIGHT SECONDS DISPLAY_UUID [DISPLAY_ORDINAL] | keys HEX[:down|:up],... | hinge 0..180 | orient portrait|pud|landscape-left|landscape-right|faceup|facedown");
+    out(@"usage: wonder-simrig tap X Y WIDTH HEIGHT DISPLAY_UUID [DISPLAY_ORDINAL] | swipe X Y END_X END_Y WIDTH HEIGHT SECONDS DISPLAY_UUID [DISPLAY_ORDINAL] | drag X Y END_X END_Y WIDTH HEIGHT HOLD SECONDS DISPLAY_UUID [DISPLAY_ORDINAL] | keys HEX[:down|:up],... | hinge 0..180 | orient portrait|pud|landscape-left|landscape-right|faceup|facedown");
     return 2;
 }
 int main(int argc, const char *argv[]) {
@@ -273,7 +294,7 @@ int main(int argc, const char *argv[]) {
             double x,y,w,h;
             if (!number(argv[2], &x) || !number(argv[3], &y) || !number(argv[4], &w) || !number(argv[5], &h)
                 || w <= 0 || h <= 0 || x < 0 || y < 0 || x >= w || y >= h) return usage();
-            return touch(x,y,x,y,w,h,0,@(argv[6]), argc == 8 ? atoi(argv[7]) : 0);
+            return touch(x,y,x,y,w,h,0,0,@(argv[6]), argc == 8 ? atoi(argv[7]) : 0);
         }
         if ([cmd isEqualToString:@"swipe"] && (argc == 10 || argc == 11)) {
             double x,y,endX,endY,w,h,duration;
@@ -281,7 +302,15 @@ int main(int argc, const char *argv[]) {
                 || !number(argv[6], &w) || !number(argv[7], &h) || !number(argv[8], &duration)
                 || w <= 0 || h <= 0 || duration <= 0 || duration > 10
                 || x < 0 || y < 0 || x >= w || y >= h || endX < 0 || endY < 0 || endX >= w || endY >= h) return usage();
-            return touch(x,y,endX,endY,w,h,duration,@(argv[9]), argc == 11 ? atoi(argv[10]) : 0);
+            return touch(x,y,endX,endY,w,h,duration,0,@(argv[9]), argc == 11 ? atoi(argv[10]) : 0);
+        }
+        if ([cmd isEqualToString:@"drag"] && (argc == 11 || argc == 12)) {
+            double x,y,endX,endY,w,h,hold,duration;
+            if (!number(argv[2], &x) || !number(argv[3], &y) || !number(argv[4], &endX) || !number(argv[5], &endY)
+                || !number(argv[6], &w) || !number(argv[7], &h) || !number(argv[8], &hold) || !number(argv[9], &duration)
+                || w <= 0 || h <= 0 || hold <= 0 || hold > 5 || duration <= 0 || duration > 10
+                || x < 0 || y < 0 || x >= w || y >= h || endX < 0 || endY < 0 || endX >= w || endY >= h) return usage();
+            return touch(x,y,endX,endY,w,h,duration,hold,@(argv[10]), argc == 12 ? atoi(argv[11]) : 0);
         }
         if ([cmd isEqualToString:@"hinge"] && argc == 3) {
             double angle;

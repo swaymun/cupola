@@ -5,8 +5,9 @@
 # a few taps and captured: the conversation (activity, Thinking, an image), a link
 # in the in-app browser, Code changes (This thread), Files, View computer (a still
 # picture), the context ring, the one model picker, Plan mode, the goal thread and
-# its agent tasks, an approval answered with Allow once, a question, Automations,
-# Settings (Demo computer, chat detail, themes) and Leave demo. The demo computer answers inside the app:
+# its agent tasks, an approval answered with Allow once (a message queued behind
+# it starts when the reply ends), a question, Automations,
+# Settings (Demo computer, an agent's page, themes) and Leave demo. The demo computer answers inside the app:
 # no message leaves it and no model runs. The browser may load the linked public
 # page; the scenario checks only that it opens and closes.
 # demo-mode.wctl covers a send and its scripted reply; onboarding-demo.wctl the
@@ -57,13 +58,6 @@ assert --path applicationState --equals '"active"'
 driver off
 wait --contains "42 tests passed" --timeout 10
 
-# Context ring: how full the thread's context is.
-tap --id context-usage-ring
-wait --id context-usage-window --timeout 10
-shot demo-tour-context
-tap --xy 200,500
-wait --id context-usage-window --gone --timeout 5
-
 # The demo has no pull requests; Files lists the Project folder.
 tap --id conversation-files-pill
 wait --id workspace-file-list --timeout 10
@@ -80,38 +74,44 @@ shot demo-tour-computer
 tap --id demo-computer-done
 wait --id demo-computer --gone --timeout 10
 
+# Context ring: how full the thread's context is, as the demo computer's T3 reports it.
+tap --id context-usage-ring
+wait --id context-usage-window --timeout 10
+shot demo-tour-context
+tap --xy 200,500
+wait --id context-usage-window --gone --timeout 5
+
 # One model picker: harness first, then its models.
 tap --id project-composer-model
 wait --id project-agent:claude --timeout 10
 wait --id project-model:gpt-6.1-sol --timeout 5
 shot demo-tour-model-picker
-tap --label "Done" --type Button
+swipe down --from-sheet
 wait --id project-agent:claude --gone --timeout 5
 
-# Plan mode in the + menu: choosing it shows the Plan chip (the demo computer
-# saves it), and the chip turns it off again for the rest of the tour.
+# Plan in the permissions menu beside the model (T3's modes): choosing Plan first
+# checks it once the demo computer's T3 says the chat's mode back (the shield's
+# value names it; no chip above the draft), and the menu turns it off again for
+# the rest of the tour.
 wait --id plan-mode-chip --gone --timeout 2
-tap --id project-composer-access
-# The Plan row sits in its own menu Section: the phone exposes it as access-choice-plan,
-# the Duo's menu only by its label ("Plan, Plans the work..."), so open and close are read
-# from the Read only row both show.
-wait --id access-choice-readOnly --timeout 5
+tap --id t3-mode-menu
+wait --contains "Accept edits, Edits" --timeout 5
 shot demo-tour-composer-actions
-tap --contains "Plan" --type Button
-wait --id access-choice-readOnly --gone --timeout 5
-wait --id plan-mode-chip --label "Plan mode on" --timeout 10
+tap --contains "Plan first, Writes"
+wait --contains "Auto, Decides" --gone --timeout 5
+wait --id t3-mode-menu --contains "Plan first" --timeout 10
+wait --id plan-mode-chip --gone --timeout 2
 shot demo-tour-plan-mode
-tap --id plan-mode-chip
-wait --id plan-mode-chip --gone --timeout 10
+tap --id t3-mode-menu
+wait --contains "Plan first, Writes" --timeout 5
+tap --contains "Plan first, Writes"
+wait --contains "Auto, Decides" --gone --timeout 5
+wait --id t3-mode-menu --contains "Plan first" --gone --timeout 10
 
 # The goal thread: a running goal, live Thinking, two agent tasks.
 sidebar open
 tap --id project-thread:codex:demo-speed
 wait --id goal-status-pill --timeout 20
-# On the iPhone the agent-tasks pill starts past the pill row's right edge.
-# The Duo keeps its pills in the rail, with no scrolling row to reveal them.
-swipe left --in composer-pill-row --optional
-wait --id project-subagent-status-pill --timeout 15
 shot demo-tour-goal-thread
 tap --id goal-status-pill
 wait --id goal-objective --timeout 10
@@ -119,6 +119,11 @@ shot demo-tour-goal
 # Goal is a sheet on iPhone and an anchored popover on Duo.
 dismiss
 wait --id goal-objective --gone --timeout 10
+
+# On the iPhone the agent-tasks pill starts past the pill row's right edge.
+# The Duo keeps its pills in the rail, with no scrolling row to reveal them.
+swipe left --in composer-pill-row --optional
+wait --id project-subagent-status-pill --timeout 15
 tap --id project-subagent-status-pill
 wait --contains "Scout" --timeout 10
 wait --contains "Builder" --timeout 5
@@ -137,6 +142,15 @@ wait --contains "git push" --timeout 10
 wait --id approval-accept-demo-push-approval --timeout 5
 wait --id approval-decline-demo-push-approval --timeout 5
 shot demo-tour-approval
+# A message sent while the agent waits on that approval queues behind the run,
+# as T3 queues it: the queue dock lists it and the run carries on unchanged.
+tap --id message-draft --type TextArea
+type "Then open a pull request."
+tap --id send-message
+wait --id queued-message:demo-sent-1 --timeout 15
+wait --label "Queued message: Then open a pull request." --timeout 5
+wait --id approval-accept-demo-push-approval --timeout 5
+shot demo-tour-queued
 tap --id approval-accept-demo-push-approval
 wait --id approval-accept-demo-push-approval --gone --timeout 10
 wait --id approval-decline-demo-push-approval --gone --timeout 5
@@ -144,6 +158,13 @@ wait --id question-dock-open --gone --timeout 10
 wait --contains "The beta build starts from this branch." --timeout 20
 wait --contains "OK, I won't push." --never 2
 shot demo-tour-approval-answered
+# The reply ends and the queued message starts by itself: it leaves the dock
+# and the agent answers it.
+wait --id queued-message:demo-sent-1 --gone --timeout 20
+wait --contains "Then open a pull request." --timeout 10
+tap --id scroll-to-bottom --optional --timeout 3
+wait --contains "and your message stayed on this device." --timeout 20
+shot demo-tour-queued-started
 
 # A question: Add a dark mode toggle (Claude) asks where the toggle goes.
 # It is in Website, whose threads may be folded: the Project's row always unfolds
@@ -172,7 +193,7 @@ wait --id automation-row:demo-automation-tests --timeout 15
 wait --id automation-row:demo-automation-packages --timeout 5
 shot demo-tour-automations
 
-# Settings: the Demo computer page, chat detail and themes. On the iPhone,
+# Settings: the Demo computer page, an agent's page and themes. On the iPhone,
 # Automations was pushed from Chats; back returns there.
 back
 sidebar open
@@ -183,18 +204,19 @@ tap --id settings-computer:wonder-demo-computer
 wait --id demo-computer-settings --timeout 10
 shot demo-tour-demo-computer
 tap --id settings-provider:codex
-# The update card and Usage push Chat detail below the fold on a folded Duo.
-reveal up --id provider-chat-detail:codex:thinking
-wait --id provider-chat-detail:codex:thinking --contains "Selected" --timeout 10
-shot demo-tour-chat-detail
+# The agent's page as the demo computer's T3 reports it: account, plan usage, models.
+wait --contains "demo@example.com" --timeout 10
+wait --contains "5 hours" --timeout 5
+shot demo-tour-provider
 back
 back
-# Appearance sits below Chats and Confirmations; on a phone it starts off screen.
-reveal up --id settings-theme
+reveal up --id settings-appearance
+tap --id settings-appearance
 tap --id settings-theme
 wait --id theme-option:cupola-light --timeout 10
 wait --id theme-option:cupola-dark --timeout 5
 shot demo-tour-themes
+back
 back
 
 # Leaving: Settings > Demo computer > Leave demo returns to Add a computer.

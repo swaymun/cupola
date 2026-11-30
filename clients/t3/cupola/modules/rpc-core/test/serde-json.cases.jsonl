@@ -1,0 +1,419 @@
+{"input":"null","parses":true,"str":null,"type":"Value","value":null}
+{"input":"true","parses":true,"str":null,"type":"Value","value":null}
+{"input":"false","parses":true,"str":null,"type":"Value","value":null}
+{"input":"1","parses":true,"str":null,"type":"Value","value":null}
+{"input":"-1","parses":true,"str":null,"type":"Value","value":null}
+{"input":"1.5","parses":true,"str":null,"type":"Value","value":null}
+{"input":"1e3","parses":true,"str":null,"type":"Value","value":null}
+{"input":"\"x\"","parses":true,"str":null,"type":"Value","value":null}
+{"input":"\"a\\nb\\u00e9\\u0001\\\"\"","parses":true,"str":null,"type":"Value","value":null}
+{"input":"[]","parses":true,"str":null,"type":"Value","value":null}
+{"input":"[1]","parses":true,"str":null,"type":"Value","value":null}
+{"input":"[1,2,3,4,5,6,7]","parses":true,"str":null,"type":"Value","value":null}
+{"input":"{}","parses":true,"str":null,"type":"Value","value":null}
+{"input":"{\"unknown\":1}","parses":true,"str":null,"type":"Value","value":null}
+{"input":"{\"unknown\":1,\"a\":2}","parses":true,"str":null,"type":"Value","value":null}
+{"input":"","parses":false,"str":"EOF while parsing a value at line 1 column 0","type":"Value","value":null}
+{"input":"not json","parses":false,"str":"expected ident at line 1 column 2","type":"Value","value":null}
+{"input":"{","parses":false,"str":"EOF while parsing an object at line 1 column 1","type":"Value","value":null}
+{"input":"[","parses":false,"str":"EOF while parsing a list at line 1 column 1","type":"Value","value":null}
+{"input":"{\"a\"","parses":false,"str":"EOF while parsing an object at line 1 column 4","type":"Value","value":null}
+{"input":"tru","parses":false,"str":"EOF while parsing a value at line 1 column 3","type":"Value","value":null}
+{"input":"-","parses":false,"str":"EOF while parsing a value at line 1 column 1","type":"Value","value":null}
+{"input":"{\"unknown\"","parses":false,"str":"EOF while parsing an object at line 1 column 10","type":"Value","value":null}
+{"input":"{\"unknown\":","parses":false,"str":"EOF while parsing a value at line 1 column 11","type":"Value","value":null}
+{"input":"{\"unknown\":1","parses":false,"str":"EOF while parsing an object at line 1 column 12","type":"Value","value":null}
+{"input":"{} x","parses":false,"str":"trailing characters at line 1 column 4","type":"Value","value":null}
+{"input":"[] x","parses":false,"str":"trailing characters at line 1 column 4","type":"Value","value":null}
+{"input":"[\"a\",]","parses":false,"str":"trailing comma at line 1 column 6","type":"Value","value":null}
+{"input":"[\"a\" \"b\"]","parses":false,"str":"expected `,` or `]` at line 1 column 6","type":"Value","value":null}
+{"input":"18446744073709551616","parses":true,"str":null,"type":"Value","value":null}
+{"input":"-0","parses":true,"str":null,"type":"Value","value":null}
+{"input":"1e999","parses":false,"str":"number out of range at line 1 column 5","type":"Value","value":null}
+{"input":"null","parses":true,"str":"invalid type: null, expected struct Empty at line 1 column 4","type":"Empty","value":"invalid type: null, expected struct Empty"}
+{"input":"true","parses":true,"str":"invalid type: boolean `true`, expected struct Empty at line 1 column 4","type":"Empty","value":"invalid type: boolean `true`, expected struct Empty"}
+{"input":"false","parses":true,"str":"invalid type: boolean `false`, expected struct Empty at line 1 column 5","type":"Empty","value":"invalid type: boolean `false`, expected struct Empty"}
+{"input":"1","parses":true,"str":"invalid type: integer `1`, expected struct Empty at line 1 column 1","type":"Empty","value":"invalid type: integer `1`, expected struct Empty"}
+{"input":"-1","parses":true,"str":"invalid type: integer `-1`, expected struct Empty at line 1 column 2","type":"Empty","value":"invalid type: integer `-1`, expected struct Empty"}
+{"input":"1.5","parses":true,"str":"invalid type: floating point `1.5`, expected struct Empty at line 1 column 3","type":"Empty","value":"invalid type: floating point `1.5`, expected struct Empty"}
+{"input":"1e3","parses":true,"str":"invalid type: floating point `1000.0`, expected struct Empty at line 1 column 3","type":"Empty","value":"invalid type: floating point `1000.0`, expected struct Empty"}
+{"input":"\"x\"","parses":true,"str":"invalid type: string \"x\", expected struct Empty at line 1 column 3","type":"Empty","value":"invalid type: string \"x\", expected struct Empty"}
+{"input":"\"a\\nb\\u00e9\\u0001\\\"\"","parses":true,"str":"invalid type: string \"a\\nbé\\u{1}\\\"\", expected struct Empty at line 1 column 20","type":"Empty","value":"invalid type: string \"a\\nbé\\u{1}\\\"\", expected struct Empty"}
+{"input":"[]","parses":true,"str":null,"type":"Empty","value":null}
+{"input":"[1]","parses":true,"str":"trailing characters at line 1 column 2","type":"Empty","value":"invalid length 1, expected fewer elements in array"}
+{"input":"[1,2,3,4,5,6,7]","parses":true,"str":"trailing characters at line 1 column 2","type":"Empty","value":"invalid length 7, expected fewer elements in array"}
+{"input":"{}","parses":true,"str":null,"type":"Empty","value":null}
+{"input":"{\"unknown\":1}","parses":true,"str":"unknown field `unknown`, there are no fields at line 1 column 10","type":"Empty","value":"unknown field `unknown`, there are no fields"}
+{"input":"{\"unknown\":1,\"a\":2}","parses":true,"str":"unknown field `unknown`, there are no fields at line 1 column 10","type":"Empty","value":"unknown field `a`, there are no fields"}
+{"input":"","parses":false,"str":"EOF while parsing a value at line 1 column 0","type":"Empty","value":null}
+{"input":"not json","parses":false,"str":"expected ident at line 1 column 2","type":"Empty","value":null}
+{"input":"{","parses":false,"str":"EOF while parsing an object at line 1 column 1","type":"Empty","value":null}
+{"input":"[","parses":false,"str":"EOF while parsing a list at line 1 column 1","type":"Empty","value":null}
+{"input":"{\"a\"","parses":false,"str":"unknown field `a`, there are no fields at line 1 column 4","type":"Empty","value":null}
+{"input":"tru","parses":false,"str":"EOF while parsing a value at line 1 column 3","type":"Empty","value":null}
+{"input":"-","parses":false,"str":"EOF while parsing a value at line 1 column 1","type":"Empty","value":null}
+{"input":"{\"unknown\"","parses":false,"str":"unknown field `unknown`, there are no fields at line 1 column 10","type":"Empty","value":null}
+{"input":"{\"unknown\":","parses":false,"str":"unknown field `unknown`, there are no fields at line 1 column 10","type":"Empty","value":null}
+{"input":"{\"unknown\":1","parses":false,"str":"unknown field `unknown`, there are no fields at line 1 column 10","type":"Empty","value":null}
+{"input":"{} x","parses":false,"str":"trailing characters at line 1 column 4","type":"Empty","value":null}
+{"input":"[] x","parses":false,"str":"trailing characters at line 1 column 4","type":"Empty","value":null}
+{"input":"[\"a\",]","parses":false,"str":"trailing characters at line 1 column 2","type":"Empty","value":null}
+{"input":"[\"a\" \"b\"]","parses":false,"str":"trailing characters at line 1 column 2","type":"Empty","value":null}
+{"input":"18446744073709551616","parses":true,"str":"invalid type: floating point `1.8446744073709552e+19`, expected struct Empty at line 1 column 20","type":"Empty","value":"invalid type: floating point `1.8446744073709552e+19`, expected struct Empty"}
+{"input":"-0","parses":true,"str":"invalid type: floating point `-0.0`, expected struct Empty at line 1 column 2","type":"Empty","value":"invalid type: floating point `-0.0`, expected struct Empty"}
+{"input":"1e999","parses":false,"str":"number out of range at line 1 column 5","type":"Empty","value":null}
+{"input":"{\"a\":{\"b\":[1,2,{\"c\":null}]}}","parses":true,"str":"unknown field `a`, there are no fields at line 1 column 4","type":"Empty","value":"unknown field `a`, there are no fields"}
+{"input":"[null]","parses":true,"str":"trailing characters at line 1 column 2","type":"Empty","value":"invalid length 1, expected fewer elements in array"}
+{"input":"{\"\":1}","parses":true,"str":"unknown field ``, there are no fields at line 1 column 3","type":"Empty","value":"unknown field ``, there are no fields"}
+{"input":"{\"unknown\\n`x\":1}","parses":true,"str":"unknown field `unknown\n`x`, there are no fields at line 1 column 14","type":"Empty","value":"unknown field `unknown\n`x`, there are no fields"}
+{"input":"{\"é\":1}","parses":true,"str":"unknown field `é`, there are no fields at line 1 column 5","type":"Empty","value":"unknown field `é`, there are no fields"}
+{"input":"null","parses":true,"str":"invalid type: null, expected struct InitializeParams at line 1 column 4","type":"InitializeParams","value":"invalid type: null, expected struct InitializeParams"}
+{"input":"true","parses":true,"str":"invalid type: boolean `true`, expected struct InitializeParams at line 1 column 4","type":"InitializeParams","value":"invalid type: boolean `true`, expected struct InitializeParams"}
+{"input":"false","parses":true,"str":"invalid type: boolean `false`, expected struct InitializeParams at line 1 column 5","type":"InitializeParams","value":"invalid type: boolean `false`, expected struct InitializeParams"}
+{"input":"1","parses":true,"str":"invalid type: integer `1`, expected struct InitializeParams at line 1 column 1","type":"InitializeParams","value":"invalid type: integer `1`, expected struct InitializeParams"}
+{"input":"-1","parses":true,"str":"invalid type: integer `-1`, expected struct InitializeParams at line 1 column 2","type":"InitializeParams","value":"invalid type: integer `-1`, expected struct InitializeParams"}
+{"input":"1.5","parses":true,"str":"invalid type: floating point `1.5`, expected struct InitializeParams at line 1 column 3","type":"InitializeParams","value":"invalid type: floating point `1.5`, expected struct InitializeParams"}
+{"input":"1e3","parses":true,"str":"invalid type: floating point `1000.0`, expected struct InitializeParams at line 1 column 3","type":"InitializeParams","value":"invalid type: floating point `1000.0`, expected struct InitializeParams"}
+{"input":"\"x\"","parses":true,"str":"invalid type: string \"x\", expected struct InitializeParams at line 1 column 3","type":"InitializeParams","value":"invalid type: string \"x\", expected struct InitializeParams"}
+{"input":"\"a\\nb\\u00e9\\u0001\\\"\"","parses":true,"str":"invalid type: string \"a\\nbé\\u{1}\\\"\", expected struct InitializeParams at line 1 column 20","type":"InitializeParams","value":"invalid type: string \"a\\nbé\\u{1}\\\"\", expected struct InitializeParams"}
+{"input":"[]","parses":true,"str":"invalid length 0, expected struct InitializeParams with 4 elements at line 1 column 2","type":"InitializeParams","value":"invalid length 0, expected struct InitializeParams with 4 elements"}
+{"input":"[1]","parses":true,"str":"invalid length 1, expected struct InitializeParams with 4 elements at line 1 column 3","type":"InitializeParams","value":"invalid length 1, expected struct InitializeParams with 4 elements"}
+{"input":"[1,2,3,4,5,6,7]","parses":true,"str":"invalid type: integer `2`, expected struct ClientInfo at line 1 column 4","type":"InitializeParams","value":"invalid type: integer `2`, expected struct ClientInfo"}
+{"input":"{}","parses":true,"str":"missing field `protocolVersion` at line 1 column 2","type":"InitializeParams","value":"missing field `protocolVersion`"}
+{"input":"{\"unknown\":1}","parses":true,"str":"unknown field `unknown`, expected one of `protocolVersion`, `clientInfo`, `capabilities`, `auth` at line 1 column 10","type":"InitializeParams","value":"unknown field `unknown`, expected one of `protocolVersion`, `clientInfo`, `capabilities`, `auth`"}
+{"input":"{\"unknown\":1,\"a\":2}","parses":true,"str":"unknown field `unknown`, expected one of `protocolVersion`, `clientInfo`, `capabilities`, `auth` at line 1 column 10","type":"InitializeParams","value":"unknown field `a`, expected one of `protocolVersion`, `clientInfo`, `capabilities`, `auth`"}
+{"input":"","parses":false,"str":"EOF while parsing a value at line 1 column 0","type":"InitializeParams","value":null}
+{"input":"not json","parses":false,"str":"expected ident at line 1 column 2","type":"InitializeParams","value":null}
+{"input":"{","parses":false,"str":"EOF while parsing an object at line 1 column 1","type":"InitializeParams","value":null}
+{"input":"[","parses":false,"str":"EOF while parsing a list at line 1 column 1","type":"InitializeParams","value":null}
+{"input":"{\"a\"","parses":false,"str":"unknown field `a`, expected one of `protocolVersion`, `clientInfo`, `capabilities`, `auth` at line 1 column 4","type":"InitializeParams","value":null}
+{"input":"tru","parses":false,"str":"EOF while parsing a value at line 1 column 3","type":"InitializeParams","value":null}
+{"input":"-","parses":false,"str":"EOF while parsing a value at line 1 column 1","type":"InitializeParams","value":null}
+{"input":"{\"unknown\"","parses":false,"str":"unknown field `unknown`, expected one of `protocolVersion`, `clientInfo`, `capabilities`, `auth` at line 1 column 10","type":"InitializeParams","value":null}
+{"input":"{\"unknown\":","parses":false,"str":"unknown field `unknown`, expected one of `protocolVersion`, `clientInfo`, `capabilities`, `auth` at line 1 column 10","type":"InitializeParams","value":null}
+{"input":"{\"unknown\":1","parses":false,"str":"unknown field `unknown`, expected one of `protocolVersion`, `clientInfo`, `capabilities`, `auth` at line 1 column 10","type":"InitializeParams","value":null}
+{"input":"{} x","parses":false,"str":"missing field `protocolVersion` at line 1 column 2","type":"InitializeParams","value":null}
+{"input":"[] x","parses":false,"str":"invalid length 0, expected struct InitializeParams with 4 elements at line 1 column 2","type":"InitializeParams","value":null}
+{"input":"[\"a\",]","parses":false,"str":"invalid type: string \"a\", expected u32 at line 1 column 4","type":"InitializeParams","value":null}
+{"input":"[\"a\" \"b\"]","parses":false,"str":"invalid type: string \"a\", expected u32 at line 1 column 4","type":"InitializeParams","value":null}
+{"input":"18446744073709551616","parses":true,"str":"invalid type: floating point `1.8446744073709552e+19`, expected struct InitializeParams at line 1 column 20","type":"InitializeParams","value":"invalid type: floating point `1.8446744073709552e+19`, expected struct InitializeParams"}
+{"input":"-0","parses":true,"str":"invalid type: floating point `-0.0`, expected struct InitializeParams at line 1 column 2","type":"InitializeParams","value":"invalid type: floating point `-0.0`, expected struct InitializeParams"}
+{"input":"1e999","parses":false,"str":"number out of range at line 1 column 5","type":"InitializeParams","value":null}
+{"input":"{\"protocolVersion\":1,\"clientInfo\":{\"name\":\"t\"}}","parses":true,"str":null,"type":"InitializeParams","value":null}
+{"input":"{\"protocolVersion\":1,\"clientInfo\":{\"name\":\"t\"},\"unknownField\":1}","parses":true,"str":"unknown field `unknownField`, expected one of `protocolVersion`, `clientInfo`, `capabilities`, `auth` at line 1 column 61","type":"InitializeParams","value":"unknown field `unknownField`, expected one of `protocolVersion`, `clientInfo`, `capabilities`, `auth`"}
+{"input":"{\"unknownField\":1}","parses":true,"str":"unknown field `unknownField`, expected one of `protocolVersion`, `clientInfo`, `capabilities`, `auth` at line 1 column 15","type":"InitializeParams","value":"unknown field `unknownField`, expected one of `protocolVersion`, `clientInfo`, `capabilities`, `auth`"}
+{"input":"{\"clientInfo\":{\"name\":\"t\"}}","parses":true,"str":"missing field `protocolVersion` at line 1 column 27","type":"InitializeParams","value":"missing field `protocolVersion`"}
+{"input":"{\"protocolVersion\":1}","parses":true,"str":"missing field `clientInfo` at line 1 column 21","type":"InitializeParams","value":"missing field `clientInfo`"}
+{"input":"{\"protocolVersion\":\"1\",\"clientInfo\":{\"name\":\"t\"}}","parses":true,"str":"invalid type: string \"1\", expected u32 at line 1 column 22","type":"InitializeParams","value":"invalid type: string \"1\", expected u32"}
+{"input":"{\"protocolVersion\":-1,\"clientInfo\":{\"name\":\"t\"}}","parses":true,"str":"invalid value: integer `-1`, expected u32 at line 1 column 21","type":"InitializeParams","value":"invalid value: integer `-1`, expected u32"}
+{"input":"{\"protocolVersion\":4294967296,\"clientInfo\":{\"name\":\"t\"}}","parses":true,"str":"invalid value: integer `4294967296`, expected u32 at line 1 column 29","type":"InitializeParams","value":"invalid value: integer `4294967296`, expected u32"}
+{"input":"{\"protocolVersion\":1.0,\"clientInfo\":{\"name\":\"t\"}}","parses":true,"str":"invalid type: floating point `1.0`, expected u32 at line 1 column 22","type":"InitializeParams","value":"invalid type: floating point `1.0`, expected u32"}
+{"input":"{\"protocolVersion\":1.5,\"clientInfo\":{\"name\":\"t\"}}","parses":true,"str":"invalid type: floating point `1.5`, expected u32 at line 1 column 22","type":"InitializeParams","value":"invalid type: floating point `1.5`, expected u32"}
+{"input":"{\"protocolVersion\":null,\"clientInfo\":{\"name\":\"t\"}}","parses":true,"str":"invalid type: null, expected u32 at line 1 column 23","type":"InitializeParams","value":"invalid type: null, expected u32"}
+{"input":"{\"protocolVersion\":true,\"clientInfo\":{\"name\":\"t\"}}","parses":true,"str":"invalid type: boolean `true`, expected u32 at line 1 column 23","type":"InitializeParams","value":"invalid type: boolean `true`, expected u32"}
+{"input":"{\"protocolVersion\":[1],\"clientInfo\":{\"name\":\"t\"}}","parses":true,"str":"invalid type: sequence, expected u32 at line 1 column 19","type":"InitializeParams","value":"invalid type: sequence, expected u32"}
+{"input":"{\"protocolVersion\":{},\"clientInfo\":{\"name\":\"t\"}}","parses":true,"str":"invalid type: map, expected u32 at line 1 column 19","type":"InitializeParams","value":"invalid type: map, expected u32"}
+{"input":"{\"protocolVersion\":18446744073709551616,\"clientInfo\":{\"name\":\"t\"}}","parses":true,"str":"invalid type: floating point `1.8446744073709552e+19`, expected u32 at line 1 column 39","type":"InitializeParams","value":"invalid type: floating point `1.8446744073709552e+19`, expected u32"}
+{"input":"{\"protocolVersion\":-9223372036854775809,\"clientInfo\":{\"name\":\"t\"}}","parses":true,"str":"invalid type: floating point `-9.223372036854776e+18`, expected u32 at line 1 column 39","type":"InitializeParams","value":"invalid type: floating point `-9.223372036854776e+18`, expected u32"}
+{"input":"{\"protocolVersion\":1e2,\"clientInfo\":{\"name\":\"t\"}}","parses":true,"str":"invalid type: floating point `100.0`, expected u32 at line 1 column 22","type":"InitializeParams","value":"invalid type: floating point `100.0`, expected u32"}
+{"input":"{\"protocolVersion\":-0,\"clientInfo\":{\"name\":\"t\"}}","parses":true,"str":"invalid type: floating point `-0.0`, expected u32 at line 1 column 21","type":"InitializeParams","value":"invalid type: floating point `-0.0`, expected u32"}
+{"input":"{\"protocolVersion\":1e400,\"clientInfo\":{\"name\":\"t\"}}","parses":false,"str":"number out of range at line 1 column 24","type":"InitializeParams","value":null}
+{"input":"{\"protocolVersion\":1,\"clientInfo\":\"t\"}","parses":true,"str":"invalid type: string \"t\", expected struct ClientInfo at line 1 column 37","type":"InitializeParams","value":"invalid type: string \"t\", expected struct ClientInfo"}
+{"input":"{\"protocolVersion\":1,\"clientInfo\":{}}","parses":true,"str":"missing field `name` at line 1 column 36","type":"InitializeParams","value":"missing field `name`"}
+{"input":"{\"protocolVersion\":1,\"clientInfo\":{\"name\":1}}","parses":true,"str":"invalid type: integer `1`, expected a string at line 1 column 43","type":"InitializeParams","value":"invalid type: integer `1`, expected a string"}
+{"input":"{\"protocolVersion\":1,\"clientInfo\":{\"name\":\"t\",\"version\":2}}","parses":true,"str":"invalid type: integer `2`, expected a string at line 1 column 57","type":"InitializeParams","value":"invalid type: integer `2`, expected a string"}
+{"input":"{\"protocolVersion\":1,\"clientInfo\":{\"name\":\"t\",\"version\":null}}","parses":true,"str":null,"type":"InitializeParams","value":null}
+{"input":"{\"protocolVersion\":1,\"clientInfo\":{\"name\":\"t\",\"extra\":null}}","parses":true,"str":"unknown field `extra`, expected `name` or `version` at line 1 column 53","type":"InitializeParams","value":"unknown field `extra`, expected `name` or `version`"}
+{"input":"{\"protocolVersion\":1,\"clientInfo\":[\"t\"]}","parses":true,"str":null,"type":"InitializeParams","value":null}
+{"input":"{\"protocolVersion\":1,\"clientInfo\":[\"t\",\"1\"]}","parses":true,"str":null,"type":"InitializeParams","value":null}
+{"input":"{\"protocolVersion\":1,\"clientInfo\":[\"t\",\"1\",\"2\"]}","parses":true,"str":"trailing characters at line 1 column 44","type":"InitializeParams","value":"invalid length 3, expected fewer elements in array"}
+{"input":"{\"protocolVersion\":1,\"clientInfo\":[]}","parses":true,"str":"invalid length 0, expected struct ClientInfo with 2 elements at line 1 column 36","type":"InitializeParams","value":"invalid length 0, expected struct ClientInfo with 2 elements"}
+{"input":"{\"protocolVersion\":1,\"clientInfo\":null}","parses":true,"str":"invalid type: null, expected struct ClientInfo at line 1 column 38","type":"InitializeParams","value":"invalid type: null, expected struct ClientInfo"}
+{"input":"{\"protocolVersion\":1,\"clientInfo\":{\"name\":\"t\"},\"capabilities\":{\"compactView\":true}}","parses":true,"str":null,"type":"InitializeParams","value":null}
+{"input":"{\"protocolVersion\":1,\"clientInfo\":{\"name\":\"t\"},\"capabilities\":{\"compactView\":1}}","parses":true,"str":"invalid type: integer `1`, expected a boolean at line 1 column 78","type":"InitializeParams","value":"invalid type: integer `1`, expected a boolean"}
+{"input":"{\"protocolVersion\":1,\"clientInfo\":{\"name\":\"t\"},\"capabilities\":null}","parses":true,"str":"invalid type: null, expected struct ClientCapabilities at line 1 column 66","type":"InitializeParams","value":"invalid type: null, expected struct ClientCapabilities"}
+{"input":"{\"protocolVersion\":1,\"clientInfo\":{\"name\":\"t\"},\"capabilities\":{\"x\":1}}","parses":true,"str":"unknown field `x`, expected `compactView` at line 1 column 66","type":"InitializeParams","value":"unknown field `x`, expected `compactView`"}
+{"input":"{\"protocolVersion\":1,\"clientInfo\":{\"name\":\"t\"},\"capabilities\":[]}","parses":true,"str":null,"type":"InitializeParams","value":null}
+{"input":"{\"protocolVersion\":1,\"clientInfo\":{\"name\":\"t\"},\"auth\":null}","parses":true,"str":null,"type":"InitializeParams","value":null}
+{"input":"{\"protocolVersion\":1,\"clientInfo\":{\"name\":\"t\"},\"auth\":{}}","parses":true,"str":"missing field `deviceId` at line 1 column 56","type":"InitializeParams","value":"missing field `deviceId`"}
+{"input":"{\"protocolVersion\":1,\"clientInfo\":{\"name\":\"t\"},\"auth\":{\"deviceId\":\"d\"}}","parses":true,"str":"missing field `csrfToken` at line 1 column 70","type":"InitializeParams","value":"missing field `csrfToken`"}
+{"input":"{\"protocolVersion\":1,\"clientInfo\":{\"name\":\"t\"},\"auth\":{\"deviceId\":\"d\",\"csrfToken\":\"c\",\"challengeId\":\"i\",\"signature\":\"s\"}}","parses":true,"str":null,"type":"InitializeParams","value":null}
+{"input":"{\"protocolVersion\":1,\"clientInfo\":{\"name\":\"t\"},\"auth\":{\"deviceId\":\"d\",\"csrfToken\":\"c\",\"challengeId\":\"i\",\"signature\":\"s\",\"x\":1}}","parses":true,"str":"unknown field `x`, expected one of `deviceId`, `csrfToken`, `challengeId`, `signature` at line 1 column 123","type":"InitializeParams","value":"unknown field `x`, expected one of `deviceId`, `csrfToken`, `challengeId`, `signature`"}
+{"input":"{\"protocolVersion\":1,\"clientInfo\":{\"name\":\"t\"},\"auth\":\"x\"}","parses":true,"str":"invalid type: string \"x\", expected struct DeviceAuth at line 1 column 57","type":"InitializeParams","value":"invalid type: string \"x\", expected struct DeviceAuth"}
+{"input":"{\"protocolVersion\":1,\"clientInfo\":{\"name\":\"t\"},\"auth\":{\"signature\":5,\"zzz\":1}}","parses":true,"str":"invalid type: integer `5`, expected a string at line 1 column 68","type":"InitializeParams","value":"invalid type: integer `5`, expected a string"}
+{"input":"{\"protocolVersion\":1,\"protocolVersion\":2,\"clientInfo\":{\"name\":\"t\"}}","parses":true,"str":"duplicate field `protocolVersion` at line 1 column 38","type":"InitializeParams","value":null}
+{"input":"{\"protocolVersion\":1,\"clientInfo\":{\"name\":\"t\"}","parses":false,"str":"EOF while parsing an object at line 1 column 46","type":"InitializeParams","value":null}
+{"input":"{\"protocolVersion\":1,\"clientInfo\":{\"name\":\"t\"},}","parses":false,"str":"trailing comma at line 1 column 48","type":"InitializeParams","value":null}
+{"input":"{\"protocolVersion\":1 \"clientInfo\":{\"name\":\"t\"}}","parses":false,"str":"expected `,` or `}` at line 1 column 22","type":"InitializeParams","value":null}
+{"input":"[1,{\"name\":\"t\"}]","parses":true,"str":null,"type":"InitializeParams","value":null}
+{"input":"[1]","parses":true,"str":"invalid length 1, expected struct InitializeParams with 4 elements at line 1 column 3","type":"InitializeParams","value":"invalid length 1, expected struct InitializeParams with 4 elements"}
+{"input":"[1,{\"name\":\"t\"},{},null,5]","parses":true,"str":"trailing characters at line 1 column 25","type":"InitializeParams","value":"invalid length 5, expected fewer elements in array"}
+{"input":"[1,{\"name\":\"t\"},{},null]","parses":true,"str":null,"type":"InitializeParams","value":null}
+{"input":"[\"1\",{\"name\":\"t\"}]","parses":true,"str":"invalid type: string \"1\", expected u32 at line 1 column 4","type":"InitializeParams","value":"invalid type: string \"1\", expected u32"}
+{"input":"{\"protocolVersion\" 1}","parses":false,"str":"expected `:` at line 1 column 20","type":"InitializeParams","value":null}
+{"input":"\n{\"protocolVersion\":1,\n \"clientInfo\":{\"name\":7}}","parses":true,"str":"invalid type: integer `7`, expected a string at line 3 column 23","type":"InitializeParams","value":"invalid type: integer `7`, expected a string"}
+{"input":"{\"protocolVersion\":1,\"clientInfo\":{\"name\":\"t\"},\"auth\":{\"deviceId\":\"d\",\"csrfToken\":\"c\",\"challengeId\":\"i\"}}","parses":true,"str":"missing field `signature` at line 1 column 104","type":"InitializeParams","value":"missing field `signature`"}
+{"input":"{\"clientInfo\":{\"name\":\"t\"},\"zzz\":1}","parses":true,"str":"unknown field `zzz`, expected one of `protocolVersion`, `clientInfo`, `capabilities`, `auth` at line 1 column 32","type":"InitializeParams","value":"unknown field `zzz`, expected one of `protocolVersion`, `clientInfo`, `capabilities`, `auth`"}
+{"input":"{\"Protocolversion\":1}","parses":true,"str":"unknown field `Protocolversion`, expected one of `protocolVersion`, `clientInfo`, `capabilities`, `auth` at line 1 column 18","type":"InitializeParams","value":"unknown field `Protocolversion`, expected one of `protocolVersion`, `clientInfo`, `capabilities`, `auth`"}
+{"input":"{\"protocolVersion\":01,\"clientInfo\":{\"name\":\"t\"}}","parses":false,"str":"invalid number at line 1 column 21","type":"InitializeParams","value":null}
+{"input":"{\"protocolVersion\":1,\"clientInfo\":{\"name\":\"t\\ud800\"}}","parses":false,"str":"unexpected end of hex escape at line 1 column 51","type":"InitializeParams","value":null}
+{"input":"{\"name\":\"Studio\"}","parses":true,"str":null,"type":"HostRenameParams","value":null}
+{"input":"{\"name\":null}","parses":true,"str":null,"type":"HostRenameParams","value":null}
+{"input":"{\"name\":5}","parses":true,"str":"invalid type: integer `5`, expected a string at line 1 column 9","type":"HostRenameParams","value":"invalid type: integer `5`, expected a string"}
+{"input":"{\"name\":\"a\",\"x\":1}","parses":true,"str":"unknown field `x`, expected `name` at line 1 column 15","type":"HostRenameParams","value":"unknown field `x`, expected `name`"}
+{"input":"{\"x\":1}","parses":true,"str":"unknown field `x`, expected `name` at line 1 column 4","type":"HostRenameParams","value":"unknown field `x`, expected `name`"}
+{"input":"{\"name\":[\"a\"]}","parses":true,"str":"invalid type: sequence, expected a string at line 1 column 8","type":"HostRenameParams","value":"invalid type: sequence, expected a string"}
+{"input":"{\"name\":1.25}","parses":true,"str":"invalid type: floating point `1.25`, expected a string at line 1 column 12","type":"HostRenameParams","value":"invalid type: floating point `1.25`, expected a string"}
+{"input":"[\"a\"]","parses":true,"str":null,"type":"HostRenameParams","value":null}
+{"input":"[null]","parses":true,"str":null,"type":"HostRenameParams","value":null}
+{"input":"[5]","parses":true,"str":"invalid type: integer `5`, expected a string at line 1 column 2","type":"HostRenameParams","value":"invalid type: integer `5`, expected a string"}
+{"input":"{\"deviceId\":\"d\"}","parses":true,"str":null,"type":"DeviceParams","value":null}
+{"input":"{\"deviceId\":5}","parses":true,"str":"invalid type: integer `5`, expected a string at line 1 column 13","type":"DeviceParams","value":"invalid type: integer `5`, expected a string"}
+{"input":"{\"deviceid\":\"d\"}","parses":true,"str":"unknown field `deviceid`, expected `deviceId` at line 1 column 11","type":"DeviceParams","value":"unknown field `deviceid`, expected `deviceId`"}
+{"input":"{\"device_id\":\"d\"}","parses":true,"str":"unknown field `device_id`, expected `deviceId` at line 1 column 12","type":"DeviceParams","value":"unknown field `device_id`, expected `deviceId`"}
+{"input":"{\"deviceId\":\"d\",\"deviceId\":\"e\"}","parses":true,"str":"duplicate field `deviceId` at line 1 column 26","type":"DeviceParams","value":null}
+{"input":"{\"deviceId\":null}","parses":true,"str":"invalid type: null, expected a string at line 1 column 16","type":"DeviceParams","value":"invalid type: null, expected a string"}
+{"input":"{\"deviceId\":{\"a\":1}}","parses":true,"str":"invalid type: map, expected a string at line 1 column 12","type":"DeviceParams","value":"invalid type: map, expected a string"}
+{"input":"{\"deviceId\":-5}","parses":true,"str":"invalid type: integer `-5`, expected a string at line 1 column 14","type":"DeviceParams","value":"invalid type: integer `-5`, expected a string"}
+{"input":"{\"deviceId\":2.50}","parses":true,"str":"invalid type: floating point `2.5`, expected a string at line 1 column 16","type":"DeviceParams","value":"invalid type: floating point `2.5`, expected a string"}
+{"input":"{\"deviceId\":1e3}","parses":true,"str":"invalid type: floating point `1000.0`, expected a string at line 1 column 15","type":"DeviceParams","value":"invalid type: floating point `1000.0`, expected a string"}
+{"input":"{\"deviceId\":1e-7}","parses":true,"str":"invalid type: floating point `1e-7`, expected a string at line 1 column 16","type":"DeviceParams","value":"invalid type: floating point `1e-7`, expected a string"}
+{"input":"{\"deviceId\":1e16}","parses":true,"str":"invalid type: floating point `1e+16`, expected a string at line 1 column 16","type":"DeviceParams","value":"invalid type: floating point `1e+16`, expected a string"}
+{"input":"{\"deviceId\":123456789012345678901234567890}","parses":true,"str":"invalid type: floating point `1.2345678901234568e+29`, expected a string at line 1 column 42","type":"DeviceParams","value":"invalid type: floating point `1.2345678901234568e+29`, expected a string"}
+{"input":"{\"deviceId\":-0}","parses":true,"str":"invalid type: floating point `-0.0`, expected a string at line 1 column 14","type":"DeviceParams","value":"invalid type: floating point `-0.0`, expected a string"}
+{"input":"{\"deviceId\":-0.0}","parses":true,"str":"invalid type: floating point `-0.0`, expected a string at line 1 column 16","type":"DeviceParams","value":"invalid type: floating point `-0.0`, expected a string"}
+{"input":"{\"deviceId\":0.1}","parses":true,"str":"invalid type: floating point `0.1`, expected a string at line 1 column 15","type":"DeviceParams","value":"invalid type: floating point `0.1`, expected a string"}
+{"input":"{\"deviceId\":1e300}","parses":true,"str":"invalid type: floating point `1e+300`, expected a string at line 1 column 17","type":"DeviceParams","value":"invalid type: floating point `1e+300`, expected a string"}
+{"input":"{\"deviceId\":12345678901234567890}","parses":true,"str":"invalid type: integer `12345678901234567890`, expected a string at line 1 column 32","type":"DeviceParams","value":"invalid type: integer `12345678901234567890`, expected a string"}
+{"input":"{\"deviceId\":-9223372036854775808}","parses":true,"str":"invalid type: integer `-9223372036854775808`, expected a string at line 1 column 32","type":"DeviceParams","value":"invalid type: integer `-9223372036854775808`, expected a string"}
+{"input":"{\"deviceId\":1.0}","parses":true,"str":"invalid type: floating point `1.0`, expected a string at line 1 column 15","type":"DeviceParams","value":"invalid type: floating point `1.0`, expected a string"}
+{"input":"{\"deviceId\":100000000000000000000.0}","parses":true,"str":"invalid type: floating point `1e+20`, expected a string at line 1 column 35","type":"DeviceParams","value":"invalid type: floating point `1e+20`, expected a string"}
+{"input":"{\"deviceId\":1.5e-10}","parses":true,"str":"invalid type: floating point `1.5e-10`, expected a string at line 1 column 19","type":"DeviceParams","value":"invalid type: floating point `1.5e-10`, expected a string"}
+{"input":"{\"deviceId\":true}","parses":true,"str":"invalid type: boolean `true`, expected a string at line 1 column 16","type":"DeviceParams","value":"invalid type: boolean `true`, expected a string"}
+{"input":"{\"deviceId\":\"d\",\"label\":\"l\"}","parses":true,"str":null,"type":"DeviceRenameParams","value":null}
+{"input":"{\"deviceId\":\"d\"}","parses":true,"str":"missing field `label` at line 1 column 16","type":"DeviceRenameParams","value":"missing field `label`"}
+{"input":"{\"label\":\"l\"}","parses":true,"str":"missing field `deviceId` at line 1 column 13","type":"DeviceRenameParams","value":"missing field `deviceId`"}
+{"input":"{\"label\":\"l\",\"x\":1}","parses":true,"str":"unknown field `x`, expected `deviceId` or `label` at line 1 column 16","type":"DeviceRenameParams","value":"unknown field `x`, expected `deviceId` or `label`"}
+{"input":"{\"a\":1,\"label\":\"l\"}","parses":true,"str":"unknown field `a`, expected `deviceId` or `label` at line 1 column 4","type":"DeviceRenameParams","value":"unknown field `a`, expected `deviceId` or `label`"}
+{"input":"{\"deviceId\":\"d 1\"}","parses":true,"str":null,"type":"DevicesRevokeParams","value":null}
+{"input":"{\"deviceId\":\"d\",\"actionNonce\":\"n\"}","parses":true,"str":"unknown field `actionNonce`, expected `deviceId` or `signed` at line 1 column 29","type":"DevicesRevokeParams","value":"unknown field `actionNonce`, expected `deviceId` or `signed`"}
+{"input":"{\"deviceId\":\"d\",\"signed\":null}","parses":true,"str":null,"type":"DevicesRevokeParams","value":null}
+{"input":"{\"deviceId\":\"d\",\"signed\":{}}","parses":true,"str":"missing field `actionNonce` at line 1 column 27","type":"DevicesRevokeParams","value":"missing field `actionNonce`"}
+{"input":"{\"deviceId\":\"d\",\"signed\":{\"actionNonce\":\"n\",\"issuedAtMs\":1,\"signature\":\"s\"}}","parses":true,"str":null,"type":"DevicesRevokeParams","value":null}
+{"input":"{\"deviceId\":\"d\",\"signed\":{\"actionNonce\":\"n\",\"issuedAtMs\":-1,\"signature\":\"s\"}}","parses":true,"str":"invalid value: integer `-1`, expected u64 at line 1 column 59","type":"DevicesRevokeParams","value":"invalid value: integer `-1`, expected u64"}
+{"input":"{\"deviceId\":\"d\",\"signed\":{\"actionNonce\":\"n\",\"issuedAtMs\":18446744073709551615,\"signature\":\"s\"}}","parses":true,"str":null,"type":"DevicesRevokeParams","value":null}
+{"input":"{\"deviceId\":\"d\",\"signed\":{\"actionNonce\":\"n\",\"issuedAtMs\":18446744073709551616,\"signature\":\"s\"}}","parses":true,"str":"invalid type: floating point `1.8446744073709552e+19`, expected u64 at line 1 column 77","type":"DevicesRevokeParams","value":"invalid type: floating point `1.8446744073709552e+19`, expected u64"}
+{"input":"{\"deviceId\":\"d\",\"signed\":{\"actionNonce\":\"n\",\"issuedAtMs\":\"1\",\"signature\":\"s\"}}","parses":true,"str":"invalid type: string \"1\", expected u64 at line 1 column 60","type":"DevicesRevokeParams","value":"invalid type: string \"1\", expected u64"}
+{"input":"{\"deviceId\":\"d\",\"signed\":{\"actionNonce\":\"n\",\"issuedAtMs\":1.5,\"signature\":\"s\"}}","parses":true,"str":"invalid type: floating point `1.5`, expected u64 at line 1 column 60","type":"DevicesRevokeParams","value":"invalid type: floating point `1.5`, expected u64"}
+{"input":"{\"deviceId\":\"d\",\"signed\":{\"actionNonce\":\"n\",\"issuedAtMs\":1,\"signature\":\"s\",\"x\":2}}","parses":true,"str":"unknown field `x`, expected one of `actionNonce`, `issuedAtMs`, `signature` at line 1 column 78","type":"DevicesRevokeParams","value":"unknown field `x`, expected one of `actionNonce`, `issuedAtMs`, `signature`"}
+{"input":"{\"deviceId\":\"d\",\"signed\":\"x\"}","parses":true,"str":"invalid type: string \"x\", expected struct SignedAction at line 1 column 28","type":"DevicesRevokeParams","value":"invalid type: string \"x\", expected struct SignedAction"}
+{"input":"{\"deviceId\":\"d\",\"signed\":[\"n\",1,\"s\"]}","parses":true,"str":null,"type":"DevicesRevokeParams","value":null}
+{"input":"{\"signed\":{\"actionNonce\":\"n\",\"issuedAtMs\":1,\"signature\":\"s\"}}","parses":true,"str":"missing field `deviceId` at line 1 column 61","type":"DevicesRevokeParams","value":"missing field `deviceId`"}
+{"input":"{\"allowed\":true}","parses":true,"str":null,"type":"RelaySetParams","value":null}
+{"input":"{\"allowed\":\"true\"}","parses":true,"str":"invalid type: string \"true\", expected a boolean at line 1 column 17","type":"RelaySetParams","value":"invalid type: string \"true\", expected a boolean"}
+{"input":"{\"allowed\":1}","parses":true,"str":"invalid type: integer `1`, expected a boolean at line 1 column 12","type":"RelaySetParams","value":"invalid type: integer `1`, expected a boolean"}
+{"input":"{\"allowed\":null}","parses":true,"str":"invalid type: null, expected a boolean at line 1 column 15","type":"RelaySetParams","value":"invalid type: null, expected a boolean"}
+{"input":"{\"allowed\":tru}","parses":false,"str":"expected ident at line 1 column 15","type":"RelaySetParams","value":null}
+{"input":"{\"allowed\":0}","parses":true,"str":"invalid type: integer `0`, expected a boolean at line 1 column 12","type":"RelaySetParams","value":"invalid type: integer `0`, expected a boolean"}
+{"input":"{\"grant\":\"g\",\"label\":\"l\"}","parses":true,"str":null,"type":"RelayEnableParams","value":null}
+{"input":"{\"grant\":\"g\"}","parses":true,"str":"missing field `label` at line 1 column 13","type":"RelayEnableParams","value":"missing field `label`"}
+{"input":"{\"label\":\"l\"}","parses":true,"str":"missing field `grant` at line 1 column 13","type":"RelayEnableParams","value":"missing field `grant`"}
+{"input":"{\"grant\":\"g\",\"label\":\"l\",\"signed\":{\"actionNonce\":\"n\",\"issuedAtMs\":1,\"signature\":\"s\"}}","parses":true,"str":null,"type":"RelayEnableParams","value":null}
+{"input":"{\"grant\":\"g\",\"label\":\"l\",\"actionNonce\":\"n\"}","parses":true,"str":"unknown field `actionNonce`, expected one of `grant`, `label`, `signed` at line 1 column 38","type":"RelayEnableParams","value":"unknown field `actionNonce`, expected one of `grant`, `label`, `signed`"}
+{"input":"{\"method\":\"GET\",\"path\":\"/api/v1/host/status\"}","parses":true,"str":null,"type":"HttpRequestParams","value":null}
+{"input":"{\"method\":\"GET\"}","parses":true,"str":"missing field `path` at line 1 column 16","type":"HttpRequestParams","value":"missing field `path`"}
+{"input":"{\"path\":\"/x\"}","parses":true,"str":"missing field `method` at line 1 column 13","type":"HttpRequestParams","value":"missing field `method`"}
+{"input":"{\"method\":\"GET\",\"path\":\"/x\",\"body\":1}","parses":true,"str":"invalid type: integer `1`, expected a string at line 1 column 36","type":"HttpRequestParams","value":"invalid type: integer `1`, expected a string"}
+{"input":"{\"method\":\"GET\",\"path\":\"/x\",\"compact\":\"yes\"}","parses":true,"str":"invalid type: string \"yes\", expected a boolean at line 1 column 43","type":"HttpRequestParams","value":"invalid type: string \"yes\", expected a boolean"}
+{"input":"{\"method\":\"GET\",\"path\":\"/x\",\"openFamilies\":null}","parses":true,"str":"invalid type: null, expected a boolean at line 1 column 47","type":"HttpRequestParams","value":"invalid type: null, expected a boolean"}
+{"input":"{\"method\":\"GET\",\"path\":\"/x\",\"responseCompression\":null,\"body\":null}","parses":true,"str":null,"type":"HttpRequestParams","value":null}
+{"input":"{\"method\":\"GET\",\"path\":\"/x\",\"headers\":{}}","parses":true,"str":"unknown field `headers`, expected one of `responseCompression`, `method`, `path`, `body`, `compact`, `openFamilies` at line 1 column 37","type":"HttpRequestParams","value":"unknown field `headers`, expected one of `responseCompression`, `method`, `path`, `body`, `compact`, `openFamilies`"}
+{"input":"{\"route\":\"home\"}","parses":true,"str":null,"type":"PairingOfferParams","value":null}
+{"input":"{\"route\":\"Home\"}","parses":true,"str":"unknown variant `Home`, expected `home` at line 1 column 15","type":"PairingOfferParams","value":"unknown variant `Home`, expected `home`"}
+{"input":"{\"route\":\"relay\"}","parses":true,"str":"unknown variant `relay`, expected `home` at line 1 column 16","type":"PairingOfferParams","value":"unknown variant `relay`, expected `home`"}
+{"input":"{\"route\":null}","parses":true,"str":null,"type":"PairingOfferParams","value":null}
+{"input":"{\"route\":1}","parses":true,"str":"expected value at line 1 column 10","type":"PairingOfferParams","value":"invalid type: integer `1`, expected string or map"}
+{"input":"{\"route\":{\"home\":null}}","parses":true,"str":null,"type":"PairingOfferParams","value":null}
+{"input":"{\"route\":{\"home\":1}}","parses":true,"str":"invalid type: integer `1`, expected unit at line 1 column 18","type":"PairingOfferParams","value":"invalid type: integer `1`, expected unit"}
+{"input":"{\"route\":{}}","parses":true,"str":"expected value at line 1 column 11","type":"PairingOfferParams","value":"invalid value: map, expected map with a single key"}
+{"input":"{\"route\":{\"home\":null,\"x\":null}}","parses":true,"str":"expected value at line 1 column 21","type":"PairingOfferParams","value":"invalid value: map, expected map with a single key"}
+{"input":"{\"route\":[\"home\"]}","parses":true,"str":"expected value at line 1 column 10","type":"PairingOfferParams","value":"invalid type: sequence, expected string or map"}
+{"input":"{\"route\":true}","parses":true,"str":"expected value at line 1 column 10","type":"PairingOfferParams","value":"invalid type: boolean `true`, expected string or map"}
+{"input":"{\"route\":{\"relay\":null}}","parses":true,"str":"unknown variant `relay`, expected `home` at line 1 column 17","type":"PairingOfferParams","value":"unknown variant `relay`, expected `home`"}
+{"input":"{\"route\":1.5}","parses":true,"str":"expected value at line 1 column 10","type":"PairingOfferParams","value":"invalid type: floating point `1.5`, expected string or map"}
+{"input":"{\"route\":{\"home\"}}","parses":false,"str":"expected `:` at line 1 column 17","type":"PairingOfferParams","value":null}
+{"input":"{\"route\":{\"home\":null","parses":false,"str":"EOF while parsing an object at line 1 column 21","type":"PairingOfferParams","value":null}
+{"input":"{\"route\":{\"home\":nul}}","parses":false,"str":"expected ident at line 1 column 21","type":"PairingOfferParams","value":null}
+{"input":"{\"route\":{1:2}}","parses":false,"str":"key must be a string at line 1 column 11","type":"PairingOfferParams","value":null}
+{"input":"{\"route\":\"\"}","parses":true,"str":"unknown variant ``, expected `home` at line 1 column 11","type":"PairingOfferParams","value":"unknown variant ``, expected `home`"}
+{"input":"{\"offerId\":\"o1\"}","parses":true,"str":null,"type":"PairingCancelParams","value":null}
+{"input":"{\"offerId\":1}","parses":true,"str":"invalid type: integer `1`, expected a string at line 1 column 12","type":"PairingCancelParams","value":"invalid type: integer `1`, expected a string"}
+{"input":"{\"deviceId\":\"d1\",\"code\":\"B36D1B62BB5F\"}","parses":true,"str":null,"type":"PairingConfirmParams","value":null}
+{"input":"{\"deviceId\":\"d1\"}","parses":true,"str":"missing field `code` at line 1 column 17","type":"PairingConfirmParams","value":"missing field `code`"}
+{"input":"{\"code\":\"x\"}","parses":true,"str":"missing field `deviceId` at line 1 column 12","type":"PairingConfirmParams","value":"missing field `deviceId`"}
+{"input":"{\"deviceId\":\"d1\",\"code\":\"x\",\"devApprove\":true}","parses":true,"str":"unknown field `devApprove`, expected `deviceId` or `code` at line 1 column 40","type":"PairingConfirmParams","value":"unknown field `devApprove`, expected `deviceId` or `code`"}
+{"input":"{\"refresh\":true}","parses":true,"str":null,"type":"ProvidersListParams","value":null}
+{"input":"{\"refresh\":\"true\"}","parses":true,"str":"invalid type: string \"true\", expected a boolean at line 1 column 17","type":"ProvidersListParams","value":"invalid type: string \"true\", expected a boolean"}
+{"input":"{\"refresh\":null}","parses":true,"str":"invalid type: null, expected a boolean at line 1 column 15","type":"ProvidersListParams","value":"invalid type: null, expected a boolean"}
+{"input":"{\"Refresh\":true}","parses":true,"str":"unknown field `Refresh`, expected `refresh` at line 1 column 10","type":"ProvidersListParams","value":"unknown field `Refresh`, expected `refresh`"}
+{"input":"{\"provider\":\"codex\"}","parses":true,"str":null,"type":"ProviderParams","value":null}
+{"input":"{\"provider\":\"claude\"}","parses":true,"str":null,"type":"ProviderParams","value":null}
+{"input":"{\"provider\":\"opencode\"}","parses":true,"str":null,"type":"ProviderParams","value":null}
+{"input":"{\"provider\":\"cursor\"}","parses":true,"str":null,"type":"ProviderParams","value":null}
+{"input":"{\"provider\":\"gemini\"}","parses":true,"str":"unknown variant `gemini`, expected one of `codex`, `claude`, `opencode`, `cursor` at line 1 column 20","type":"ProviderParams","value":"unknown variant `gemini`, expected one of `codex`, `claude`, `opencode`, `cursor`"}
+{"input":"{\"provider\":\"Codex\"}","parses":true,"str":"unknown variant `Codex`, expected one of `codex`, `claude`, `opencode`, `cursor` at line 1 column 19","type":"ProviderParams","value":"unknown variant `Codex`, expected one of `codex`, `claude`, `opencode`, `cursor`"}
+{"input":"{\"provider\":5}","parses":true,"str":"expected value at line 1 column 13","type":"ProviderParams","value":"invalid type: integer `5`, expected string or map"}
+{"input":"{\"provider\":null}","parses":true,"str":"expected value at line 1 column 13","type":"ProviderParams","value":"invalid type: null, expected string or map"}
+{"input":"{\"requestId\":\"r\",\"consentedRunning\":1}","parses":true,"str":null,"type":"UpdateParams","value":null}
+{"input":"{\"requestId\":\"r\"}","parses":true,"str":null,"type":"UpdateParams","value":null}
+{"input":"{\"token\":\"t\"}","parses":true,"str":"unknown field `token`, expected `requestId` or `consentedRunning` at line 1 column 8","type":"UpdateParams","value":"unknown field `token`, expected `requestId` or `consentedRunning`"}
+{"input":"{\"consentedRunning\":1}","parses":true,"str":"missing field `requestId` at line 1 column 22","type":"UpdateParams","value":"missing field `requestId`"}
+{"input":"{\"requestId\":\"r\",\"consentedRunning\":null}","parses":true,"str":null,"type":"UpdateParams","value":null}
+{"input":"{\"requestId\":\"r\",\"consentedRunning\":\"1\"}","parses":true,"str":"invalid type: string \"1\", expected u64 at line 1 column 39","type":"UpdateParams","value":"invalid type: string \"1\", expected u64"}
+{"input":"{\"requestId\":\"r\",\"consentedRunning\":-1}","parses":true,"str":"invalid value: integer `-1`, expected u64 at line 1 column 38","type":"UpdateParams","value":"invalid value: integer `-1`, expected u64"}
+{"input":"{\"apiKey\":\"sk\"}","parses":true,"str":null,"type":"VoiceSetKeyParams","value":null}
+{"input":"{\"apikey\":\"sk\"}","parses":true,"str":"unknown field `apikey`, expected `apiKey` at line 1 column 9","type":"VoiceSetKeyParams","value":"unknown field `apikey`, expected `apiKey`"}
+{"input":"{\"apiKey\":[\"sk\"]}","parses":true,"str":"invalid type: sequence, expected a string at line 1 column 10","type":"VoiceSetKeyParams","value":"invalid type: sequence, expected a string"}
+{"input":"{\"add\":[\"a\"],\"remove\":[\"b\"]}","parses":true,"str":null,"type":"VoiceDictionaryParams","value":null}
+{"input":"{\"add\":\"a\"}","parses":true,"str":"invalid type: string \"a\", expected a sequence at line 1 column 10","type":"VoiceDictionaryParams","value":"invalid type: string \"a\", expected a sequence"}
+{"input":"{\"add\":[1]}","parses":true,"str":"invalid type: integer `1`, expected a string at line 1 column 9","type":"VoiceDictionaryParams","value":"invalid type: integer `1`, expected a string"}
+{"input":"{\"add\":[\"a\",2]}","parses":true,"str":"invalid type: integer `2`, expected a string at line 1 column 13","type":"VoiceDictionaryParams","value":"invalid type: integer `2`, expected a string"}
+{"input":"{\"add\":null}","parses":true,"str":"invalid type: null, expected a sequence at line 1 column 11","type":"VoiceDictionaryParams","value":"invalid type: null, expected a sequence"}
+{"input":"{\"remove\":{}}","parses":true,"str":"invalid type: map, expected a sequence at line 1 column 10","type":"VoiceDictionaryParams","value":"invalid type: map, expected a sequence"}
+{"input":"{\"add\":[\"a\",]}","parses":false,"str":"trailing comma at line 1 column 13","type":"VoiceDictionaryParams","value":null}
+{"input":"{\"add\":[\"a\"","parses":false,"str":"EOF while parsing a list at line 1 column 11","type":"VoiceDictionaryParams","value":null}
+{"input":"{\"add\":[\"a\" \"b\"]}","parses":false,"str":"expected `,` or `]` at line 1 column 13","type":"VoiceDictionaryParams","value":null}
+{"input":"{\"add\":[[\"a\"]]}","parses":true,"str":"invalid type: sequence, expected a string at line 1 column 8","type":"VoiceDictionaryParams","value":"invalid type: sequence, expected a string"}
+{"input":"{\"x\":[]}","parses":true,"str":"unknown field `x`, expected `add` or `remove` at line 1 column 4","type":"VoiceDictionaryParams","value":"unknown field `x`, expected `add` or `remove`"}
+{"input":"{\"add\":[\"a\"],\"add\":[\"b\"]}","parses":true,"str":"duplicate field `add` at line 1 column 18","type":"VoiceDictionaryParams","value":null}
+{"input":"{\"olderThanDays\":14}","parses":true,"str":null,"type":"OrphanParams","value":null}
+{"input":"{\"olderThanDays\":null}","parses":true,"str":null,"type":"OrphanParams","value":null}
+{"input":"{\"olderThanDays\":4294967295}","parses":true,"str":null,"type":"OrphanParams","value":null}
+{"input":"{\"olderThanDays\":4294967296}","parses":true,"str":"invalid value: integer `4294967296`, expected u32 at line 1 column 27","type":"OrphanParams","value":"invalid value: integer `4294967296`, expected u32"}
+{"input":"{\"olderThanDays\":-1}","parses":true,"str":"invalid value: integer `-1`, expected u32 at line 1 column 19","type":"OrphanParams","value":"invalid value: integer `-1`, expected u32"}
+{"input":"{\"olderThanDays\":\"14\"}","parses":true,"str":"invalid type: string \"14\", expected u32 at line 1 column 21","type":"OrphanParams","value":"invalid type: string \"14\", expected u32"}
+{"input":"{\"olderThanDays\":1.5}","parses":true,"str":"invalid type: floating point `1.5`, expected u32 at line 1 column 20","type":"OrphanParams","value":"invalid type: floating point `1.5`, expected u32"}
+{"input":"{\"olderThanDays\":18446744073709551616}","parses":true,"str":"invalid type: floating point `1.8446744073709552e+19`, expected u32 at line 1 column 37","type":"OrphanParams","value":"invalid type: floating point `1.8446744073709552e+19`, expected u32"}
+{"input":"{\"olderthandays\":1}","parses":true,"str":"unknown field `olderthandays`, expected `olderThanDays` at line 1 column 16","type":"OrphanParams","value":"unknown field `olderthandays`, expected `olderThanDays`"}
+{"input":"not json","parses":false,"str":"expected ident at line 1 column 2","type":"Value","value":null}
+{"input":"","parses":false,"str":"EOF while parsing a value at line 1 column 0","type":"Value","value":null}
+{"input":" ","parses":false,"str":"EOF while parsing a value at line 1 column 1","type":"Value","value":null}
+{"input":"{","parses":false,"str":"EOF while parsing an object at line 1 column 1","type":"Value","value":null}
+{"input":"[","parses":false,"str":"EOF while parsing a list at line 1 column 1","type":"Value","value":null}
+{"input":"[]","parses":true,"str":null,"type":"Value","value":null}
+{"input":"[1,2","parses":false,"str":"EOF while parsing a list at line 1 column 4","type":"Value","value":null}
+{"input":"{\"a\"","parses":false,"str":"EOF while parsing an object at line 1 column 4","type":"Value","value":null}
+{"input":"{\"a\":","parses":false,"str":"EOF while parsing a value at line 1 column 5","type":"Value","value":null}
+{"input":"{\"a\":1,","parses":false,"str":"EOF while parsing a value at line 1 column 7","type":"Value","value":null}
+{"input":"{\"a\":1,}","parses":false,"str":"trailing comma at line 1 column 8","type":"Value","value":null}
+{"input":"[1,]","parses":false,"str":"trailing comma at line 1 column 4","type":"Value","value":null}
+{"input":"nul","parses":false,"str":"EOF while parsing a value at line 1 column 3","type":"Value","value":null}
+{"input":"nulx","parses":false,"str":"expected ident at line 1 column 4","type":"Value","value":null}
+{"input":"tru","parses":false,"str":"EOF while parsing a value at line 1 column 3","type":"Value","value":null}
+{"input":"truex","parses":false,"str":"trailing characters at line 1 column 5","type":"Value","value":null}
+{"input":"01","parses":false,"str":"invalid number at line 1 column 2","type":"Value","value":null}
+{"input":"-","parses":false,"str":"EOF while parsing a value at line 1 column 1","type":"Value","value":null}
+{"input":"-x","parses":false,"str":"invalid number at line 1 column 2","type":"Value","value":null}
+{"input":"1.","parses":false,"str":"EOF while parsing a value at line 1 column 2","type":"Value","value":null}
+{"input":"1.x","parses":false,"str":"invalid number at line 1 column 3","type":"Value","value":null}
+{"input":"1e","parses":false,"str":"EOF while parsing a value at line 1 column 2","type":"Value","value":null}
+{"input":"1e+","parses":false,"str":"EOF while parsing a value at line 1 column 3","type":"Value","value":null}
+{"input":"1ex","parses":false,"str":"invalid number at line 1 column 3","type":"Value","value":null}
+{"input":"1e999","parses":false,"str":"number out of range at line 1 column 5","type":"Value","value":null}
+{"input":"-1e999","parses":false,"str":"number out of range at line 1 column 6","type":"Value","value":null}
+{"input":"\"abc","parses":false,"str":"EOF while parsing a string at line 1 column 4","type":"Value","value":null}
+{"input":"\"\\x\"","parses":false,"str":"invalid escape at line 1 column 3","type":"Value","value":null}
+{"input":"\"\\u12\"","parses":false,"str":"EOF while parsing a string at line 1 column 6","type":"Value","value":null}
+{"input":"\"\\ud800\"","parses":false,"str":"unexpected end of hex escape at line 1 column 8","type":"Value","value":null}
+{"input":"\"\\ud800","parses":false,"str":"EOF while parsing a string at line 1 column 7","type":"Value","value":null}
+{"input":"\"\\ud800\\","parses":false,"str":"EOF while parsing a string at line 1 column 8","type":"Value","value":null}
+{"input":"\"\\ud800\\u","parses":false,"str":"EOF while parsing a string at line 1 column 9","type":"Value","value":null}
+{"input":"\"\\ud800\\udc0","parses":false,"str":"EOF while parsing a string at line 1 column 12","type":"Value","value":null}
+{"input":"\"\\ud800\\u0041x","parses":false,"str":"lone leading surrogate in hex escape at line 1 column 13","type":"Value","value":null}
+{"input":"\"\\ud800\\u0041\"","parses":false,"str":"lone leading surrogate in hex escape at line 1 column 13","type":"Value","value":null}
+{"input":"\"\\udc00\"","parses":false,"str":"lone leading surrogate in hex escape at line 1 column 7","type":"Value","value":null}
+{"input":"\"\\ud83d\\ude00\"","parses":true,"str":null,"type":"Value","value":null}
+{"input":"\"a\nb\"","parses":false,"str":"control character (\\u0000-\\u001F) found while parsing a string at line 2 column 0","type":"Value","value":null}
+{"input":"{1:2}","parses":false,"str":"key must be a string at line 1 column 2","type":"Value","value":null}
+{"input":"{\"a\" 1}","parses":false,"str":"expected `:` at line 1 column 6","type":"Value","value":null}
+{"input":"{\"a\":1 \"b\":2}","parses":false,"str":"expected `,` or `}` at line 1 column 8","type":"Value","value":null}
+{"input":"[1 2]","parses":false,"str":"expected `,` or `]` at line 1 column 4","type":"Value","value":null}
+{"input":"1 2","parses":false,"str":"trailing characters at line 1 column 3","type":"Value","value":null}
+{"input":"{} x","parses":false,"str":"trailing characters at line 1 column 4","type":"Value","value":null}
+{"input":"null","parses":true,"str":null,"type":"Value","value":null}
+{"input":"true","parses":true,"str":null,"type":"Value","value":null}
+{"input":"12","parses":true,"str":null,"type":"Value","value":null}
+{"input":"\"s\"","parses":true,"str":null,"type":"Value","value":null}
+{"input":"1.5","parses":true,"str":null,"type":"Value","value":null}
+{"input":"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"m\"}","parses":true,"str":null,"type":"Value","value":null}
+{"input":"{\"jsonrpc\":\"2.0\",\"method\":\"m\"}","parses":true,"str":null,"type":"Value","value":null}
+{"input":"{\"jsonrpc\":\"2.0\",\"id\":null,\"method\":\"m\"}","parses":true,"str":null,"type":"Value","value":null}
+{"input":"{\"jsonrpc\":\"2.0\",\"id\":1.0,\"method\":\"m\"}","parses":true,"str":null,"type":"Value","value":null}
+{"input":"{\"jsonrpc\":\"2.0\",\"id\":1.5,\"method\":\"m\"}","parses":true,"str":null,"type":"Value","value":null}
+{"input":"{\"jsonrpc\":\"2.0\",\"id\":18446744073709551615,\"method\":\"m\"}","parses":true,"str":null,"type":"Value","value":null}
+{"input":"{\"jsonrpc\":\"2.0\",\"id\":9223372036854775807,\"method\":\"m\"}","parses":true,"str":null,"type":"Value","value":null}
+{"input":"{\"jsonrpc\":\"2.0\",\"id\":9223372036854775808,\"method\":\"m\"}","parses":true,"str":null,"type":"Value","value":null}
+{"input":"{\"jsonrpc\":\"2.0\",\"id\":-9223372036854775808,\"method\":\"m\"}","parses":true,"str":null,"type":"Value","value":null}
+{"input":"{\"jsonrpc\":\"2.0\",\"id\":-9223372036854775809,\"method\":\"m\"}","parses":true,"str":null,"type":"Value","value":null}
+{"input":"{\"jsonrpc\":\"2.0\",\"id\":[1],\"method\":\"m\"}","parses":true,"str":null,"type":"Value","value":null}
+{"input":"{\"jsonrpc\":\"2.0\",\"id\":{},\"method\":\"m\"}","parses":true,"str":null,"type":"Value","value":null}
+{"input":"{\"jsonrpc\":\"2.0\",\"id\":true,\"method\":\"m\"}","parses":true,"str":null,"type":"Value","value":null}
+{"input":"{\"jsonrpc\":\"1.0\",\"id\":3,\"method\":\"m\"}","parses":true,"str":null,"type":"Value","value":null}
+{"input":"{\"jsonrpc\":2,\"id\":3,\"method\":\"m\"}","parses":true,"str":null,"type":"Value","value":null}
+{"input":"{\"id\":\"q\",\"method\":\"m\"}","parses":true,"str":null,"type":"Value","value":null}
+{"input":"{\"jsonrpc\":\"2.0\",\"id\":4}","parses":true,"str":null,"type":"Value","value":null}
+{"input":"{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":5}","parses":true,"str":null,"type":"Value","value":null}
+{"input":"{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"m\",\"params\":null}","parses":true,"str":null,"type":"Value","value":null}
+{"input":"{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"m\",\"params\":[1,{\"b\":1,\"a\":2.50}],\"extra\":1}","parses":true,"str":null,"type":"Value","value":null}
+{"input":"{\"jsonrpc\":\"2.0\",\"id\":4,\"id\":5,\"method\":\"m\"}","parses":true,"str":null,"type":"Value","value":null}
+{"input":"{\"jsonrpc\":\"2.0\",\"id\":-0,\"method\":\"m\"}","parses":true,"str":null,"type":"Value","value":null}
+{"input":"{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"m\"}","parses":true,"str":null,"type":"Value","value":null}
+{"input":"{\"jsonrpc\":\"2.0\",\"id\":1e2,\"method\":\"m\"}","parses":true,"str":null,"type":"Value","value":null}
+{"input":"{\"jsonrpc\":\"2.0\",\"id\":\"\",\"method\":\"\"}","parses":true,"str":null,"type":"Value","value":null}
+{"input":"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"m\",\"params\":{\"__proto__\":1,\"n\":123456789012345678901234567890,\"f\":1e400}}","parses":false,"str":"number out of range at line 1 column 105","type":"Value","value":null}
+{"input":"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"m\",\"params\":{\"n\":123456789012345678901234567890,\"m\":-123456789012345678901234567890, \"k\": 0.1e-400, \"z\": 1E5, \"y\": 1.0e+5, \"x\":12345678901234567890}}","parses":true,"str":null,"type":"Value","value":null}
+{"input":"﻿{}","parses":false,"str":"expected value at line 1 column 1","type":"Value","value":null}
+{"input":"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"m\"}\n","parses":true,"str":null,"type":"Value","value":null}
+{"input":" \t\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"m\"} ","parses":true,"str":null,"type":"Value","value":null}
+{"input":"[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]","parses":true,"str":null,"type":"Value","value":null}
+{"input":"[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]","parses":false,"str":"recursion limit exceeded at line 1 column 128","type":"Value","value":null}
+{"input":"[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[","parses":false,"str":"recursion limit exceeded at line 1 column 128","type":"Value","value":null}
+{"input":"{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}","parses":false,"str":"recursion limit exceeded at line 1 column 636","type":"Value","value":null}
+{"input":"\n\n  nulx","parses":false,"str":"expected ident at line 3 column 6","type":"Value","value":null}
+{"input":"{\n\"a\": tru }","parses":false,"str":"expected ident at line 2 column 9","type":"Value","value":null}
+{"input":"\"\\u00e9\\n\"","parses":true,"str":null,"type":"Value","value":null}
+{"input":"\"\"","parses":true,"str":null,"type":"Value","value":null}
+{"input":"{\"a\":1}}","parses":false,"str":"trailing characters at line 1 column 8","type":"Value","value":null}
+{"input":"{,}","parses":false,"str":"key must be a string at line 1 column 2","type":"Value","value":null}
+{"input":"[,]","parses":false,"str":"expected value at line 1 column 2","type":"Value","value":null}
+{"input":"{\"a\":}","parses":false,"str":"expected value at line 1 column 6","type":"Value","value":null}
+{"input":"{\"a\":1,,}","parses":false,"str":"key must be a string at line 1 column 8","type":"Value","value":null}
+{"input":"[1,,2]","parses":false,"str":"expected value at line 1 column 4","type":"Value","value":null}
+{"input":"+1","parses":false,"str":"expected value at line 1 column 1","type":"Value","value":null}
+{"input":".5","parses":false,"str":"expected value at line 1 column 1","type":"Value","value":null}
+{"input":"0x10","parses":false,"str":"trailing characters at line 1 column 2","type":"Value","value":null}
+{"input":"1.0e","parses":false,"str":"EOF while parsing a value at line 1 column 4","type":"Value","value":null}
+{"input":"-0","parses":true,"str":null,"type":"Value","value":null}
+{"input":"-0.0","parses":true,"str":null,"type":"Value","value":null}
+{"input":"00","parses":false,"str":"invalid number at line 1 column 2","type":"Value","value":null}
+{"input":"-01","parses":false,"str":"invalid number at line 1 column 3","type":"Value","value":null}
+{"input":"1.e3","parses":false,"str":"invalid number at line 1 column 3","type":"Value","value":null}
+{"input":"'a'","parses":false,"str":"expected value at line 1 column 1","type":"Value","value":null}
+{"input":"{\"a\":1,\"a\":2}","parses":true,"str":null,"type":"Value","value":null}
+{"input":"NaN","parses":false,"str":"expected value at line 1 column 1","type":"Value","value":null}
+{"input":"Infinity","parses":false,"str":"expected value at line 1 column 1","type":"Value","value":null}
+{"input":"/","parses":false,"str":"expected value at line 1 column 1","type":"Value","value":null}
+{"input":"{\"\\ud800\":1}","parses":false,"str":"unexpected end of hex escape at line 1 column 9","type":"Value","value":null}
+{"input":"\"\\uD83D\"","parses":false,"str":"unexpected end of hex escape at line 1 column 8","type":"Value","value":null}
+{"input":"\"\\uD83Dx\"","parses":false,"str":"unexpected end of hex escape at line 1 column 8","type":"Value","value":null}
+{"input":"\"\\uD83D\\n\"","parses":false,"str":"unexpected end of hex escape at line 1 column 9","type":"Value","value":null}
+{"input":"\"\\uD83D\\uD83D\"","parses":false,"str":"lone leading surrogate in hex escape at line 1 column 13","type":"Value","value":null}
+{"input":"\"\\uzzzz\"","parses":false,"str":"invalid escape at line 1 column 7","type":"Value","value":null}
+{"input":"\"\\u","parses":false,"str":"EOF while parsing a string at line 1 column 3","type":"Value","value":null}
+{"input":"\"\\","parses":false,"str":"EOF while parsing a string at line 1 column 2","type":"Value","value":null}
+{"input":"{\"a\":1 ","parses":false,"str":"EOF while parsing an object at line 1 column 7","type":"Value","value":null}
+{"input":"[1 ","parses":false,"str":"EOF while parsing a list at line 1 column 3","type":"Value","value":null}
+{"input":"[1,","parses":false,"str":"EOF while parsing a value at line 1 column 3","type":"Value","value":null}
+{"input":"{\"a\"  ","parses":false,"str":"EOF while parsing an object at line 1 column 6","type":"Value","value":null}
+{"input":"tr","parses":false,"str":"EOF while parsing a value at line 1 column 2","type":"Value","value":null}
+{"input":"\"\t\"","parses":false,"str":"control character (\\u0000-\\u001F) found while parsing a string at line 1 column 2","type":"Value","value":null}

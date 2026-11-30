@@ -1,0 +1,27 @@
+{"grant":"g","label":"l"}	ok
+{"grant":"g","label":"l","actionNonce":"n","issuedAtMs":1,"signature":"s"}	ok
+{"grant":"g","label":"l","actionNonce":null,"issuedAtMs":null,"signature":null}	ok
+{"grant":"g"}	ERR Data missing field `label` at line 1 column 13
+{"label":"l"}	ERR Data missing field `grant` at line 1 column 13
+{}	ERR Data missing field `grant` at line 1 column 2
+["g","l"]	ERR Data invalid type: sequence, expected struct RelayEnableRequest at line 1 column 0
+["g","l","n",1,"s"]	ERR Data invalid type: sequence, expected struct RelayEnableRequest at line 1 column 0
+[]	ERR Data invalid type: sequence, expected struct RelayEnableRequest at line 1 column 0
+null	ERR Data invalid type: null, expected struct RelayEnableRequest at line 1 column 4
+"x"	ERR Data invalid type: string "x", expected struct RelayEnableRequest at line 1 column 3
+7	ERR Data invalid type: integer `7`, expected struct RelayEnableRequest at line 1 column 1
+{"grant":1,"label":"l"}	ERR Data grant: invalid type: integer `1`, expected a string at line 1 column 10
+{"grant":"g","label":"l","issuedAtMs":"x"}	ERR Data invalid type: string "x", expected u64 at line 1 column 42
+{"grant":"g","label":"l","issuedAtMs":-1}	ERR Data invalid value: integer `-1`, expected u64 at line 1 column 41
+{"grant":"g","label":"l","issuedAtMs":1.5}	ERR Data invalid type: floating point `1.5`, expected u64 at line 1 column 42
+{"grant":"g","label":"l","issuedAtMs":18446744073709551616}	ERR Data invalid type: floating point `1.8446744073709552e+19`, expected u64 at line 1 column 59
+{"grant":"g","label":"l","actionNonce":5}	ERR Data invalid type: integer `5`, expected a string at line 1 column 41
+{"grant":"g","label":"l","signature":[1]}	ERR Data invalid type: sequence, expected a string at line 1 column 41
+{"grant":"g","label":"l","extra":{"a":1}}	ok
+{"grant":"g","grant":"h","label":"l"}	ERR Data duplicate field `grant` at line 1 column 20
+{"grant":"g","label":"l","actionNonce":"a","actionNonce":"b"}	ERR Data duplicate field `actionNonce` at line 1 column 61
+{"grant":"g","label":"l","action":{"actionNonce":"a"}}	ok
+{"grant":"g","label":"l"} x	ERR Syntax trailing characters at line 1 column 27
+{"grant":"g","label":"l"	ERR Eof EOF while parsing an object at line 1 column 24
+{"grant":"g","label":"l","issuedAtMs":01}	ERR Syntax issuedAtMs: invalid number at line 1 column 40
+{"grant":"g","label":"l","issuedAtMs":true}	ERR Data invalid type: boolean `true`, expected u64 at line 1 column 43

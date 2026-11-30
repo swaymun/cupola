@@ -17,7 +17,7 @@ as an unsigned macOS formula. Single-architecture feeds constrain the package
 to that architecture. The cask uses Homebrew's normal Gatekeeper checks.
 It installs the intact bundle as `Cupola.app`. Casks from earlier releases
 named it `Cupola CLI.app`; `brew upgrade --cask cupola` moves it, and the next
-`cupola service restart` (or host start) points the login service at the new
+`cupola stop && cupola start` (or host start) points the login service at the new
 path. The bundle identity and signature do not change, so macOS permissions
 carry over. Follow the previous-beta migration in `../README.md` before
 replacing an installation from the previous beta name.

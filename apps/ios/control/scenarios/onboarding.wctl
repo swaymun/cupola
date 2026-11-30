@@ -28,6 +28,7 @@ wait --id onboarding-welcome --gone --timeout 10
 wait --id open-sidebar --timeout 10
 sidebar open
 tap --id sidebar-settings
+tap --id settings-notifications-row
 wait --id account-sign-in-apple --timeout 10
 shot onboarding-skipped-settings
 tap --id account-sign-in-apple

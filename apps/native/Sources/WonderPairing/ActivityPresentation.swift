@@ -97,8 +97,10 @@ public struct ChatFeedEntry: Identifiable, Sendable {
     }
     public var isContextCompaction: Bool { rows.count == 1 && rows[0].isContextCompaction }
     /// A durable boundary in the transcript: a compaction, a provider switch or
-    /// a background task's report that woke the agent.
-    public var isTimelineMarker: Bool { rows.count == 1 && (rows[0].isContextCompaction || rows[0].isProviderSwitch || rows[0].isTaskNotification) }
+    /// a background task's report that woke the agent, or a `ThreadNotice`.
+    public var isTimelineMarker: Bool {
+        rows.count == 1 && (rows[0].isContextCompaction || rows[0].isProviderSwitch || rows[0].isTaskNotification || rows[0].isThreadNotice)
+    }
     public var isActivity: Bool { !isTimelineMarker && !rows[0].isPlan && rows[0].taskChecklist == nil && (rows[0].activitySummary != nil || rows[0].isCommentary) }
 
     public static func visibleRows(_ rows: [ReadRow], queuedClientIDs: Set<String>) -> [ReadRow] {
@@ -118,7 +120,7 @@ public struct ChatFeedEntry: Identifiable, Sendable {
                 let active = row.turnId.map(activeTurnIDs.contains) == true && row.activitySummary?.isRunning == true
                 guard active || row.thinkingTiming?.completedLabel != nil || row.thinkingSummary != nil else { continue }
             }
-            if row.isContextCompaction || row.isProviderSwitch || row.isTaskNotification || row.taskChecklist != nil {
+            if row.isContextCompaction || row.isProviderSwitch || row.isTaskNotification || row.isThreadNotice || row.taskChecklist != nil {
                 // A compaction is a durable boundary in the transcript, not a
                 // row inside the surrounding Working disclosure.
                 entries.append(Self(rows: [row]))
@@ -340,10 +342,6 @@ public struct ChatFeedNode: Identifiable, Sendable {
         /// A thought with the summary its agent wrote, at the Thinking level.
         /// It keeps the `activity:` ID the same thought has without one.
         case thinking(ReadRow)
-        /// A visual a later one in this conversation updates
-        /// (`wonder_show_visual` with `replace`): one line in its place,
-        /// under the node ID the visual had.
-        case updatedPage(ConversationFile)
         /// How a turn that did not finish ended, after its last entry and
         /// outside the Working disclosure, at every detail level.
         case outcome(TurnOutcome)
@@ -466,19 +464,8 @@ public struct ChatFeedNode: Identifiable, Sendable {
     public static func visible(_ entries: [ChatFeedEntry], expanded: Set<String>, detail: ChatDetailLevel = .everything,
                                openDetails: Set<String> = [], outcomes: [String: TurnOutcome] = [:],
                                questions: [String: [AsyncQuestion]] = [:]) -> [Self] {
-        markingUpdatedPages(groupingPictures(nodes(entries, expanded: expanded, detail: detail, openDetails: openDetails,
-                                                   outcomes: outcomes, questions: questions)), entries: entries)
-    }
-
-    /// A visual that a later visual of these entries replaces reads as
-    /// updated; the newer one shows in full.
-    static func markingUpdatedPages(_ nodes: [Self], entries: [ChatFeedEntry]) -> [Self] {
-        let replaced = Set(entries.lazy.flatMap(\.rows).compactMap(\.replacedPage))
-        guard !replaced.isEmpty else { return nodes }
-        return nodes.map { node in
-            guard case .file(let file) = node.content, replaced.contains(file.id) else { return node }
-            return Self(id: node.id, entryID: node.entryID, content: .updatedPage(file))
-        }
+        groupingPictures(nodes(entries, expanded: expanded, detail: detail, openDetails: openDetails,
+                               outcomes: outcomes, questions: questions))
     }
 
     /// Two or more pictures in a row from one entry become one gallery node.
@@ -1288,6 +1275,10 @@ extension ReadRow {
             title = "Switched provider"; symbol = "arrow.left.arrow.right"
         case .taskNotification:
             title = taskNotificationText ?? "Background task finished"; symbol = taskNotificationSymbol
+        case .threadNotice:
+            let notice = threadNotice
+            title = notice?.title ?? "Notice"; symbol = notice?.symbol ?? "info.circle"
+            add("Details", notice?.detail)
         case .contextCompaction:
             let marker = ContextCompactionPresentation.forState(item.state)
             title = "Context compaction"; symbol = marker.symbol
@@ -1434,21 +1425,18 @@ extension ReadRow {
         guard let payload = item?.payload else { return [] }
         return ["result", "contentItems", "output"].flatMap { payload[$0]?.toolFiles ?? [] } + (publishedPage.map { [$0] } ?? [])
     }
-    /// The verified page a tool published for the reader (T3 Code's
-    /// `html_render`, recognized on the Mac), drawn natively above the reply.
-    /// Cupola's own `wonder_show_visual` publishes the same way, as a page
-    /// or as a wonder-ui document.
+    /// The page a tool published for the reader (T3's `html_render`), shown
+    /// above the reply. On T3 it is T3's attachment (`T3HtmlRender`); today's
+    /// host recognizes the same tool and names its verified copy in `file`.
     var publishedPage: ConversationFile? {
-        guard case .object(let page) = item?.payload?["htmlRender"], let value = page["file"],
-              let bytes = try? JSONEncoder().encode(value),
-              let file = try? JSONDecoder().decode(ConversationFile.self, from: bytes),
-              ConversationFile.publishedPageTypes.contains(file.mimeType?.lowercased() ?? "") else { return nil }
-        return file
-    }
-    /// The visual this row's visual updates (its file ID), if any.
-    var replacedPage: String? {
         guard case .object(let page) = item?.payload?["htmlRender"] else { return nil }
-        return page["replaces"]?.string
+        if let id = page["attachmentId"]?.string, let title = page["title"]?.string {
+            return T3HtmlRender(attachmentId: id, title: title, height: Int(page["height"]?.number ?? 0)).file
+        }
+        guard let value = page["file"], let bytes = try? JSONEncoder().encode(value),
+              let file = try? JSONDecoder().decode(ConversationFile.self, from: bytes),
+              file.mimeType?.lowercased() == ConversationFile.pageType else { return nil }
+        return file
     }
     /// What a tool made that shows in the conversation without opening its
     /// details: its pictures, video and audio, and a page it published. A

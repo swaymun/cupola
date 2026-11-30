@@ -1,0 +1,517 @@
+{
+  "checks": [
+    {
+      "about": "the signed approval as the host checks it",
+      "checkedTranscriptHex": "776f6e6465722d616374696f6e2d76310a617070726f76616c2e7265736f6c76650a2f6170692f76312f617070726f76616c732f617070726f76616c2d312f7265736f6c76650a376430363236313363653466653232393365393735356331373363353136326432666330366563383965623539623161393138643562343361636537353136620a617070726f76616c2d6e6f6e63652d376633610a72447275466d6136384a55633748695a694730765150587979343572366b4b43796f727554435f4d5233300a39623266366331652d346433612d346238652d613166302d3263376435653866396130310a696e7374616c6c2d6f7261636c652d310a313736333235313230353030300a70656e64696e67",
+      "id": "actionCheck.ok",
+      "sessionDeviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+      "side": "both",
+      "signature": "zjM5UoU1EdudHxPXph1vBuLWvc6S4HheLUW0bphsiLHOvD4xzL9bfnEPZhPuFRZ-U8pkXa84nNlQ2iDF5brrow",
+      "signedBy": "device/1",
+      "valid": true
+    },
+    {
+      "about": "signed with session A's CSRF token, checked with session B's (the CSRF binding)",
+      "checkedTranscriptHex": "776f6e6465722d616374696f6e2d76310a617070726f76616c2e7265736f6c76650a2f6170692f76312f617070726f76616c732f617070726f76616c2d312f7265736f6c76650a376430363236313363653466653232393365393735356331373363353136326432666330366563383965623539623161393138643562343361636537353136620a617070726f76616c2d6e6f6e63652d376633610a4674596a5f49505170354e7a68385357545a586a754544445239314142454d725049387139716f4959726b0a39623266366331652d346433612d346238652d613166302d3263376435653866396130310a696e7374616c6c2d6f7261636c652d310a313736333235313230353030300a70656e64696e67",
+      "error": "InvalidSignature",
+      "id": "actionCheck.otherCsrf",
+      "sessionDeviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+      "side": "both",
+      "signature": "zjM5UoU1EdudHxPXph1vBuLWvc6S4HheLUW0bphsiLHOvD4xzL9bfnEPZhPuFRZ-U8pkXa84nNlQ2iDF5brrow",
+      "signedBy": "device/1"
+    },
+    {
+      "about": "the decision changed after signing",
+      "checkedTranscriptHex": "776f6e6465722d616374696f6e2d76310a617070726f76616c2e7265736f6c76650a2f6170692f76312f617070726f76616c732f617070726f76616c2d312f7265736f6c76650a653335326233313531646663613331626665363334386339303762663962653838386336636561323166356436366130313238333265653631336262626131390a617070726f76616c2d6e6f6e63652d376633610a72447275466d6136384a55633748695a694730765150587979343572366b4b43796f727554435f4d5233300a39623266366331652d346433612d346238652d613166302d3263376435653866396130310a696e7374616c6c2d6f7261636c652d310a313736333235313230353030300a70656e64696e67",
+      "error": "InvalidSignature",
+      "id": "actionCheck.otherBody",
+      "sessionDeviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+      "side": "both",
+      "signature": "zjM5UoU1EdudHxPXph1vBuLWvc6S4HheLUW0bphsiLHOvD4xzL9bfnEPZhPuFRZ-U8pkXa84nNlQ2iDF5brrow",
+      "signedBy": "device/1"
+    },
+    {
+      "about": "replayed against another approval",
+      "checkedTranscriptHex": "776f6e6465722d616374696f6e2d76310a617070726f76616c2e7265736f6c76650a2f6170692f76312f617070726f76616c732f617070726f76616c2d392f7265736f6c76650a376430363236313363653466653232393365393735356331373363353136326432666330366563383965623539623161393138643562343361636537353136620a617070726f76616c2d6e6f6e63652d376633610a72447275466d6136384a55633748695a694730765150587979343572366b4b43796f727554435f4d5233300a39623266366331652d346433612d346238652d613166302d3263376435653866396130310a696e7374616c6c2d6f7261636c652d310a313736333235313230353030300a70656e64696e67",
+      "error": "InvalidSignature",
+      "id": "actionCheck.otherTarget",
+      "sessionDeviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+      "side": "both",
+      "signature": "zjM5UoU1EdudHxPXph1vBuLWvc6S4HheLUW0bphsiLHOvD4xzL9bfnEPZhPuFRZ-U8pkXa84nNlQ2iDF5brrow",
+      "signedBy": "device/1"
+    },
+    {
+      "about": "another action nonce",
+      "checkedTranscriptHex": "776f6e6465722d616374696f6e2d76310a617070726f76616c2e7265736f6c76650a2f6170692f76312f617070726f76616c732f617070726f76616c2d312f7265736f6c76650a376430363236313363653466653232393365393735356331373363353136326432666330366563383965623539623161393138643562343361636537353136620a6f746865722d6e6f6e63650a72447275466d6136384a55633748695a694730765150587979343572366b4b43796f727554435f4d5233300a39623266366331652d346433612d346238652d613166302d3263376435653866396130310a696e7374616c6c2d6f7261636c652d310a313736333235313230353030300a70656e64696e67",
+      "error": "InvalidSignature",
+      "id": "actionCheck.otherNonce",
+      "sessionDeviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+      "side": "both",
+      "signature": "zjM5UoU1EdudHxPXph1vBuLWvc6S4HheLUW0bphsiLHOvD4xzL9bfnEPZhPuFRZ-U8pkXa84nNlQ2iDF5brrow",
+      "signedBy": "device/1"
+    },
+    {
+      "about": "issuedAtMs changed by 1 ms",
+      "checkedTranscriptHex": "776f6e6465722d616374696f6e2d76310a617070726f76616c2e7265736f6c76650a2f6170692f76312f617070726f76616c732f617070726f76616c2d312f7265736f6c76650a376430363236313363653466653232393365393735356331373363353136326432666330366563383965623539623161393138643562343361636537353136620a617070726f76616c2d6e6f6e63652d376633610a72447275466d6136384a55633748695a694730765150587979343572366b4b43796f727554435f4d5233300a39623266366331652d346433612d346238652d613166302d3263376435653866396130310a696e7374616c6c2d6f7261636c652d310a313736333235313230353030310a70656e64696e67",
+      "error": "InvalidSignature",
+      "id": "actionCheck.otherIssuedAt",
+      "sessionDeviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+      "side": "both",
+      "signature": "zjM5UoU1EdudHxPXph1vBuLWvc6S4HheLUW0bphsiLHOvD4xzL9bfnEPZhPuFRZ-U8pkXa84nNlQ2iDF5brrow",
+      "signedBy": "device/1"
+    },
+    {
+      "about": "expectedState resolved",
+      "checkedTranscriptHex": "776f6e6465722d616374696f6e2d76310a617070726f76616c2e7265736f6c76650a2f6170692f76312f617070726f76616c732f617070726f76616c2d312f7265736f6c76650a376430363236313363653466653232393365393735356331373363353136326432666330366563383965623539623161393138643562343361636537353136620a617070726f76616c2d6e6f6e63652d376633610a72447275466d6136384a55633748695a694730765150587979343572366b4b43796f727554435f4d5233300a39623266366331652d346433612d346238652d613166302d3263376435653866396130310a696e7374616c6c2d6f7261636c652d310a313736333235313230353030300a7265736f6c766564",
+      "error": "InvalidSignature",
+      "id": "actionCheck.otherExpectedState",
+      "sessionDeviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+      "side": "both",
+      "signature": "zjM5UoU1EdudHxPXph1vBuLWvc6S4HheLUW0bphsiLHOvD4xzL9bfnEPZhPuFRZ-U8pkXa84nNlQ2iDF5brrow",
+      "signedBy": "device/1"
+    },
+    {
+      "about": "another host installation",
+      "checkedTranscriptHex": "776f6e6465722d616374696f6e2d76310a617070726f76616c2e7265736f6c76650a2f6170692f76312f617070726f76616c732f617070726f76616c2d312f7265736f6c76650a376430363236313363653466653232393365393735356331373363353136326432666330366563383965623539623161393138643562343361636537353136620a617070726f76616c2d6e6f6e63652d376633610a72447275466d6136384a55633748695a694730765150587979343572366b4b43796f727554435f4d5233300a39623266366331652d346433612d346238652d613166302d3263376435653866396130310a696e7374616c6c2d6f7261636c652d320a313736333235313230353030300a70656e64696e67",
+      "error": "InvalidSignature",
+      "id": "actionCheck.otherHost",
+      "sessionDeviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+      "side": "both",
+      "signature": "zjM5UoU1EdudHxPXph1vBuLWvc6S4HheLUW0bphsiLHOvD4xzL9bfnEPZhPuFRZ-U8pkXa84nNlQ2iDF5brrow",
+      "signedBy": "device/1"
+    },
+    {
+      "about": "the same fields under another action name",
+      "checkedTranscriptHex": "776f6e6465722d616374696f6e2d76310a7365637265742e736176650a2f6170692f76312f617070726f76616c732f617070726f76616c2d312f7265736f6c76650a376430363236313363653466653232393365393735356331373363353136326432666330366563383965623539623161393138643562343361636537353136620a617070726f76616c2d6e6f6e63652d376633610a72447275466d6136384a55633748695a694730765150587979343572366b4b43796f727554435f4d5233300a39623266366331652d346433612d346238652d613166302d3263376435653866396130310a696e7374616c6c2d6f7261636c652d310a313736333235313230353030300a70656e64696e67",
+      "error": "InvalidSignature",
+      "id": "actionCheck.otherAction",
+      "sessionDeviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+      "side": "both",
+      "signature": "zjM5UoU1EdudHxPXph1vBuLWvc6S4HheLUW0bphsiLHOvD4xzL9bfnEPZhPuFRZ-U8pkXa84nNlQ2iDF5brrow",
+      "signedBy": "device/1"
+    },
+    {
+      "about": "signed by another device's key",
+      "checkedTranscriptHex": "776f6e6465722d616374696f6e2d76310a617070726f76616c2e7265736f6c76650a2f6170692f76312f617070726f76616c732f617070726f76616c2d312f7265736f6c76650a376430363236313363653466653232393365393735356331373363353136326432666330366563383965623539623161393138643562343361636537353136620a617070726f76616c2d6e6f6e63652d376633610a72447275466d6136384a55633748695a694730765150587979343572366b4b43796f727554435f4d5233300a39623266366331652d346433612d346238652d613166302d3263376435653866396130310a696e7374616c6c2d6f7261636c652d310a313736333235313230353030300a70656e64696e67",
+      "error": "InvalidSignature",
+      "id": "actionCheck.wrongKey",
+      "sessionDeviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+      "side": "both",
+      "signature": "GOwpVeocMeu3wSvG49L-6WqnLctqrZO0ICbNoQ4F-zArp85Apo5Qfqt3AGLViIAYPFFW_LINbfh2eYBKAlEFxA",
+      "signedBy": "device/2"
+    },
+    {
+      "about": "one signature bit flipped",
+      "checkedTranscriptHex": "776f6e6465722d616374696f6e2d76310a617070726f76616c2e7265736f6c76650a2f6170692f76312f617070726f76616c732f617070726f76616c2d312f7265736f6c76650a376430363236313363653466653232393365393735356331373363353136326432666330366563383965623539623161393138643562343361636537353136620a617070726f76616c2d6e6f6e63652d376633610a72447275466d6136384a55633748695a694730765150587979343572366b4b43796f727554435f4d5233300a39623266366331652d346433612d346238652d613166302d3263376435653866396130310a696e7374616c6c2d6f7261636c652d310a313736333235313230353030300a70656e64696e67",
+      "error": "InvalidSignature",
+      "id": "actionCheck.flippedSignature",
+      "sessionDeviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+      "side": "both",
+      "signature": "zjM5UoU1EdudHxPXph1vBuLWvc6T4HheLUW0bphsiLHOvD4xzL9bfnEPZhPuFRZ-U8pkXa84nNlQ2iDF5brrow",
+      "signedBy": "device/1"
+    },
+    {
+      "about": "the transcript names another device than the session's",
+      "checkedTranscriptHex": "776f6e6465722d616374696f6e2d76310a617070726f76616c2e7265736f6c76650a2f6170692f76312f617070726f76616c732f617070726f76616c2d312f7265736f6c76650a376430363236313363653466653232393365393735356331373363353136326432666330366563383965623539623161393138643562343361636537353136620a617070726f76616c2d6e6f6e63652d376633610a72447275466d6136384a55633748695a694730765150587979343572366b4b43796f727554435f4d5233300a39623266366331652d346433612d346238652d613166302d3263376435653866396130310a696e7374616c6c2d6f7261636c652d310a313736333235313230353030300a70656e64696e67",
+      "error": "BindingMismatch",
+      "id": "actionCheck.deviceMismatch",
+      "sessionDeviceId": "3e8a1d42-7c5b-4f19-8d2e-6a0b9c1f4e72",
+      "side": "host",
+      "signature": "zjM5UoU1EdudHxPXph1vBuLWvc6S4HheLUW0bphsiLHOvD4xzL9bfnEPZhPuFRZ-U8pkXa84nNlQ2iDF5brrow",
+      "signedBy": "device/1"
+    },
+    {
+      "about": "a device the host does not know",
+      "checkedTranscriptHex": "776f6e6465722d616374696f6e2d76310a617070726f76616c2e7265736f6c76650a2f6170692f76312f617070726f76616c732f617070726f76616c2d312f7265736f6c76650a376430363236313363653466653232393365393735356331373363353136326432666330366563383965623539623161393138643562343361636537353136620a617070726f76616c2d6e6f6e63652d376633610a72447275466d6136384a55633748695a694730765150587979343572366b4b43796f727554435f4d5233300a33653861316434322d376335622d346631392d386432652d3661306239633166346537320a696e7374616c6c2d6f7261636c652d310a313736333235313230353030300a70656e64696e67",
+      "error": "NotFound",
+      "id": "actionCheck.unknownDevice",
+      "sessionDeviceId": "3e8a1d42-7c5b-4f19-8d2e-6a0b9c1f4e72",
+      "side": "host",
+      "signature": "zjM5UoU1EdudHxPXph1vBuLWvc6S4HheLUW0bphsiLHOvD4xzL9bfnEPZhPuFRZ-U8pkXa84nNlQ2iDF5brrow",
+      "signedBy": "device/1"
+    },
+    {
+      "about": "a revoked device",
+      "checkedTranscriptHex": "776f6e6465722d616374696f6e2d76310a617070726f76616c2e7265736f6c76650a2f6170692f76312f617070726f76616c732f617070726f76616c2d312f7265736f6c76650a376430363236313363653466653232393365393735356331373363353136326432666330366563383965623539623161393138643562343361636537353136620a617070726f76616c2d6e6f6e63652d376633610a72447275466d6136384a55633748695a694730765150587979343572366b4b43796f727554435f4d5233300a39623266366331652d346433612d346238652d613166302d3263376435653866396130310a696e7374616c6c2d6f7261636c652d310a313736333235313230353030300a70656e64696e67",
+      "deviceRevoked": true,
+      "error": "BindingMismatch",
+      "id": "actionCheck.revokedDevice",
+      "sessionDeviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+      "side": "host",
+      "signature": "zjM5UoU1EdudHxPXph1vBuLWvc6S4HheLUW0bphsiLHOvD4xzL9bfnEPZhPuFRZ-U8pkXa84nNlQ2iDF5brrow",
+      "signedBy": "device/1"
+    }
+  ],
+  "devices": [
+    {
+      "label": "device/1",
+      "privateKeyHex": "d015dca9da89c8285a5e9e2fb89b10e364f1767c8c7adc0bd89f87cc0a63b6a1",
+      "publicJwk": {
+        "crv": "P-256",
+        "kty": "EC",
+        "x": "HZ28fRkDZ0tPjeL5HAqKiThI8xzqCih66ihW3Qhko3M",
+        "y": "DBn59NFdO3-rVrUBw_ddk2sia0qN6DUQ_x2LgAYglhQ"
+      }
+    },
+    {
+      "label": "device/2",
+      "privateKeyHex": "db23616aa07cbe47b65ad77d5c710b949fabd7d18adb88294e2c3644c8c34662",
+      "publicJwk": {
+        "crv": "P-256",
+        "kty": "EC",
+        "x": "cEgYwLTWmAQo9rFpadd9pkvVuSkmKf3TOYiMCmFC0_A",
+        "y": "CPhHRu8ANwxMWNInrW6vy7B8pVVFGOZUmzNhMlbYZIs"
+      }
+    }
+  ],
+  "domain": "wonder-action-v1",
+  "header": {
+    "covers": "wonder-action-v1 transcripts for every signed action route, canonical bodies and their SHA-256, RFC 6979 device signatures, the CSRF (session) binding, refusals, and the issuedAtMs window",
+    "file": "actions.json",
+    "format": "cupola-crypto-oracle-v1",
+    "generator": "crates/wonderd/tests/crypto_oracle.rs",
+    "regenerate": "not possible: the Rust host that generated these (crates/wonderd/tests/crypto_oracle.rs, last at main 664cd4636) is removed; the values are frozen",
+    "seeds": "scalar(label) = SHA-256(\"cupola-crypto-oracle-v1/\" || label)",
+    "sources": [
+      "crates/wonder-api/src/pairing.rs (ActionTranscript)",
+      "crates/wonder-api/src/pairing_protocol.rs (verify_action_signature)",
+      "crates/wonderd/src/lib.rs (verify_signed_action, action_body_sha256, canonical_approval_body, canonical_secret_body, resolve_approval)",
+      "crates/wonderd/src/push.rs",
+      "crates/wonderd/src/live_activity.rs",
+      "docs/protocol/RPC.md (Approvals)"
+    ]
+  },
+  "issuedAtWindow": {
+    "cases": [
+      {
+        "id": "window.0",
+        "issuedAtMs": 1763251200000,
+        "kind": "rule",
+        "nowMs": 1763251200000,
+        "side": "host",
+        "verdict": "fresh"
+      },
+      {
+        "id": "window.60000",
+        "issuedAtMs": 1763251260000,
+        "kind": "rule",
+        "nowMs": 1763251200000,
+        "side": "host",
+        "verdict": "fresh"
+      },
+      {
+        "id": "window.-60000",
+        "issuedAtMs": 1763251140000,
+        "kind": "rule",
+        "nowMs": 1763251200000,
+        "side": "host",
+        "verdict": "fresh"
+      },
+      {
+        "id": "window.60001",
+        "issuedAtMs": 1763251260001,
+        "kind": "rule",
+        "nowMs": 1763251200000,
+        "side": "host",
+        "verdict": "stale"
+      },
+      {
+        "id": "window.-60001",
+        "issuedAtMs": 1763251139999,
+        "kind": "rule",
+        "nowMs": 1763251200000,
+        "side": "host",
+        "verdict": "stale"
+      },
+      {
+        "id": "window.3600000",
+        "issuedAtMs": 1763254800000,
+        "kind": "rule",
+        "nowMs": 1763251200000,
+        "side": "host",
+        "verdict": "stale"
+      }
+    ],
+    "maxSkewMs": 60000,
+    "rule": "refused (\"signed action is stale\", or 412 \"stale approval precondition\" for approvals and secrets) when |issuedAtMs - now| > 60000",
+    "source": "rule (lib.rs verify_signed_action, resolve_approval, save_requested_secret); the check is private and not executed here"
+  },
+  "replay": {
+    "id": "action.replay",
+    "kind": "rule",
+    "rule": "a verified actionNonce is claimed once (store claim_action_nonce); a second use is refused \"signed action was already used\"; approvals also require actionNonce to equal the approval's",
+    "side": "host",
+    "source": "rule (lib.rs verify_signed_action); store-backed, not executed here"
+  },
+  "sessionBinding": "the session's CSRF token",
+  "signed": [
+    {
+      "body": [
+        "accept",
+        "approval-nonce-7f3a",
+        "pending",
+        "idem-1",
+        ""
+      ],
+      "bodySource": "lib.rs canonical_approval_body: [decision, actionNonce, expectedState, idempotencyKey, responseJson or \"\"]",
+      "canonicalBody": "[\"accept\",\"approval-nonce-7f3a\",\"pending\",\"idem-1\",\"\"]",
+      "device": "device/1",
+      "fields": {
+        "action": "approval.resolve",
+        "actionNonce": "approval-nonce-7f3a",
+        "bodySha256": "7d062613ce4fe2293e9755c173c5162d2fc06ec89eb59b1a918d5b43ace7516b",
+        "deviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+        "expectedState": "pending",
+        "hostInstallationId": "install-oracle-1",
+        "issuedAtMs": 1763251205000,
+        "sessionBinding": "rDruFma68JUc7HiZiG0vQPXyy45r6kKCyoruTC_MR30",
+        "target": "/api/v1/approvals/approval-1/resolve"
+      },
+      "id": "action.00.approval.resolve",
+      "side": "both",
+      "signature": "zjM5UoU1EdudHxPXph1vBuLWvc6S4HheLUW0bphsiLHOvD4xzL9bfnEPZhPuFRZ-U8pkXa84nNlQ2iDF5brrow",
+      "transcriptHex": "776f6e6465722d616374696f6e2d76310a617070726f76616c2e7265736f6c76650a2f6170692f76312f617070726f76616c732f617070726f76616c2d312f7265736f6c76650a376430363236313363653466653232393365393735356331373363353136326432666330366563383965623539623161393138643562343361636537353136620a617070726f76616c2d6e6f6e63652d376633610a72447275466d6136384a55633748695a694730765150587979343572366b4b43796f727554435f4d5233300a39623266366331652d346433612d346238652d613166302d3263376435653866396130310a696e7374616c6c2d6f7261636c652d310a313736333235313230353030300a70656e64696e67"
+    },
+    {
+      "body": [
+        {
+          "opencodePermission": "always"
+        },
+        "approval-nonce-7f3a",
+        "pending",
+        "idem-2",
+        "{\"answers\":{\"q\":\"yes\"}}"
+      ],
+      "bodySource": "lib.rs canonical_approval_body with an object decision and responseJson",
+      "canonicalBody": "[{\"opencodePermission\":\"always\"},\"approval-nonce-7f3a\",\"pending\",\"idem-2\",\"{\\\"answers\\\":{\\\"q\\\":\\\"yes\\\"}}\"]",
+      "device": "device/1",
+      "fields": {
+        "action": "approval.resolve",
+        "actionNonce": "approval-nonce-7f3a",
+        "bodySha256": "c1d753d27c83aa51523891027df9c998ecc2592679efcecebe30a81d236d831c",
+        "deviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+        "expectedState": "pending",
+        "hostInstallationId": "install-oracle-1",
+        "issuedAtMs": 1763251205000,
+        "sessionBinding": "rDruFma68JUc7HiZiG0vQPXyy45r6kKCyoruTC_MR30",
+        "target": "/api/v1/approvals/approval-2/resolve"
+      },
+      "id": "action.01.approval.resolve",
+      "side": "both",
+      "signature": "l8zzRK_EVT6I6phACtVy6iFnpeSLh7AdPO3oUPtWWd9KdwEJkNH_j0XlWY87SCue1aLNrXWqg_AEXUNSUq-OTA",
+      "transcriptHex": "776f6e6465722d616374696f6e2d76310a617070726f76616c2e7265736f6c76650a2f6170692f76312f617070726f76616c732f617070726f76616c2d322f7265736f6c76650a633164373533643237633833616135313532333839313032376466396339393865636332353932363739656663656365626533306138316432333664383331630a617070726f76616c2d6e6f6e63652d376633610a72447275466d6136384a55633748695a694730765150587979343572366b4b43796f727554435f4d5233300a39623266366331652d346433612d346238652d613166302d3263376435653866396130310a696e7374616c6c2d6f7261636c652d310a313736333235313230353030300a70656e64696e67"
+    },
+    {
+      "body": [
+        "save",
+        "approval-nonce-7f3a",
+        "pending",
+        "idem-3",
+        "s3cr3t-value"
+      ],
+      "bodySource": "lib.rs canonical_secret_body: [decision, actionNonce, expectedState, idempotencyKey, value or \"\"]",
+      "canonicalBody": "[\"save\",\"approval-nonce-7f3a\",\"pending\",\"idem-3\",\"s3cr3t-value\"]",
+      "device": "device/1",
+      "fields": {
+        "action": "secret.save",
+        "actionNonce": "approval-nonce-7f3a",
+        "bodySha256": "d48db0a26b7c03e849a7809288ca31805e779c5be2b2b8d1b833e506ae0a3cda",
+        "deviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+        "expectedState": "pending",
+        "hostInstallationId": "install-oracle-1",
+        "issuedAtMs": 1763251205000,
+        "sessionBinding": "rDruFma68JUc7HiZiG0vQPXyy45r6kKCyoruTC_MR30",
+        "target": "/api/v1/secret-requests/approval-3"
+      },
+      "id": "action.02.secret.save",
+      "side": "both",
+      "signature": "DoqiQ5VrkN5RpdMG76ZSxQ8X3K4E3XHuUzFLwyRefyby_C9eaTodFMIhGWKtMB5IcTOM0WpWM3MpDMkobGa-Vg",
+      "transcriptHex": "776f6e6465722d616374696f6e2d76310a7365637265742e736176650a2f6170692f76312f7365637265742d72657175657374732f617070726f76616c2d330a643438646230613236623763303365383439613738303932383863613331383035653737396335626532623262386431623833336535303661653061336364610a617070726f76616c2d6e6f6e63652d376633610a72447275466d6136384a55633748695a694730765150587979343572366b4b43796f727554435f4d5233300a39623266366331652d346433612d346238652d613166302d3263376435653866396130310a696e7374616c6c2d6f7261636c652d310a313736333235313230353030300a70656e64696e67"
+    },
+    {
+      "body": [
+        "Kitchen iPad"
+      ],
+      "bodySource": "lib.rs rename_device",
+      "canonicalBody": "[\"Kitchen iPad\"]",
+      "device": "device/1",
+      "fields": {
+        "action": "device.rename",
+        "actionNonce": "action-nonce-03",
+        "bodySha256": "9897ab5ada9f4c4f32a18f656e55961da827871d28dfb1872836a3118a1e80cf",
+        "deviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+        "expectedState": "active",
+        "hostInstallationId": "install-oracle-1",
+        "issuedAtMs": 1763251205000,
+        "sessionBinding": "rDruFma68JUc7HiZiG0vQPXyy45r6kKCyoruTC_MR30",
+        "target": "/api/v1/devices/9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01"
+      },
+      "id": "action.03.device.rename",
+      "side": "both",
+      "signature": "2wKl1386x2L7VMow39hovxF-eKjYFpRontjw72cMYa378-gz9BKyX2Gp6NP7g7Iz1jC61mmjBmMkKRf9bKxltQ",
+      "transcriptHex": "776f6e6465722d616374696f6e2d76310a6465766963652e72656e616d650a2f6170692f76312f646576696365732f39623266366331652d346433612d346238652d613166302d3263376435653866396130310a393839376162356164613966346334663332613138663635366535353936316461383237383731643238646662313837323833366133313138613165383063660a616374696f6e2d6e6f6e63652d30330a72447275466d6136384a55633748695a694730765150587979343572366b4b43796f727554435f4d5233300a39623266366331652d346433612d346238652d613166302d3263376435653866396130310a696e7374616c6c2d6f7261636c652d310a313736333235313230353030300a616374697665"
+    },
+    {
+      "body": [],
+      "bodySource": "lib.rs revoke_device",
+      "canonicalBody": "[]",
+      "device": "device/1",
+      "fields": {
+        "action": "device.revoke",
+        "actionNonce": "action-nonce-04",
+        "bodySha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "deviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+        "expectedState": "active",
+        "hostInstallationId": "install-oracle-1",
+        "issuedAtMs": 1763251205000,
+        "sessionBinding": "rDruFma68JUc7HiZiG0vQPXyy45r6kKCyoruTC_MR30",
+        "target": "/api/v1/devices/3e8a1d42-7c5b-4f19-8d2e-6a0b9c1f4e72/revoke"
+      },
+      "id": "action.04.device.revoke",
+      "side": "both",
+      "signature": "1EEYBtroU9vqB-_o2EyAUdbOGljzOooZqiOtXS7QCd2Qq_BFnHjcrGSb7826wFpKLUqMNH1ypoZWqZTmNMmkUA",
+      "transcriptHex": "776f6e6465722d616374696f6e2d76310a6465766963652e7265766f6b650a2f6170692f76312f646576696365732f33653861316434322d376335622d346631392d386432652d3661306239633166346537322f7265766f6b650a346635336364613138633262616130633033353462623566396133656362653565643132616234643865313162613837336332663131313631323032623934350a616374696f6e2d6e6f6e63652d30340a72447275466d6136384a55633748695a694730765150587979343572366b4b43796f727554435f4d5233300a39623266366331652d346433612d346238652d613166302d3263376435653866396130310a696e7374616c6c2d6f7261636c652d310a313736333235313230353030300a616374697665"
+    },
+    {
+      "body": {
+        "grant": "grant-token",
+        "label": "Studio"
+      },
+      "bodySource": "lib.rs enable_relay",
+      "canonicalBody": "{\"grant\":\"grant-token\",\"label\":\"Studio\"}",
+      "device": "device/1",
+      "fields": {
+        "action": "relay.enable",
+        "actionNonce": "action-nonce-05",
+        "bodySha256": "ca6cccc2002467f54071ffc4c3d533d01c3eae847037e4f4c46b3b52fcd9026b",
+        "deviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+        "expectedState": "allowed",
+        "hostInstallationId": "install-oracle-1",
+        "issuedAtMs": 1763251205000,
+        "sessionBinding": "rDruFma68JUc7HiZiG0vQPXyy45r6kKCyoruTC_MR30",
+        "target": "/api/v1/relay/enable"
+      },
+      "id": "action.05.relay.enable",
+      "side": "both",
+      "signature": "z_3G6rYV7Q4cKpOpppp7IPMJOH-OM-UVGjtd-pjRdPGeB4rZEtNzfqvt9fr_f2OEHDPC_azY4PBiAzsn3Pw03A",
+      "transcriptHex": "776f6e6465722d616374696f6e2d76310a72656c61792e656e61626c650a2f6170692f76312f72656c61792f656e61626c650a636136636363633230303234363766353430373166666334633364353333643031633365616538343730333765346634633436623362353266636439303236620a616374696f6e2d6e6f6e63652d30350a72447275466d6136384a55633748695a694730765150587979343572366b4b43796f727554435f4d5233300a39623266366331652d346433612d346238652d613166302d3263376435653866396130310a696e7374616c6c2d6f7261636c652d310a313736333235313230353030300a616c6c6f776564"
+    },
+    {
+      "body": [
+        "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01"
+      ],
+      "bodySource": "lib.rs reset_workspace",
+      "canonicalBody": "[\"9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01\"]",
+      "device": "device/1",
+      "fields": {
+        "action": "workspace.reset",
+        "actionNonce": "action-nonce-06",
+        "bodySha256": "e751e6a3a193f7760253f5bc257fb235d03d897fd79d8644c5a67f84ef52f745",
+        "deviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+        "expectedState": "active",
+        "hostInstallationId": "install-oracle-1",
+        "issuedAtMs": 1763251205000,
+        "sessionBinding": "rDruFma68JUc7HiZiG0vQPXyy45r6kKCyoruTC_MR30",
+        "target": "/api/v1/workspace/reset"
+      },
+      "id": "action.06.workspace.reset",
+      "side": "both",
+      "signature": "QJH15QmfkLltX9Vh_PbusxT376B4FBd2SJ21an1_VxP-WtdfZ83vOqUzWCxVkv0zSXLAkBzTPG0YGfdiJR2inw",
+      "transcriptHex": "776f6e6465722d616374696f6e2d76310a776f726b73706163652e72657365740a2f6170692f76312f776f726b73706163652f72657365740a653735316536613361313933663737363032353366356263323537666232333564303364383937666437396438363434633561363766383465663532663734350a616374696f6e2d6e6f6e63652d30360a72447275466d6136384a55633748695a694730765150587979343572366b4b43796f727554435f4d5233300a39623266366331652d346433612d346238652d613166302d3263376435653866396130310a696e7374616c6c2d6f7261636c652d310a313736333235313230353030300a616374697665"
+    },
+    {
+      "body": [
+        "apns-id",
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "preview-key"
+      ],
+      "bodySource": "push.rs register",
+      "canonicalBody": "[\"apns-id\",\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"preview-key\"]",
+      "device": "device/1",
+      "fields": {
+        "action": "push.register",
+        "actionNonce": "action-nonce-07",
+        "bodySha256": "6c9cc7a5e331f82fca3dd62cc43362dafba15c3c1532923d816babfe0386e373",
+        "deviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+        "expectedState": "active",
+        "hostInstallationId": "install-oracle-1",
+        "issuedAtMs": 1763251205000,
+        "sessionBinding": "rDruFma68JUc7HiZiG0vQPXyy45r6kKCyoruTC_MR30",
+        "target": "/api/v1/push/registration"
+      },
+      "id": "action.07.push.register",
+      "side": "both",
+      "signature": "xDuCOIulK7kh0jPG5pkLg5uAVrZFEcTyx3lA_glAI7yBvFOmfZw_p6k5ZnoMapjJ6nsyyiODKRtfdY7CaB7qyg",
+      "transcriptHex": "776f6e6465722d616374696f6e2d76310a707573682e72656769737465720a2f6170692f76312f707573682f726567697374726174696f6e0a366339636337613565333331663832666361336464363263633433333632646166626131356333633135333239323364383136626162666530333836653337330a616374696f6e2d6e6f6e63652d30370a72447275466d6136384a55633748695a694730765150587979343572366b4b43796f727554435f4d5233300a39623266366331652d346433612d346238652d613166302d3263376435653866396130310a696e7374616c6c2d6f7261636c652d310a313736333235313230353030300a616374697665"
+    },
+    {
+      "body": [
+        "foreground",
+        "conversation-1"
+      ],
+      "bodySource": "push.rs presence",
+      "canonicalBody": "[\"foreground\",\"conversation-1\"]",
+      "device": "device/1",
+      "fields": {
+        "action": "push.presence",
+        "actionNonce": "action-nonce-08",
+        "bodySha256": "7b4dc86182589f52a0022b8f71e3a70ad8d8fe57ce8b6f93d27815a73632d8c6",
+        "deviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+        "expectedState": "active",
+        "hostInstallationId": "install-oracle-1",
+        "issuedAtMs": 1763251205000,
+        "sessionBinding": "rDruFma68JUc7HiZiG0vQPXyy45r6kKCyoruTC_MR30",
+        "target": "/api/v1/push/presence"
+      },
+      "id": "action.08.push.presence",
+      "side": "both",
+      "signature": "-O6-sqQQheYdZ3vyHWtJD-5GfL_Mr3y1LmheqOy2R8v99dAShCw3BDcYjxx_5VsydbvvJQA9MJ6AuaYKUo15Bg",
+      "transcriptHex": "776f6e6465722d616374696f6e2d76310a707573682e70726573656e63650a2f6170692f76312f707573682f70726573656e63650a376234646338363138323538396635326130303232623866373165336137306164386438666535376365386236663933643237383135613733363332643863360a616374696f6e2d6e6f6e63652d30380a72447275466d6136384a55633748695a694730765150587979343572366b4b43796f727554435f4d5233300a39623266366331652d346433612d346238652d613166302d3263376435653866396130310a696e7374616c6c2d6f7261636c652d310a313736333235313230353030300a616374697665"
+    },
+    {
+      "body": [],
+      "bodySource": "push.rs revoke",
+      "canonicalBody": "[]",
+      "device": "device/1",
+      "fields": {
+        "action": "push.revoke",
+        "actionNonce": "action-nonce-09",
+        "bodySha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "deviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+        "expectedState": "active",
+        "hostInstallationId": "install-oracle-1",
+        "issuedAtMs": 1763251205000,
+        "sessionBinding": "rDruFma68JUc7HiZiG0vQPXyy45r6kKCyoruTC_MR30",
+        "target": "/api/v1/push/revoke"
+      },
+      "id": "action.09.push.revoke",
+      "side": "both",
+      "signature": "btpvO9j8ltQD8sweOl-6seCFDaGal2camjht_HzerJSq-C-OMRME2d_ThClxT_MibuIMoEHD737UxAW48Ab51w",
+      "transcriptHex": "776f6e6465722d616374696f6e2d76310a707573682e7265766f6b650a2f6170692f76312f707573682f7265766f6b650a346635336364613138633262616130633033353462623566396133656362653565643132616234643865313162613837336332663131313631323032623934350a616374696f6e2d6e6f6e63652d30390a72447275466d6136384a55633748695a694730765150587979343572366b4b43796f727554435f4d5233300a39623266366331652d346433612d346238652d613166302d3263376435653866396130310a696e7374616c6c2d6f7261636c652d310a313736333235313230353030300a616374697665"
+    },
+    {
+      "body": [
+        "update",
+        "live-token"
+      ],
+      "bodySource": "live_activity.rs",
+      "canonicalBody": "[\"update\",\"live-token\"]",
+      "device": "device/1",
+      "fields": {
+        "action": "push.liveActivity",
+        "actionNonce": "action-nonce-10",
+        "bodySha256": "096b83722da9da2afa7e1a76c6cf537f5c6c86212b310753c219f229746aec42",
+        "deviceId": "9b2f6c1e-4d3a-4b8e-a1f0-2c7d5e8f9a01",
+        "expectedState": "active",
+        "hostInstallationId": "install-oracle-1",
+        "issuedAtMs": 1763251205000,
+        "sessionBinding": "rDruFma68JUc7HiZiG0vQPXyy45r6kKCyoruTC_MR30",
+        "target": "/api/v1/push/live-activity"
+      },
+      "id": "action.10.push.liveActivity",
+      "side": "both",
+      "signature": "Fv0jrhhWfuiJqBdbLT_BfgkcPVRxYq9-rkEAttvujhb8OCmCNOl9mvKO4xFx6bv2YrzKeZp3y_o0CMi4gIiOzw",
+      "transcriptHex": "776f6e6465722d616374696f6e2d76310a707573682e6c69766541637469766974790a2f6170692f76312f707573682f6c6976652d61637469766974790a303936623833373232646139646132616661376531613736633663663533376635633663383632313262333130373533633231396632323937343661656334320a616374696f6e2d6e6f6e63652d31300a72447275466d6136384a55633748695a694730765150587979343572366b4b43796f727554435f4d5233300a39623266366331652d346433612d346238652d613166302d3263376435653866396130310a696e7374616c6c2d6f7261636c652d310a313736333235313230353030300a616374697665"
+    }
+  ]
+}

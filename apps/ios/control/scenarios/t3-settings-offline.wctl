@@ -1,0 +1,19 @@
+# devices: iphone
+# On a computer that serves T3 and has stopped, a Settings page that can't load says why in the reachability
+# sentence ("Cupola isn't running on <computer>: ..."), the same words as Chats and the composer, not "<computer> is offline".
+# Scripted T3 server only, no model
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats,providers --fixture mac-offline
+assert --path t3wire.live --equals true --timeout 30
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+signal mac-gone
+wait --contains "Cupola isn’t running on Synthetic fixture: open Cupola on that computer." --timeout 40
+tap --id sidebar-settings
+wait --contains "Archive" --timeout 20
+tap --contains "Archive"
+wait --id computer-offline --contains "Cupola isn’t running on Synthetic fixture: open Cupola on that computer." --timeout 40
+wait --contains "is offline" --never 3
+shot t3-settings-offline
+signal mac-back

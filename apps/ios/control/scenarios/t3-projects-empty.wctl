@@ -1,0 +1,30 @@
+# A fresh computer that serves T3 (no Projects, no chats): the first-run Add Project sheet offers New folder and Existing folder with no folder-suggestion read, and after closing it the sidebar shows the normal "No Projects on …" row with Add Project, never "Projects couldn't be loaded"; scripted T3 server with no ingredients
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg none
+driver off
+wait --id add-project-close --timeout 30
+driver on
+assert --path t3wire.active --equals true --timeout 20
+assert --path t3wire.live --equals true --timeout 20
+assert --path t3wire.threads --equals 0
+assert --path t3wire.projects --equals '[]'
+assert --path t3wire.supportsProjects --equals true --timeout 10
+assert --path t3wire.projectsFailure --equals null
+assert --path t3wire.chatRouteRequests --equals '[]'
+driver off
+wait --id add-project-new-folder
+wait --id add-project-existing-folder
+wait --contains "Used by Codex or Claude Code" --never 3
+wait --id t3-import --never 2
+shot t3-projects-empty-add
+tap --id add-project-close
+sidebar open
+wait --id sidebar-no-projects:diagnostic-host --timeout 20
+wait --contains "No Projects on"
+wait --id sidebar-no-projects-add:diagnostic-host
+wait --id sidebar-projects-retry:diagnostic-host --never 5
+driver on
+assert --path t3wire.projectsFailure --equals null
+assert --path t3wire.chatRouteRequests --equals '[]'
+driver off
+shot t3-projects-empty

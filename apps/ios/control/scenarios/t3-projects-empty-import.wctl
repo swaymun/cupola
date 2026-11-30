@@ -1,0 +1,26 @@
+# A fresh computer that serves T3 and has T3 Code's chats: the first-run Add Project sheet offers Import chats from T3 Code in place of folder suggestions; importing makes the Notes Project and its chat appear in the sidebar; scripted T3 server with no ingredients and fixture import answers
+driver on
+launch --fixture t3-wire --fixture t3-import --fixture t3-scripted --arg none
+driver off
+wait --id add-project-close --timeout 30
+wait --id t3-import --contains "3 chats to import" --timeout 15
+driver on
+assert --path t3wire.importRead --equals true
+assert --path t3wire.projectsFailure --equals null
+driver off
+shot t3-projects-empty-import-offer
+tap --id t3-import
+wait --id t3-import --contains "Importing… 1 of 3" --timeout 10
+signal t3-import-continue
+wait --id t3-import --contains "Imported 3 chats" --timeout 20
+driver on
+assert --path t3wire.importStarts --equals 1
+assert --path t3wire.projects --equals '["Notes"]' --timeout 15
+driver off
+shot t3-projects-empty-import-done
+tap --id add-project-close
+sidebar open
+wait --id project-row:project:fixture:notes --timeout 15
+wait --id project-thread:claude:thread:fixture:imported --timeout 15
+wait --id sidebar-no-projects:diagnostic-host --never 3
+shot t3-projects-empty-import-listed

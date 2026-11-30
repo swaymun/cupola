@@ -58,6 +58,78 @@ enum ShareFailure: Error {
     case unreachable
     /// The share couldn't be saved for a safe retry, so nothing was sent.
     case notSaved
+    /// The computer's Cupola does not serve chats over T3 yet.
+    case olderComputer
+}
+
+/// One computer's chats for this sheet: T3's RPC over the sealed connection's
+/// `t3.socket`, as the app's T3 client opens it, and the sealed upload that
+/// carries an attachment's bytes to T3's upload link (`T3Upload`).
+struct ShareT3Link: Sendable {
+    let rpc: T3RPC
+    let upload: Upload
+
+    /// One chunk to T3's upload link (`T3Upload.Send`), callable from any task.
+    typealias Upload = @Sendable (_ path: String, _ chunk: Data, _ offset: Int, _ total: Int, _ sha256: String,
+                                  _ contentType: String) async throws -> T3Upload.Answer
+
+    /// Opens a computer's T3 for the route `route` chose. Diagnostics passes a
+    /// scripted T3 server instead.
+    typealias Open = @Sendable (SavedConnection) async throws -> ShareT3Link
+
+    /// The app's way in: the sealed connection on the chosen route, proved
+    /// with the computer's pinned key and signed with this device's key; a
+    /// computer that does not advertise `t3Socket` is an older one.
+    static func sealed(api: PairingAPI, sign: SealedRPC.Sign?) -> Open {
+        { connection in
+            guard let pin = connection.hostKeyPin, let sign else { throw PairingFailure.response(401) }
+            let origin = connection.origin, credential = connection.credential
+            let client = try await api.sealedConnection(origin: origin, credential: credential, pin: pin, sign: sign)
+            guard await client.t3Socket != nil else { throw ShareFailure.olderComputer }
+            let pipe = T3SocketPipe(api: api, origin: origin, credential: credential, pin: pin, sign: sign)
+            return ShareT3Link(rpc: T3RPC(pipe: pipe), upload: { path, chunk, offset, total, sha256, contentType in
+                let client = try await api.sealedConnection(origin: origin, credential: credential, pin: pin, sign: sign)
+                return try await client.upload(path: path, chunk: chunk, offset: offset, totalBytes: total, sha256: sha256,
+                                               contentType: contentType)
+            })
+        }
+    }
+
+    /// The chat list as T3 holds it now: the shell subscription's first snapshot.
+    func shell() async throws -> T3ShellSnapshot {
+        let stream = try await rpc.stream("orchestration.subscribeShell", payload: T3SubscribeShellInput())
+        defer { stream.cancel() }
+        for try await item in stream.decoded(as: T3ShellStreamItem.self) {
+            if case .snapshot(let snapshot) = item { return snapshot.snapshot }
+        }
+        throw T3RPCError.disconnected("The chat list ended before it arrived.")
+    }
+
+    /// What New chat offers, from the config stream's first item: the agents
+    /// and their models (hidden ones left out, the owner's default first) and
+    /// the permission mode new chats start in.
+    struct Config: Sendable {
+        var catalog: T3ProviderCatalog
+        var runtimeMode: T3RuntimeMode
+    }
+
+    func config(computer: String) async throws -> Config {
+        let stream = try await rpc.stream(T3ProviderConfigEvent.tag, payload: T3ProviderConfigEvent.payload)
+        defer { stream.cancel() }
+        for try await item in stream {
+            guard case .providers(let list) = try T3ProviderConfigEvent.read(item).event else { continue }
+            let decoder = JSONDecoder()
+            var hidden: [String: [String]] = [:]
+            if case .hidden(let models)? = try? decoder.decode(T3ModelPreferencesEvent.self, from: item) { hidden = models }
+            var defaultModel: T3DefaultModel?
+            if case .settings(let settings)? = try? decoder.decode(T3ProviderSettingsEvent.self, from: item) { defaultModel = settings.defaultModel }
+            var runtimeMode = T3RuntimeMode.approvalRequired
+            if case .settings(let settings, _)? = try? decoder.decode(T3AgentSettingsEvent.self, from: item) { runtimeMode = settings.runtimeMode }
+            return Config(catalog: T3ProviderCatalog(list, computer: computer, hiddenModels: hidden, defaultModel: defaultModel),
+                          runtimeMode: runtimeMode)
+        }
+        throw T3RPCError.disconnected("The computer's agents didn't arrive.")
+    }
 }
 
 /// The app's theme, read from the value the app shares through the Keychain.
@@ -94,8 +166,6 @@ struct ShareTheme {
     @Published private(set) var models: [AgentOptions.Model]?
     @Published private(set) var threads: [ShareTarget] = []
     @Published private(set) var loadingDestinations = false
-    @Published private(set) var loadingThreads = 0
-    @Published private(set) var someThreadsMissing = false
     @Published private(set) var setupMessage: String?
     @Published private(set) var destinationError: String?
     @Published private(set) var choice: ShareChoice?
@@ -127,12 +197,16 @@ struct ShareTheme {
     private let journal: ShareJournal
     private let readConnections: () throws -> Data?
     private var destinationRequest = UUID()
-    private var supportsModes = false
-    private var families: [ProjectFamilyAvailability] = []
+    private let openT3: ShareT3Link.Open
+    /// The computer's agents as T3 lists them, and its permission mode for new chats.
+    private var providerCatalog: T3ProviderCatalog?
+    private var runtimeMode = T3RuntimeMode.approvalRequired
     private var userChose = false
     private var saved: [String: String]?
     /// The route chosen to each computer for this sheet; a failed request forgets it.
     private var routes: [String: Task<SavedConnection, Error>] = [:]
+    /// Each computer's T3 for this sheet, opened on its chosen route; a failed request forgets it.
+    private var links: [String: Task<ShareT3Link, Error>] = [:]
     /// This sheet's share, saved in the journal before its first request. A
     /// retry of the same content reuses its created thread, uploads and
     /// message identity, so a lost response never creates a duplicate; after
@@ -152,9 +226,12 @@ struct ShareTheme {
     init(api: PairingAPI? = nil, trust: HomeNetworkTrust = HomeNetworkTrust(),
          sign: SealedRPC.Sign? = PhoneIdentity.signing.sealedSign, journal: ShareJournal = .standard,
          readConnections: @escaping () throws -> Data? = ShareModel.savedConnections,
+         openT3: ShareT3Link.Open? = nil,
          finish: @escaping (Bool) -> Void) {
-        self.api = api ?? PairingAPI(serverTrustDelegate: trust)
+        let api = api ?? PairingAPI(serverTrustDelegate: trust)
+        self.api = api
         self.trust = trust; self.sign = sign; self.journal = journal
+        self.openT3 = openT3 ?? ShareT3Link.sealed(api: api, sign: sign)
         self.readConnections = readConnections; self.finish = finish
     }
 
@@ -211,12 +288,17 @@ struct ShareTheme {
         finish(false)
     }
 
-    /// Ends the relay's sealed connections; the extension opens nothing else that outlives it.
+    /// Ends the T3 sockets and the sealed connections; the extension opens nothing else that outlives it.
     private func close() {
         for task in routes.values { task.cancel() }
         routes = [:]
+        let opened = links.values
+        links = [:]
         let api = api
-        Task { await api.closeSealed() }
+        Task {
+            for task in opened { await (try? task.value)?.rpc.close() }
+            await api.closeSealed()
+        }
     }
 
     func remove(_ fileID: String) {
@@ -248,7 +330,7 @@ struct ShareTheme {
         guard host != hostID, !phase.isBusy else { return }
         hostID = host
         choice = nil; userChose = false
-        threads = []; projects = []; models = nil
+        threads = []; projects = []; models = nil; providerCatalog = nil
         newThread = NewThreadChoice()
         sendError = nil
         Task { await loadDestinations() }
@@ -306,8 +388,26 @@ struct ShareTheme {
     /// After a request fails to arrive, the next one chooses the route again.
     private func forgetRoute(_ connection: SavedConnection, after error: Error) async {
         guard Self.isTransport(error) else { return }
-        routes[connection.credential.hostInstallationId] = nil
+        let host = connection.credential.hostInstallationId
+        routes[host] = nil
+        if let link = links.removeValue(forKey: host) { await (try? link.value)?.rpc.close() }
         if api.isRelay(connection.origin) { await api.closeSealed(origin: connection.origin) }
+    }
+
+    /// The computer's T3 on the route `route` chose, opened once per sheet.
+    private func link(_ connection: SavedConnection) async throws -> ShareT3Link {
+        let host = connection.credential.hostInstallationId
+        let task: Task<ShareT3Link, Error>
+        if let running = links[host] { task = running } else {
+            let open = openT3
+            task = Task { try await open(connection) }
+            links[host] = task
+        }
+        do { return try await task.value }
+        catch {
+            if links[host] == task { links[host] = nil }
+            throw error
+        }
     }
 
     /// Home addresses with their pinned key (on the local network they win
@@ -336,6 +436,10 @@ struct ShareTheme {
     nonisolated static func isTransport(_ error: Error) -> Bool {
         if let failure = error as? ShareStepFailure { return isTransport(failure.error) }
         if case ShareFailure.unreachable = error { return true }
+        if let failure = error as? T3RPCError { return failure.isConnectionLoss || failure == .closed }
+        if let failure = error as? SealedRPCFailure { return failure == .closed || failure == .resync }
+        if error is T3PipeError { return true }
+        if case T3Upload.Failure.interrupted = error { return true }
         return error is URLError
     }
 
@@ -347,26 +451,29 @@ struct ShareTheme {
         destinationRequest = request
         loadingDestinations = true
         destinationError = nil
-        someThreadsMissing = false
         defer { if destinationRequest == request { loadingDestinations = false } }
         var connection = saved
         do {
             connection = try await route(saved)
+            let link = try await self.link(connection)
             guard destinationRequest == request else { return }
-            async let catalog: ProjectsResponse = api.request("/api/v1/projects", origin: connection.origin, credential: connection.credential)
-            async let options = optional(AgentOptions.self, "/api/v1/agent-options", connection)
-            let response = try await catalog
-            let modelList = await options
+            // The chat list and the agents arrive together; a computer that
+            // can't list its agents still offers its existing threads.
+            async let shell = link.shell()
+            async let config = try? link.config(computer: Self.name(saved))
+            let catalog = T3Projection.catalog(try await shell)
+            let offered = await config
             guard destinationRequest == request else { return }
-            models = modelList?.models
-            projects = response.projects
-            supportsModes = (response.modesVersion ?? 0) >= 1
-            families = response.families
-            let available = response.families.filter(\.available).map(\.family)
+            providerCatalog = offered?.catalog
+            runtimeMode = offered?.runtimeMode ?? .approvalRequired
+            models = offered?.catalog.options.models
+            projects = catalog.projects
+            let available = offered?.catalog.providers.filter(\.isAvailable).map(\.family) ?? []
             availableFamilies = available.isEmpty ? AgentFamily.allCases : available
-            threads = ShareCatalog.threads(projects: projects, pinned: response.pinned ?? [], pages: [:])
+            // Each Project's newest threads, as its first page in the app.
+            threads = ShareCatalog.threads(projects: projects, pinned: catalog.pinned,
+                                           pages: catalog.threads.mapValues { Array($0.filter { !$0.settled }.prefix(10)) })
             restoreChoice()
-            await loadThreads(response, connection: connection, request: request)
         } catch {
             await forgetRoute(connection, after: error)
             guard destinationRequest == request else { return }
@@ -412,42 +519,6 @@ struct ShareTheme {
         // A time-limited pairing returns its own end: nothing more to renew.
         if expired(renewed) { throw PairingFailure.response(401) }
         return renewed
-    }
-
-    /// Existing threads remain usable when the model catalog cannot be read.
-    private func optional<T: Decodable & Sendable>(_ type: T.Type, _ path: String, _ connection: SavedConnection) async -> T? {
-        try? await api.request(path, origin: connection.origin, credential: connection.credential)
-    }
-
-    /// Each Project's first page, four at a time; rows appear as pages arrive.
-    /// A Mac can take many seconds per Project, so one slow Project never
-    /// holds back the others.
-    private func loadThreads(_ response: ProjectsResponse, connection: SavedConnection, request: UUID) async {
-        let ids = response.projects.filter(\.isIncluded).map(\.id)
-        var pages: [String: [ProjectThreadSummary]] = [:]
-        loadingThreads = ids.count
-        defer { if destinationRequest == request { loadingThreads = 0 } }
-        await withTaskGroup(of: (String, [ProjectThreadSummary]?).self) { group in
-            var pending = ids[...]
-            func next() {
-                guard let id = pending.popFirst() else { return }
-                let api = api
-                group.addTask {
-                    let page: ProjectThreadsPage? = try? await api.request("/api/v1/projects/\(Self.escape(id))/threads?limit=10",
-                        origin: connection.origin, credential: connection.credential)
-                    return (id, page?.threads)
-                }
-            }
-            for _ in 0..<4 { next() }
-            for await (id, rows) in group {
-                guard destinationRequest == request else { group.cancelAll(); return }
-                loadingThreads -= 1
-                if let rows { pages[id] = rows } else { someThreadsMissing = true }
-                threads = ShareCatalog.threads(projects: response.projects, pinned: response.pinned ?? [], pages: pages)
-                restoreChoice()
-                next()
-            }
-        }
     }
 
     /// The last destination comes back once it is listed again, unless the
@@ -537,24 +608,23 @@ struct ShareTheme {
             let destination: (String) throws -> PendingShare.Destination
             switch choice {
             case .existing:
-                guard let thread = selectedTarget else { throw SendFailure.pending }
-                let attach = thread.needsAttach(families.capabilities(for: thread.family))
-                guard attach || thread.conversationID != nil else { throw SendFailure.pending }
+                // Every T3 thread is a chat already: nothing to attach first.
+                guard let thread = selectedTarget, let threadID = thread.conversationID else { throw SendFailure.pending }
                 target = thread.id
                 title = thread.title
                 destination = { _ in .existing(targetID: thread.id, projectID: thread.projectID, reference: thread.reference,
-                                               conversationID: thread.conversationID, attach: attach) }
+                                               conversationID: threadID, attach: false) }
                 remembered["choice"] = thread.id
             case .newThread:
-                guard let project = newThreadProject, let model = newThreadModel else { throw SendFailure.pending }
-                let family = newThread.family, capabilities = families.capabilities(for: family)
-                let supportsModes = self.supportsModes, deviceID = connection.credential.deviceId
+                guard let project = newThreadProject, let model = newThreadModel,
+                      let provider = providerCatalog?.provider(newThread.family) else { throw SendFailure.pending }
+                let family = newThread.family, runtimeMode = self.runtimeMode
                 target = ["new", project.id, family.rawValue, model.id].joined(separator: "\n")
                 title = "New thread in \(project.name)"
-                // The creation's identity is the share's: a retry creates nothing new.
-                destination = { id in .newThread(projectID: project.id, request: try ShareComposition.newThreadBody(project: project,
-                    family: family, capabilities: capabilities, model: model, supportsModes: supportsModes,
-                    deviceID: deviceID, requestID: id, body: body)) }
+                // The creation's identity is the share's: a retry creates the same chat, as New chat's does.
+                destination = { id in .newThread(projectID: project.id, request: try JSONEncoder().encode(
+                    ShareComposition.createThread(project: project, provider: provider, model: model, runtimeMode: runtimeMode,
+                                                  requestID: id, body: body))) }
                 remembered.merge(["choice": "new", "project": project.id, "family": family.rawValue, "model": model.id]) { _, new in new }
             }
             // The same content retried on this sheet is the same share; anything else is a new one.
@@ -629,67 +699,42 @@ struct ShareTheme {
         refreshRecovery()
     }
 
-    /// Runs whatever the item still needs: its conversation, each upload and
-    /// the message. Each answer is saved before the next request, and the item
-    /// is retired only once the computer confirms the message.
+    /// Runs whatever the item still needs on the computer's T3: its chat
+    /// (`thread.create`), each upload (`attachments.createUploadUrl`, then the
+    /// bytes to T3's link) and the message (`message.dispatch`). Each answer is
+    /// saved before the next request, and the item is retired only once T3
+    /// took the message. Every command is named from the share's ID, so a
+    /// retry after a lost answer is the same command and T3 answers it again.
     private func deliver(_ item: inout PendingShare, files: [StagedFile], connection: SavedConnection,
                          progress: (PendingShare) -> Void) async throws -> SendReceipt {
         var step = ShareStep.openThread
         do {
-            let conversationID: String
+            let link = try await self.link(connection)
+            let threadID: String
             if let id = item.conversationID {
-                conversationID = id
+                threadID = id
             } else {
-                switch item.destination {
-                case .newThread(let projectID, let request):
-                    step = .startThread
-                    let response: CreateProjectThreadResponse = try await api.request("/api/v1/projects/\(Self.escape(projectID))/threads",
-                        origin: connection.origin, body: request, credential: connection.credential)
-                    guard let id = response.conversation.conversationId else { throw SendFailure.receiptMismatch }
-                    conversationID = id
-                case .existing(_, let projectID, let reference, let known, _):
-                    let thread: ProjectThreadSummary = try await api.request("/api/v1/projects/\(Self.escape(projectID))/threads/attach",
-                        origin: connection.origin, body: JSONSerialization.data(withJSONObject: ["reference": reference]), credential: connection.credential)
-                    guard let id = thread.conversationId, known == nil || known == id else { throw SendFailure.receiptMismatch }
-                    conversationID = id
-                }
-                item.conversationID = conversationID
+                guard case .newThread(_, let request) = item.destination,
+                      case .threadCreate(let create) = try JSONDecoder().decode(T3Command.self, from: request) else { throw SendFailure.pending }
+                step = .startThread
+                _ = try await link.rpc.call(Self.dispatchTag, payloadJSON: request)
+                threadID = create.threadId
+                item.conversationID = threadID
                 try record(item, progress)
             }
             step = .upload
-            var attachmentIDs: [String] = []
-            for (index, file) in files.enumerated() {
-                if let uploaded = item.uploads[file.id] { attachmentIDs.append(uploaded.id); continue }
+            for (index, file) in files.enumerated() where item.uploads[file.id] == nil {
                 if !recovering { phase = .uploading(done: index, total: files.count) }
-                var uploadingFile = file
-                uploadingFile.uploadID = item.uploadIDs?[file.id]
-                let immutableFile = uploadingFile
                 uploadBytes = 0; uploadTotalBytes = file.data.count
-                let path = "/api/v1/conversations/\(Self.escape(conversationID))"
-                let api = api
-                let task = Task {
-                    try await api.uploadAttachment(immutableFile, conversationPath: path,
-                        origin: connection.origin, credential: connection.credential) { [weak self] received, total in
-                            await self?.noteUploadBytes(received, total)
-                        }
+                let noteBytes: @Sendable (Int, Int) async -> Void = { [weak self] received, total in
+                    await self?.noteUploadBytes(received, total)
                 }
+                let task = Task { try await Self.upload(file, link: link, progress: noteBytes) }
                 activeUpload = task
                 canCancelUpload = true
                 defer { activeUpload = nil; canCancelUpload = false }
-                let uploaded: ConversationFile
-                do { uploaded = try await task.value }
-                catch {
-                    if task.isCancelled {
-                        var ids = item.uploadIDs ?? [:]
-                        ids[file.id] = UUID().uuidString
-                        item.uploadIDs = ids
-                        try record(item, progress)
-                    }
-                    throw error
-                }
-                item.uploads[file.id] = uploaded
+                item.uploads[file.id] = try await task.value
                 try record(item, progress)
-                attachmentIDs.append(uploaded.id)
             }
             step = .send
             if !recovering { phase = .sending }
@@ -697,29 +742,48 @@ struct ShareTheme {
             if let saved = item.request {
                 request = saved
             } else {
-                // No expected turn: the Mac queues the message behind a reply
-                // that is running, exactly as the app's composer sends it.
                 var intent = ComposerIntent()
                 intent.draft = item.body
-                intent.draftAttachmentIds = attachmentIDs
+                intent.draftAttachmentIds = files.compactMap { item.uploads[$0.id]?.id }
                 try intent.begin(device: item.deviceID, clientMessageID: item.id)
                 guard let pending = intent.pending else { throw SendFailure.pending }
                 request = pending.request
                 item.request = request
                 try record(item, progress)
             }
-            let path = "/api/v1/conversations/\(Self.escape(conversationID))/messages"
-            let receipt: SendReceipt = try await api.request(path, origin: connection.origin,
-                body: JSONEncoder().encode(request), credential: connection.credential)
-            guard receipt.clientMessageId == request.clientMessageId, receipt.conversationId == conversationID,
-                  !receipt.wonderMessageId.isEmpty, receipt.bodySha256 == ConversationFile.digest(Data(item.body.utf8)) else { throw SendFailure.receiptMismatch }
+            guard let attachments = T3Composer.attachments(ids: request.attachmentIds, files: Array(item.uploads.values)) else {
+                throw FileFailure.integrity
+            }
+            // A thread with a reply running gets the message after it, as the
+            // composer queues one; anything else starts at once.
+            let queue = threads.first { $0.conversationID == threadID }?.isWorking == true
+            let command = T3Outgoing.message(threadId: threadID, request: request, queue: queue, attachments: attachments)
+            _ = try await link.rpc.call(Self.dispatchTag, payload: command)
             journal.remove(item.id)
-            return receipt
+            return T3Outgoing.receipt(request, threadId: threadID, queued: queue)
         } catch let error as ShareFailure {
             throw error
         } catch {
             throw ShareStepFailure(step: step, error: error)
         }
+    }
+
+    nonisolated static let dispatchTag = "orchestration.dispatchCommand"
+
+    /// One staged file to T3's upload link, as the composer sends it: a
+    /// picture T3 can't show goes as JPEG, anything else byte for byte with its
+    /// type and SHA-256, which the computer checks whole before T3 gets it.
+    nonisolated static func upload(_ file: StagedFile, link: ShareT3Link,
+                                   progress: @escaping @Sendable (Int, Int) async -> Void) async throws -> ConversationFile {
+        let prepared = T3Composer.prepared(file.data, mimeType: file.mimeType, name: file.name)
+        let sha256 = ConversationFile.digest(prepared.data)
+        try Task.checkCancellation()
+        let attachment = try await T3Upload.upload(prepared.data, sha256: sha256, name: prepared.name, mimeType: prepared.mimeType,
+            call: { tag, payload in try await link.rpc.call(tag, payloadJSON: payload) },
+            send: link.upload, progress: progress)
+        let now = Date().formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        guard let record = T3Composer.file(attachment, sha256: sha256, updatedAt: now) else { throw FileFailure.integrity }
+        return record
     }
 
     /// Saves an answer before the next request depends on it.
@@ -741,6 +805,9 @@ struct ShareTheme {
         case PairingFailure.response(let status): return (400..<500).contains(status) && ![401, 403, 408, 429].contains(status)
         case PairingFailure.skillRejected(_, _), PairingFailure.annotationRejected(_, _), PairingFailure.hostMessage(_, _): return true
         case FileFailure.tooLarge: return true
+        // T3 or the computer stated why it won't take the command or file.
+        case T3RPCError.failure, T3RPCError.refused: return true
+        case T3Upload.Failure.tooLarge, T3Upload.Failure.wrongType, T3Upload.Failure.refused: return true
         default: return false
         }
     }
@@ -912,6 +979,19 @@ struct ShareTheme {
             return message(for: failure.error, connection: connection, step: failure.step)
         case is CancellationError:
             return "Upload cancelled. Your media is saved; try again when ready."
+        case ShareFailure.olderComputer:
+            return "\(mac) needs a newer Cupola to receive shares. Update Cupola on \(mac), then try again."
+        case let failure as T3Upload.Failure:
+            return failure.sentence
+        case T3RPCError.failure(let typed):
+            // T3's own words when it refused a command.
+            if let said = typed.message?.trimmingCharacters(in: .whitespacesAndNewlines), !said.isEmpty { return said }
+            return step == .startThread ? "\(mac) couldn’t start a thread with this Project and model. Choose another and try again."
+                : "\(mac) didn’t accept this message. Open the chat in \(Self.appName) to send it."
+        case T3RPCError.refused(_, let said):
+            return said
+        case PairingFailure.hostMessage(_, let said):
+            return said
         case PairingFailure.response(401), PairingFailure.response(403):
             return "This device no longer has access to \(mac). Open \(Self.appName) to pair again."
         case PairingFailure.wrongHost:
@@ -937,7 +1017,11 @@ struct ShareTheme {
             return "\(Self.appName) couldn’t save this share to retry it safely, so nothing was sent. Free up some storage and try again."
         case let error as URLError where error.code == .timedOut:
             return "\(mac) took too long to answer. Try again on a stronger connection."
-        case ShareFailure.unreachable, is URLError:
+        case let error where isTransport(error):
+            // Lost on the way: a send that may have arrived is retried as the same commands.
+            if step != nil, !(error is URLError), !(error is ShareFailure) {
+                return "The connection to \(mac) dropped. Try again; nothing will be sent twice."
+            }
             // Names only the ways in this computer has: same Wi-Fi, Tailscale or neither.
             return UnreachableAdvice.status(routes: connection.routes)
         default:
@@ -1458,16 +1542,12 @@ struct ShareDestinationPicker: View {
                 } header: { Text(section.title).foregroundStyle(theme.secondary) }
                     .listRowBackground(theme.row)
             }
-            if model.loadingDestinations || model.loadingThreads > 0 {
+            if model.loadingDestinations {
                 HStack(spacing: 8) { ProgressView(); Text("Loading threads…").foregroundStyle(theme.secondary) }
                     .font(.subheadline).listRowBackground(theme.row)
             } else if sections.isEmpty {
                 Text(model.query.isEmpty ? "No threads on \(model.macName) yet." : "No matching threads.")
                     .foregroundStyle(theme.secondary).listRowBackground(theme.row)
-            }
-            if model.someThreadsMissing {
-                Label("Some Projects’ threads couldn’t be loaded.", systemImage: "exclamationmark.triangle")
-                    .font(.footnote).foregroundStyle(theme.secondary).listRowBackground(theme.row)
             }
         }
     }

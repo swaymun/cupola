@@ -1,0 +1,17 @@
+{
+  "group": "mac-dialogs",
+  "ported": true,
+  "owns": "macOS dialogs waiting for the person at the Mac while a turn runs (privacy prompts, passwords, download confirmations)",
+  "rpcMethods": [],
+  "httpRoutes": [],
+  "rust": [
+    {
+      "path": "crates/wonderd/src/mac_dialogs.rs",
+      "count": 1655
+    }
+  ],
+  "rustLines": 1655,
+  "oracle": "tests/oracle/mac-dialogs",
+  "existingOracles": [],
+  "docs": []
+}

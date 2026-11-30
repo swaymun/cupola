@@ -1,0 +1,65 @@
+{
+  "group": "host-status",
+  "ported": false,
+  "owns": "the host's identity and readiness: health, readiness, status, proof, name, runtime capabilities, provider runtimes, account usage; this computer's settings and checks for Settings (cupola setup, status --check)",
+  "rpcMethods": [
+    "host.status",
+    "host.name",
+    "host.rename",
+    "host.providers"
+  ],
+  "httpRoutes": [
+    "GET /healthz",
+    "GET /readyz",
+    "GET /api/v1/host/status",
+    "GET /api/v1/host/proof",
+    "GET /api/v1/host/name",
+    "PUT /api/v1/host/name",
+    "GET /api/v1/runtime/capabilities",
+    "GET /api/v1/host/providers",
+    "GET /api/v1/account/usage",
+    "GET /api/v1/host/settings",
+    "PUT /api/v1/host/settings",
+    "GET /api/v1/host/checks",
+    "POST /api/v1/host/checks/fix",
+    "PUT /api/v1/host/relay"
+  ],
+  "rust": [
+    {
+      "path": "crates/wonderd/src/host_name.rs",
+      "count": 136
+    },
+    {
+      "path": "crates/wonder-store/src/host_name.rs",
+      "count": 60
+    },
+    {
+      "path": "crates/wonderd/src/lib.rs",
+      "lines": "4248-4267",
+      "note": "readyz, healthz",
+      "count": 20
+    },
+    {
+      "path": "crates/wonderd/src/lib.rs",
+      "lines": "4313-4452",
+      "note": "host_status, runtime_capabilities",
+      "count": 140
+    },
+    {
+      "path": "crates/wonderd/src/lib.rs",
+      "lines": "8032-8078",
+      "note": "host_proof",
+      "count": 47
+    }
+  ],
+  "rustLines": 403,
+  "oracle": "tests/oracle/host-status",
+  "existingOracles": [
+    "tests/contracts/native/host-status.json",
+    "tests/oracle/crypto/host-proof.json",
+    "clients/chrome/tests/browser/e2e-host.spec.ts"
+  ],
+  "docs": [
+    "docs/protocol/RPC.md#methods"
+  ]
+}

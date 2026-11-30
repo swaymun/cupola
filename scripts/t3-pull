@@ -1,0 +1,252 @@
+#!/usr/bin/env bash
+# Pull a T3 Code version into clients/t3: clone, re-import, re-apply our patches, regenerate the generated
+# root files, run clients/t3/check.sh, and print a summary.
+#
+#   scripts/t3-pull <tag-or-commit>             update clients/t3 in place (review and commit the result)
+#   scripts/t3-pull <tag-or-commit> --dry-run   do all of it in a scratch copy; the repository is not touched
+#   scripts/t3-pull <ref> --no-check            stop after regenerating (no install, no tests)
+#   scripts/t3-pull <ref> --regenerate-all      also regenerate what depends on the contracts outside the root
+#                                               files (below); in place only, not with --dry-run
+#
+# What it does:
+#   1. Clones https://github.com/pingdotgg/t3code at the ref into a scratch directory outside the repository.
+#      A 40-character commit must be exactly the commit checked out; a tag's commit is printed and recorded.
+#   2. Re-imports with the rules in clients/t3/upstream.json (scripts/import-upstream.ts import), which also
+#      re-applies clients/t3/patches in name order and reports any that no longer apply.
+#   3. Regenerates package.json, pnpm-workspace.yaml, pnpm-lock.yaml and toolchain.json (scripts/regenerate.sh).
+#   4. With --regenerate-all: pnpm install --frozen-lockfile, then the t3.socket vectors
+#      (tests/fixtures/t3-socket/generate.py), the host's allow-list tables generated from them
+#      (cupola/modules/t3-socket/scripts/generate-allow-list.ts) and check.py; then the phone's schema, Swift
+#      port and fixtures (clients/t3/schema/generate.ts and record.ts, bare like check.sh's schema step) and
+#      clients/t3/schema/wire-diff.py against the schema from before (what changed on the phone's wire).
+#   5. Runs clients/t3/check.sh.
+#   6. Prints the summary: files changed upstream, patch conflicts, regeneration and check results, time per
+#      phase. Without --regenerate-all it ends with the commands step 4 would have run.
+#   7. Deletes the scratch clone (and, with --dry-run, the scratch copy).
+#
+# Exit: 0 when the check passed; 1 when it or a regeneration step failed; 3 when a patch did not apply
+# (nothing after the import ran).
+# Run it on a Boat box: it needs git, curl, python3 and the network; Node and pnpm are fetched pinned and verified.
+set -uo pipefail
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ref=""
+dry_run=0
+run_check=1
+regenerate_all=0
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    --no-check) run_check=0 ;;
+    --regenerate-all) regenerate_all=1 ;;
+    -h|--help) sed -n '2,/^set -uo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -*) echo "t3-pull: unknown option: $arg (use --dry-run, --no-check, --regenerate-all or --help)" >&2; exit 2 ;;
+    *) [ -z "$ref" ] || { echo "t3-pull: one ref only (got $ref and $arg)" >&2; exit 2; }; ref="$arg" ;;
+  esac
+done
+[ -n "$ref" ] || { echo "usage: scripts/t3-pull <tag-or-commit> [--dry-run] [--no-check] [--regenerate-all]" >&2; exit 2; }
+if [ "$dry_run" = 1 ] && [ "$regenerate_all" = 1 ]; then
+  # The regenerated files live outside clients/t3 (tests/fixtures, apps/native); a dry run copies only clients/t3.
+  echo "t3-pull: --regenerate-all writes outside clients/t3; run it in place in a scratch worktree instead of --dry-run" >&2
+  exit 2
+fi
+
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/cupola-t3-pull.XXXXXX")"
+case "$scratch/" in "$repo"/*) echo "t3-pull: the scratch directory $scratch is inside the repository" >&2; exit 2 ;; esac
+cleanup() { rm -rf "$scratch"; }
+trap cleanup EXIT
+
+t0=$(date +%s)
+phase_times=()
+phase_begin=$t0
+phase_done() { local now; now=$(date +%s); phase_times+=("$1 $(( now - phase_begin ))s"); phase_begin=$now; }
+
+workspace="$repo/clients/t3"
+upstream_url="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["repository"])' "$workspace/upstream.json")"
+from_ref="$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["tag"], d["commit"])' "$workspace/upstream.json")"
+
+echo "== t3-pull: cloning $upstream_url at $ref into $scratch/clone"
+clone="$scratch/clone"
+git init -q "$clone" || exit 1
+# One commit, no history, and never the caller's credentials or hooks.
+if ! GIT_TERMINAL_PROMPT=0 git -C "$clone" -c credential.helper= fetch -q --depth 1 "$upstream_url" "$ref"; then
+  echo "t3-pull: could not fetch $ref from $upstream_url" >&2
+  exit 1
+fi
+git -C "$clone" -c advice.detachedHead=false -c core.hooksPath=/dev/null checkout -q FETCH_HEAD || exit 1
+commit="$(git -C "$clone" rev-parse HEAD)"
+if [[ "$ref" =~ ^[0-9a-f]{40}$ ]] && [ "$commit" != "$ref" ]; then
+  echo "t3-pull: asked for commit $ref, the clone is at $commit" >&2
+  exit 1
+fi
+echo "   $ref is commit $commit ($(git -C "$clone" show -s --format=%cI HEAD))"
+phase_done clone
+
+if [ "$dry_run" = 1 ]; then
+  # A scratch copy of everything in clients/t3 that is ours (no upstream/, no node_modules), as its own git
+  # repository so upstream's .gitattributes apply to the integrity hashes exactly as they do in the real one.
+  workspace="$scratch/workspace/clients/t3"
+  mkdir -p "$workspace"
+  (cd "$repo/clients/t3" && git ls-files -z --cached --others --exclude-standard -- . ':!upstream' \
+      | xargs -0 -I{} sh -c 'mkdir -p "$1/$(dirname "$2")" && cp -p "$2" "$1/$2"' _ "$workspace" {}) || exit 1
+  git init -q "$scratch/workspace"
+  echo "== t3-pull: DRY RUN in $workspace (the repository is not touched)"
+fi
+
+# shellcheck source=../clients/t3/scripts/toolchain.sh
+source "$workspace/scripts/toolchain.sh"
+t3_use_toolchain "$workspace/toolchain.json" || exit 1
+
+echo "== t3-pull: importing"
+node "$workspace/scripts/import-upstream.ts" import "$clone" --ref "$ref" --summary "$scratch/import.json" > "$scratch/import.log" 2>&1
+import_status=$?
+phase_done import
+if [ "$import_status" -ne 0 ] && [ "$import_status" -ne 3 ]; then
+  cat "$scratch/import.log" >&2
+  echo "t3-pull: the import failed (exit $import_status)" >&2
+  exit 1
+fi
+
+# The bare environment check.sh's schema step uses: T3's harnesses read HOME and leave temporary workspaces.
+bare() {  # bare COMMAND...
+  local home tmp status
+  home="$(mktemp -d "$scratch/home.XXXXXX")" && tmp="$(mktemp -d "$scratch/tmp.XXXXXX")" || return 1
+  (cd "$workspace" && env -i \
+      PATH="$(dirname "$(command -v pnpm)"):$(dirname "$(command -v node)"):/usr/bin:/bin" HOME="$home" TMPDIR="$tmp" \
+      LANG="${LANG:-C.UTF-8}" TERM=dumb NO_COLOR=1 T3CODE_TELEMETRY_ENABLED=false T3CODE_OTEL_SDK_DISABLED=true "$@")
+  status=$?
+  rm -rf "$home" "$tmp"
+  return "$status"
+}
+
+# Step 4: what depends on the contracts outside clients/t3's root files. Each part logs to the scratch
+# directory; the first failure stops the chain (the later parts read what the earlier ones wrote).
+regenerate_contracts() {
+  echo "== t3-pull: pnpm install --frozen-lockfile"
+  (cd "$workspace" && pnpm install --frozen-lockfile) > "$scratch/install.log" 2>&1 \
+    || { tail -30 "$scratch/install.log" >&2; regen_failed=install; return 1; }
+  echo "== t3-pull: t3.socket vectors and the host's allow-list tables"
+  { python3 -I "$repo/tests/fixtures/t3-socket/generate.py" \
+      && node "$workspace/cupola/modules/t3-socket/scripts/generate-allow-list.ts" \
+      && python3 -I "$repo/tests/fixtures/t3-socket/check.py"; } > "$scratch/t3-socket.log" 2>&1 \
+    || { tail -30 "$scratch/t3-socket.log" >&2; regen_failed=t3-socket; return 1; }
+  echo "== t3-pull: the phone's schema, Swift port and fixtures"
+  cp "$workspace/schema/t3-contracts.schema.json" "$scratch/old.schema.json" || { regen_failed=schema; return 1; }
+  bare bash -c 'node schema/generate.ts && node schema/record.ts' > "$scratch/schema.log" 2>&1 \
+    || { tail -30 "$scratch/schema.log" >&2; regen_failed=schema; return 1; }
+  python3 -I "$workspace/schema/wire-diff.py" "$scratch/old.schema.json" "$workspace/schema/t3-contracts.schema.json" \
+    > "$scratch/wire-diff.log" 2>&1 || { cat "$scratch/wire-diff.log" >&2; regen_failed=wire-diff; return 1; }
+}
+
+regenerate_status=skipped
+contracts_status=skipped
+regen_failed=""
+check_status=skipped
+if [ "$import_status" -eq 0 ]; then
+  echo "== t3-pull: regenerating package.json, pnpm-workspace.yaml, pnpm-lock.yaml, toolchain.json"
+  if bash "$workspace/scripts/regenerate.sh" --toolchain > "$scratch/regenerate.log" 2>&1; then
+    regenerate_status=ok
+  else
+    regenerate_status=failed
+    tail -30 "$scratch/regenerate.log" >&2
+  fi
+  phase_done regenerate
+  if [ "$regenerate_status" = ok ] && [ "$regenerate_all" = 1 ]; then
+    # regenerate.sh may have moved the toolchain pins: use what it wrote.
+    t3_use_toolchain "$workspace/toolchain.json" > /dev/null || exit 1
+    if regenerate_contracts; then contracts_status=ok; else contracts_status="failed in $regen_failed"; fi
+    phase_done contracts
+  fi
+  if [ "$regenerate_status" = ok ] && [ "$run_check" = 1 ] && [[ "$contracts_status" != failed* ]]; then
+    echo "== t3-pull: bash clients/t3/check.sh"
+    # Every step, even after a failure: a pull wants the whole picture of what the new version breaks.
+    if bash "$workspace/check.sh" --keep-going > "$scratch/check.log" 2>&1; then check_status=passed; else check_status=failed; fi
+    phase_done check
+  fi
+fi
+
+echo
+echo "================ t3-pull summary ================"
+[ "$dry_run" = 1 ] && echo "mode:            DRY RUN (repository untouched; clients/t3 stays at $from_ref)"
+python3 -I - "$scratch/import.json" "$from_ref" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1]))
+print(f"from:            {sys.argv[2]}")
+print(f"to:              {s['ref']} {s['commit']} ({s['commitDate']})")
+print(f"upstream tracks: {s['upstreamTracked']} files; imported {s['imported']}, left out {s['excluded']}")
+print(f"files changed:   {s['changed']} changed, {s['added']} added, {s['removed']} removed "
+      f"({s['changed'] + s['added'] + s['removed']} of the imported files)")
+top = list(s['touchedByTop'].items())
+if top:
+    print("  by area:       " + ", ".join(f"{name} {n}" for name, n in top[:12]) + (f", and {len(top) - 12} more areas" if len(top) > 12 else ""))
+if s['newTopLevelPaths']:
+    print("  NEW top-level paths (check them against upstream.json's rules): " + ", ".join(s['newTopLevelPaths']))
+print(f"patches:         {s['patches']} applied, {len(s['patchConflicts'])} conflicts" + (": " + ", ".join(s['patchConflicts']) if s['patchConflicts'] else ""))
+PY
+if [ "$regenerate_status" = ok ]; then
+  if [ "$dry_run" = 1 ]; then base="$repo/clients/t3"; else base=""; fi
+  for file in package.json pnpm-workspace.yaml pnpm-lock.yaml toolchain.json; do
+    if [ -n "$base" ]; then stat="$(git diff --no-index --shortstat "$base/$file" "$workspace/$file" 2>/dev/null | sed 's/^ *//')"
+    else stat="$(git -C "$repo" diff --shortstat -- "clients/t3/$file" | sed 's/^ *//')"; fi
+    echo "generated:       $file: ${stat:-unchanged}"
+  done
+  echo "toolchain:       $(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print("Node", d["node"]["version"] + ", pnpm", d["pnpm"]["version"])' "$workspace/toolchain.json")"
+else
+  echo "generated:       $regenerate_status"
+fi
+if [ "$regenerate_all" = 1 ]; then
+  echo "contracts:       $contracts_status"
+  [ -f "$scratch/wire-diff.log" ] && echo "  wire diff:     $(tail -1 "$scratch/wire-diff.log")"
+  changed="$(git -C "$repo" status --short -- tests/fixtures/t3-socket clients/t3/cupola/modules/t3-socket/src \
+      clients/t3/schema apps/native/Sources | wc -l | tr -d ' ')"
+  echo "  files changed: $changed (git status: tests/fixtures/t3-socket, t3-socket/src, clients/t3/schema, apps/native/Sources)"
+fi
+echo "check:           $check_status"
+if [ "$check_status" != skipped ]; then
+  sed -n '/^== clients\/t3: summary/,$p' "$scratch/check.log" | sed 's/^/  /'
+  if [ "$check_status" = failed ]; then
+    echo "  first failures:"
+    grep -E "FAILED|failed to run|^[a-z].*(missing|modified|extra) " "$scratch/check.log" | head -20 | sed 's/^/    /'
+  fi
+fi
+echo "time:            ${phase_times[*]}; total $(( $(date +%s) - t0 ))s"
+if [ "$dry_run" = 1 ]; then
+  # Keep the evidence of a dry run; the scratch copy itself is deleted.
+  keep="$repo/clients/t3/.check/pull-$(printf %s "$ref" | tr -c 'A-Za-z0-9._-' '_')"
+  rm -rf "$keep" && mkdir -p "$keep"
+  cp "$scratch"/*.log "$scratch/import.json" "$keep/" 2>/dev/null
+  [ -d "$workspace/.check/reports" ] && cp -r "$workspace/.check/reports" "$keep/reports"
+  [ -f "$workspace/.check/summary.txt" ] && cp "$workspace/.check/summary.txt" "$keep/"
+  echo "logs:            ${keep#"$repo"/} (gitignored)"
+else
+  echo "next:            review \`git status\`, then commit; nothing was committed"
+  if [ "$regenerate_all" = 1 ]; then
+    # Kept beside the dry-run logs' place: the wire diff is the phone unit's input.
+    keep="$repo/clients/t3/.check/pull-$(printf %s "$ref" | tr -c 'A-Za-z0-9._-' '_')"
+    rm -rf "$keep" && mkdir -p "$keep"
+    cp "$scratch"/*.log "$scratch/import.json" "$keep/" 2>/dev/null
+    echo "logs:            ${keep#"$repo"/} (gitignored; wire-diff.log lists what changed for the phone)"
+    echo "then:            bash clients/chrome/check.sh --browser"
+  else
+    # What the import does not regenerate (it lives outside clients/t3 or needs the new install); each step's
+    # check names what it broke. --regenerate-all runs 1 and 2. In this order:
+    cat <<'NEXT'
+then:            1. python3 -I tests/fixtures/t3-socket/generate.py
+                    node clients/t3/cupola/modules/t3-socket/scripts/generate-allow-list.ts
+                    python3 -I tests/fixtures/t3-socket/check.py
+                 2. git show HEAD:clients/t3/schema/t3-contracts.schema.json > /tmp/old.schema.json
+                    node clients/t3/schema/generate.ts && node clients/t3/schema/record.ts
+                    python3 -I clients/t3/schema/wire-diff.py /tmp/old.schema.json   (what changed for the phone)
+                 3. bash clients/t3/check.sh && bash clients/chrome/check.sh --browser
+NEXT
+  fi
+fi
+cleanup
+trap - EXIT
+[ -e "$scratch" ] && echo "scratch:         NOT deleted: $scratch" || echo "scratch:         deleted ($scratch)"
+echo "================================================="
+[ "$import_status" -eq 3 ] && exit 3
+[ "$regenerate_status" = ok ] || exit 1
+[ "$contracts_status" = skipped ] || [ "$contracts_status" = ok ] || exit 1
+[ "$check_status" = failed ] && exit 1
+exit 0

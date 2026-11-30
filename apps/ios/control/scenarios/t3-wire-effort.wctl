@@ -1,0 +1,45 @@
+# On a computer that serves T3, a chat's composer offers the reasoning effort and speed T3 describes for the chosen model (its optionDescriptors): choosing a model, a speed and an effort each send T3's thread.model-selection.set with the whole selection (the model's own option ids), and the composer shows the choice at once and after T3's chat list says it back; scripted T3 server only, no model
+# devices: iphone ipad duo
+# Source: ProjectComposerSettings (ProjectViews.swift), T3ProviderCatalog models, T3ThreadActions.changes, ProjectLibrary.applying; driver state t3wire.modelSelections.
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats,providers
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-thread:claude:thread:fixture:chat-3 --timeout 20
+tap --id project-thread:claude:thread:fixture:chat-3
+wait --id message-draft --timeout 15
+# The chat's own model describes no effort: no effort control.
+wait --id project-composer-model --timeout 15
+wait --id project-composer-effort --gone --timeout 3
+# Sonnet has effort levels and no speed: the sheet closes and the composer shows its default effort.
+tap --id project-composer-model
+wait --id project-model:claude-sonnet-5-5 --timeout 10
+tap --id project-model:claude-sonnet-5-5
+wait --id project-model:claude-sonnet-5-5 --gone --timeout 10
+wait --id project-composer-effort --contains "Medium" --timeout 10
+shot t3-wire-effort-medium
+tap --id project-composer-effort
+wait --id project-composer-effort:high --timeout 10
+shot t3-wire-effort-levels
+tap --id project-composer-effort:high
+driver on
+assert --path t3wire.modelSelections --equals '["claude-sonnet-5-5 effort=medium","claude-sonnet-5-5 effort=high"]' --timeout 10
+driver off
+wait --id project-composer-effort --contains "High" --timeout 10
+shot t3-wire-effort-high
+# The effort panel stays until a tap elsewhere.
+tap --contains "Three themes"
+wait --id project-composer-effort:high --gone --timeout 10
+# Opus also has a fast switch: the sheet stays for the speed, below the models in an iPhone's half sheet.
+tap --id project-composer-model
+wait --id project-model:claude-opus-5-5 --timeout 10
+tap --id project-model:claude-opus-5-5
+swipe up --from project-model:claude-opus-5-5
+wait --id project-speed:fast --timeout 10
+tap --id project-speed:fast
+driver on
+assert --path t3wire.modelSelections --equals '["claude-sonnet-5-5 effort=medium","claude-sonnet-5-5 effort=high","claude-opus-5-5 effort=high","claude-opus-5-5 effort=high fastMode=true"]' --timeout 10
+assert --path t3wire.chatRouteRequests --equals '[]'
+driver off
+shot t3-wire-effort-speed

@@ -1,0 +1,54 @@
+# On a computer that serves T3 the composer's helpers come from T3: `/` lists the chat provider's commands and skills for its folder (a skill inserts $name), `@` searches the folder with projects.searchEntries and inserts T3's file link, and a pasted photo of several MB goes whole to T3's upload link (attachments.createUploadUrl, chunks over the sealed http.request) and is named on message.dispatch; scripted T3 server only, no model
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg composer,running-turn
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-thread:claude:thread:fixture:chat-1 --timeout 20
+tap --id project-thread:claude:thread:fixture:chat-1
+wait --id message-draft --timeout 15
+wait --contains "Settings now group appearance and notifications." --timeout 15
+# `/`: Claude's commands for the Cupola folder and its skills; `review` once, as the skill; no `/clear`.
+tap --id message-draft --type TextArea
+type "/"
+wait --id composer-suggestions --timeout 15
+wait --id composer-suggestion:command:context --timeout 15
+wait --id composer-suggestion:command:skill:release-notes --timeout 10
+wait --gone --id composer-suggestion:command:review
+wait --gone --id composer-suggestion:command:clear
+shot t3-wire-composer-commands
+type "rev"
+wait --id composer-suggestion:command:skill:review --timeout 10
+tap --id composer-suggestion:command:skill:review
+driver on
+assert --path composer.text --equals '"$review "' --timeout 10
+driver off
+# `@`: the folder's files, inserted as T3's Markdown link.
+type "check @sett"
+wait --id "composer-suggestion:file:workspace:Sources/App/Settings View.swift" --timeout 15
+shot t3-wire-composer-files
+tap --id "composer-suggestion:file:workspace:Sources/App/Settings View.swift"
+driver on
+assert --path composer.text --equals '"$review check [Settings View.swift](Sources/App/Settings%20View.swift) "' --timeout 10
+assert --path t3wire.fileSearches --equals '["sett"]' --timeout 10
+driver off
+# A photo: pasted large, uploaded whole to T3's link, then sent with the message.
+signal t3-composer-photo
+wait --id composer-attachments --timeout 20
+driver on
+assert --path composer.attachmentCount --equals 1 --timeout 20
+driver off
+shot t3-wire-composer-photo
+wait --id send-message --timeout 15
+tap --id send-message
+driver on
+# A PNG of several MB reaches T3 as it is, the one the message names.
+assert --path t3wire.uploaded --equals '["image/png"]' --timeout 20
+assert --path t3wire.dispatchedAttachments --equals '[["image/png"]]' --timeout 20
+assert --path t3wire.dispatched --equals '["$review check [Settings View.swift](Sources/App/Settings%20View.swift) "]' --timeout 10
+assert --path t3wire.open.thread:fixture:chat-1.pending --equals false --timeout 15
+assert --path composer.attachmentCount --equals 0
+assert --path t3wire.chatRouteRequests --equals '[]'
+driver off
+wait --contains "check" --timeout 10
+shot t3-wire-composer-sent

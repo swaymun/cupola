@@ -1,0 +1,51 @@
+# On a computer that serves T3, Snooze in a chat's menu puts it away until a set time with T3's thread.snooze: In 1 hour and Tomorrow move the chat off Chats onto a Snoozed shelf above Settled (closed until opened, soonest wake first, each row saying how long until it wakes), and Wake chat sends thread.unsnooze and brings it back to where it was in the list. A chat the computer already snoozed starts on the shelf. Scripted T3 server only, no model
+driver on
+launch --fixture t3-wire --fixture sidebar-all-chats --fixture t3-scripted --arg projects,chats,shelves,many-settled
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id chat-thread:claude:thread:fixture:chat-1 --timeout 20
+order --axis y --ids chat-thread:claude:thread:fixture:chat-3,chat-thread:claude:thread:fixture:chat-2,chat-thread:claude:thread:fixture:chat-1
+# The computer's snoozed chat is on the closed shelf, not in the list.
+wait --id chat-thread:claude:thread:fixture:snoozed --never 1
+reveal up --id snoozed-shelf:chats
+wait --id snoozed-shelf:chats --contains "Snoozed, 1 chat" --timeout 10
+shot t3-snooze-before
+# In 1 hour.
+reveal down --id chat-thread:claude:thread:fixture:chat-2
+hold --id chat-thread:claude:thread:fixture:chat-2
+wait --id snooze-project-thread --timeout 5
+tap --id snooze-project-thread
+wait --contains "In 1 hour" --timeout 5
+shot t3-snooze-menu
+tap --contains "In 1 hour"
+wait --id chat-thread:claude:thread:fixture:chat-2 --gone --timeout 10
+reveal up --id snoozed-shelf:chats
+wait --id snoozed-shelf:chats --contains "Snoozed, 2 chats" --timeout 10
+# Until tomorrow.
+reveal down --id chat-thread:claude:thread:fixture:chat-3
+hold --id chat-thread:claude:thread:fixture:chat-3
+wait --id snooze-project-thread --timeout 5
+tap --id snooze-project-thread
+wait --contains "Tomorrow" --timeout 5
+tap --contains "Tomorrow"
+wait --id chat-thread:claude:thread:fixture:chat-3 --gone --timeout 10
+reveal up --id snoozed-shelf:chats
+wait --id snoozed-shelf:chats --contains "Snoozed, 3 chats" --timeout 10
+tap --id snoozed-shelf:chats
+# Soonest wake first: the one-hour snooze, the computer's two-hour one, then tomorrow.
+wait --id snoozed-thread:claude:thread:fixture:chat-2 --timeout 10
+order --axis y --ids snoozed-shelf:chats,snoozed-thread:claude:thread:fixture:chat-2,snoozed-thread:claude:thread:fixture:snoozed,snoozed-thread:claude:thread:fixture:chat-3,settled-shelf:chats
+wait --id snoozed-thread:claude:thread:fixture:chat-2 --contains "Snoozed until" --timeout 5
+shot t3-snooze-shelf-open
+# Wake chat brings it back where it was.
+hold --id snoozed-thread:claude:thread:fixture:chat-2
+wait --id unsnooze-project-thread --timeout 5
+tap --id unsnooze-project-thread
+wait --id snoozed-thread:claude:thread:fixture:chat-2 --gone --timeout 10
+reveal down --id chat-thread:claude:thread:fixture:chat-2
+order --axis y --ids chat-thread:claude:thread:fixture:chat-2,chat-thread:claude:thread:fixture:chat-1
+driver on
+assert --path t3wire.threadActions --equals '["thread.snooze thread:fixture:chat-2","thread.snooze thread:fixture:chat-3","thread.unsnooze thread:fixture:chat-2"]' --timeout 10
+driver off
+shot t3-snooze-woken

@@ -12,6 +12,10 @@ let package = Package(
     ],
     targets: [
         .target(name: "WonderPairing", resources: [.copy("Resources/Highlight")]),
+        // The scripted T3 pipe, server and fixture recipes. Not a product: the
+        // app compiles these sources itself into Diagnostics builds only, so
+        // Release links none of it (unused package code survives dead-stripping).
+        .target(name: "WonderT3Fixtures", dependencies: ["WonderPairing"]),
         // The app compiles these sources itself instead of linking this
         // target; the target exists for the tests.
         .target(name: "WonderVoice", dependencies: ["WonderPairing"]),
@@ -22,7 +26,7 @@ let package = Package(
                 .product(name: "WebRTC", package: "WebRTC"),
             ]
         ),
-        .testTarget(name: "WonderPairingTests", dependencies: ["WonderPairing"]),
+        .testTarget(name: "WonderPairingTests", dependencies: ["WonderPairing", "WonderT3Fixtures"]),
         .testTarget(name: "WonderVoiceTests", dependencies: ["WonderVoice", "WonderPairing"]),
         .testTarget(
             name: "WonderComputerViewTests",

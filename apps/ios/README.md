@@ -24,7 +24,7 @@ scanning an offer alone grants no access.
 On a physical device the app uses a Secure Enclave P-256 identity. The key and the
 connection credentials live in device-only, when-unlocked Keychain items. Simulator
 builds use a simulator-only software key. A device approval stays valid until
-revoked (`cupola devices revoke`, which does not need the phone); session
+revoked (Settings → Connections → Phones and browsers, which does not need the phone); session
 credentials last at most one hour and renew with the device key.
 
 Debug simulator builds accept `-read-preview` for a synthetic conversation with no

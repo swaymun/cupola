@@ -1,0 +1,64 @@
+# On an iPad beside Chats, Settings has two columns (PS-PAD-DUO): the list takes Chats' column and the selected page fills
+# the rest. A row shows its page beside the list, which stays and keeps its selection; a page's own pushes stay in its
+# column with Back; a change on a page shows in the list's summary at once; ⌘F searches
+# Settings, whose result opens beside the results; the list's Back returns to Chats; with Chats hidden Settings is one
+# column again. On a computer that serves T3: scripted T3 server only, no model, no account.
+# devices: ipad
+# Source: SettingsSplitOverlay, SettingsPage, SettingsDestinationLink (WonderApp.swift), ChatShell's iPad layout (AppShell.swift).
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats,providers
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id sidebar-settings --timeout 15
+tap --id sidebar-settings
+wait --id settings-split-page --timeout 15
+wait --id settings-search-field --timeout 10
+check-layout settings-column
+shot ipad-settings-two-columns
+# New chats beside the list; the change shows in the list's own summary, with no Back.
+tap --id settings-new-chats
+wait --id new-chats-permission:full-access --timeout 15
+wait --id settings-keep-working --timeout 10
+tap --id new-chats-permission:approval-required
+driver on
+assert --path t3wire.agentSettings.runtimeMode --equals '"approval-required"' --timeout 10
+driver off
+wait --id settings-new-chats --contains "Ask first" --timeout 10
+shot ipad-settings-new-chats
+# Providers: a provider's page pushes inside the page column; the list stays; Back returns to Providers.
+tap --id settings-agents-providers
+wait --id settings-provider:claudeAgent --contains "Ready" --timeout 15
+tap --id settings-provider:cursor
+wait --id provider-status:cursor --contains "Sign in" --timeout 15
+wait --id settings-search-field --timeout 10
+wait --id settings-agents-providers --timeout 10
+shot ipad-settings-provider-pushed
+back
+wait --id settings-provider:cursor --timeout 10
+# Hardware keyboard: ⌘F focuses Settings' search (the simulator rig's arrows don't reach the focus engine as a
+# hardware keyboard's do, so ↓ moving the selection is not driven here).
+keys e3:down,09,e3:up
+type "Warn before"
+wait --id settings-search-result:settings-take-over-warning --timeout 10
+tap --id settings-search-result:settings-take-over-warning
+wait --id settings-take-over-warning --timeout 10
+wait --id settings-search-result:settings-take-over-warning --timeout 10
+shot ipad-settings-search-beside
+# The list's Back returns to Chats.
+tap --id settings-back-to-chats
+wait --id settings-root-list --gone --timeout 10
+wait --id sidebar-settings --timeout 10
+# With Chats hidden (⌘⇧S), ⌘, opens one-column Settings over the chat.
+keys e3:down,e1:down,16,e1:up,e3:up
+wait --id sidebar-settings --gone --timeout 10
+keys e3:down,36,e3:up
+wait --id settings-search-field --timeout 10
+wait --id settings-split-page --gone --timeout 10
+check-layout settings-column
+shot ipad-settings-one-column-chats-hidden
+# Leave Chats shown: the choice persists, and later scenarios on this lane expect it.
+back
+wait --id settings-root-list --gone --timeout 10
+keys e3:down,e1:down,16,e1:up,e3:up
+wait --id sidebar-settings --timeout 10

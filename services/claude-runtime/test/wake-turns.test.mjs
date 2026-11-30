@@ -92,8 +92,7 @@ test("a wake run that was stopped reads interrupted even when journaled as compl
   assert.equal(nativeTurns(messages, journal).at(-1).status, "interrupted");
 });
 
-// The host's history test (crates/wonderd/src/history_tests.rs) reads this file,
-// so it projects exactly what the runtime writes. Regenerate it with
+// What the runtime writes, as a file. Regenerate it with
 // `WAKE_FIXTURE_UPDATE=1 node --test test/wake-turns.test.mjs`.
 test("the runtime's wake turns match the fixture the host test reads", () => {
   const file = new URL("./fixtures/wake-turns.json", import.meta.url);

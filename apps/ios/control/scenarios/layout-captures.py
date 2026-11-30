@@ -26,9 +26,9 @@ STATES = [
     ("context", 180, ["open-project-thread", "context-usage-open"]),
     ("context-folded", 0, ["open-project-thread", "context-usage-open"]),
     ("context-hinge", 90, ["open-project-thread", "context-usage-open"]),
-    ("tasks", 180, ["open-project-thread", "project-claude-tasks", "task-roster-open"]),
-    ("tasks-folded", 0, ["open-project-thread", "project-claude-tasks", "task-roster-open"]),
-    ("tasks-hinge", 90, ["open-project-thread", "project-claude-tasks", "task-roster-open"]),
+    ("tasks", 180, ["open-project-thread", "task-roster-open"]),
+    ("tasks-folded", 0, ["open-project-thread", "task-roster-open"]),
+    ("tasks-hinge", 90, ["open-project-thread", "task-roster-open"]),
     ("settings", 180, ["settings-open"]),
     ("settings-folded", 0, ["settings-open"]),
     ("settings-hinge", 90, ["settings-open"]),
@@ -302,7 +302,8 @@ def main():
                 metadata["states"][name].update(bottomSafeAreaGap=gap)
         if name in {"keyboard", "terminal-portrait", "terminal-folded", "terminal-hinge"} and not args.baseline:
             window = state["layout"]["window"]
-            expected = "regular" if window["width"] >= window["height"] * 1.2 else "compact"
+            # Only the Duo's tall posture opens tools as sheets; an iPad keeps the pane in portrait.
+            expected = "regular" if args.device == "ipad" or window["width"] >= window["height"] * 1.2 else "compact"
             assert state.get("toolLayout") == expected, (name, "keyboard changed tool presentation", state.get("toolLayout"), window)
             if expected == "compact":
                 assert "terminal" in state.get("sheets", []), (name, "portrait terminal must remain in its sheet", state.get("sheets"))
@@ -312,7 +313,10 @@ def main():
                 pane = frame(tree, "companion-pane")
                 last_key = frame(tree, "terminal-key-symbols")
                 right_inset = pane["x"] + pane["width"] - last_key["x"] - last_key["width"]
-                assert 0 <= right_inset <= 10, (name, "terminal reserves the window rail twice; its slot already excludes the rail", pane, last_key, right_inset)
+                # Beside the window rail (side by side) the slot already excludes it; a stacked iPad pane keeps
+                # the key row's own card margins.
+                limit = 10 if window["width"] >= window["height"] * 1.2 else 24
+                assert 0 <= right_inset <= limit, (name, "terminal reserves the window rail twice; its slot already excludes the rail", pane, last_key, right_inset)
                 metadata["states"][name]["terminalKeyRightInset"] = right_inset
             metadata["states"][name].update(toolLayout=expected, toolWindow=state.get("toolWindow"), keyboardVisible=True)
         if name in {"computer", "computer-folded", "computer-hinge"}:

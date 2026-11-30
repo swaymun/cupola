@@ -1,0 +1,63 @@
+# On a computer that serves T3, a chat's permission mode is the shield menu beside the model, its value in plain words; each choice is sent as T3's thread.runtime-mode.set, Plan first as thread.interaction-mode.set, and the shield's value follows what T3's chat list says back (no mode chips above the draft); scripted T3 server only, no model
+# devices: iphone ipad duo
+# Menu rows are matched by their label ("Title, description"): iPad and Duo menus do not carry the rows' identifiers.
+driver on
+launch --fixture t3-wire --fixture t3-scripted --arg projects,chats,running-turn
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+wait --id project-thread:claude:thread:fixture:chat-1 --timeout 20
+tap --id project-thread:claude:thread:fixture:chat-1
+wait --id message-draft --timeout 15
+wait --id t3-mode-menu --label "Permissions" --contains "Ask first" --timeout 15
+wait --id project-composer-access --gone --timeout 2
+wait --id plan-mode-chip --gone --timeout 2
+shot t3-wire-modes-ask-first
+tap --id t3-mode-menu
+wait --contains "Accept edits, Edits" --timeout 5
+shot t3-wire-modes-menu
+tap --contains "Accept edits, Edits"
+wait --contains "Auto, Decides" --gone --timeout 5
+wait --id t3-mode-menu --contains "Accept edits" --timeout 10
+shot t3-wire-modes-accept-edits
+tap --id t3-mode-menu
+wait --contains "Auto, Decides" --timeout 5
+tap --contains "Auto, Decides"
+wait --contains "Full access, Edits" --gone --timeout 5
+wait --id t3-mode-menu --contains "Auto" --timeout 10
+shot t3-wire-modes-auto
+tap --id t3-mode-menu
+wait --contains "Full access, Edits" --timeout 5
+tap --contains "Full access, Edits"
+wait --contains "Auto, Decides" --gone --timeout 5
+wait --id t3-mode-menu --contains "Full access" --timeout 10
+shot t3-wire-modes-full-access
+tap --id t3-mode-menu
+wait --contains "Plan first, Writes" --timeout 5
+tap --contains "Plan first, Writes"
+wait --contains "Auto, Decides" --gone --timeout 5
+wait --id t3-mode-menu --contains "Full access, Plan first" --timeout 10
+wait --id plan-mode-chip --gone --timeout 2
+driver on
+assert --path t3wire.open.thread:fixture:chat-1.runtimeMode --equals '"full-access"' --timeout 10
+assert --path t3wire.open.thread:fixture:chat-1.interactionMode --equals '"plan"' --timeout 10
+driver off
+shot t3-wire-modes-full-access-plan
+tap --id t3-mode-menu
+wait --contains "Plan first, Writes" --timeout 5
+tap --contains "Plan first, Writes"
+wait --contains "Auto, Decides" --gone --timeout 5
+wait --id t3-mode-menu --contains "Plan first" --gone --timeout 10
+shot t3-wire-modes-full-access-no-plan
+tap --id t3-mode-menu
+wait --contains "Ask first, Asks" --timeout 5
+tap --contains "Ask first, Asks"
+wait --contains "Auto, Decides" --gone --timeout 5
+wait --id t3-mode-menu --contains "Ask first" --timeout 10
+driver on
+assert --path t3wire.modesSent --equals '["runtime=auto-accept-edits","runtime=auto","runtime=full-access","interaction=plan","interaction=default","runtime=approval-required"]' --timeout 10
+assert --path t3wire.open.thread:fixture:chat-1.runtimeMode --equals '"approval-required"' --timeout 10
+assert --path t3wire.open.thread:fixture:chat-1.interactionMode --equals '"default"' --timeout 10
+assert --path t3wire.chatRouteRequests --equals '[]'
+driver off
+shot t3-wire-modes-back-to-ask-first

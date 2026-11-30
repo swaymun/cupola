@@ -29,9 +29,9 @@ PROVIDERS = ('claude', 'codex', 'opencode', 'cursor')
 # provider -> reason. These have no replay path through host code, and a script-side
 # normalizer replaying a script-invented format could never fail on a host change.
 MISSING = {
-    'codex': 'host reads rollouts only via the Codex app-server (codex_activity.rs reads turn markers, not items); needs a Rust harness over scrubbed rollouts that keep turn_id',
-    'opencode': 'host consumes ACP session updates (services/acp-runtime/projection.mjs TurnProjection), not OpenCode storage; needs scrubbed ACP update fixtures',
-    'cursor': 'host consumes ACP session updates (TurnProjection), not Cursor store.db blobs; needs scrubbed ACP update fixtures',
+    'codex': 'host reads rollouts only via the Codex app-server; needs a harness over scrubbed rollouts that keep turn_id',
+    'opencode': 'host consumes ACP session updates, not OpenCode storage; needs scrubbed ACP update fixtures',
+    'cursor': 'host consumes ACP session updates, not Cursor store.db blobs; needs scrubbed ACP update fixtures',
 }
 EPOCH_MS = 1767225600000  # 2026-01-01T00:00:00Z; fixture times are offsets from it
 TOOLS = {

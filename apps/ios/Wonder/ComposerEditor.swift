@@ -26,6 +26,8 @@ struct ComposerMessageEditor: View {
     var canPasteImages = false
     var pasteImages: (([NSItemProvider]) -> Void)?
     var completion: ComposerCompletionModel?
+    /// Send, for a hardware keyboard's Return when This iPhone › Chats says so.
+    var returnSends: (() -> Void)?
 
     var body: some View {
         #if WONDER_DIAGNOSTICS
@@ -35,7 +37,7 @@ struct ComposerMessageEditor: View {
         BoundedComposerEditor(text: Binding(get: { typed.text }, set: onType),
             maximumLines: maximumLines, label: label, editable: editable, placeholder: placeholder,
             acceptSuggestion: acceptSuggestion, dictation: dictation, conversationID: conversationID,
-            canPasteImages: canPasteImages, pasteImages: pasteImages, completion: completion)
+            canPasteImages: canPasteImages, pasteImages: pasteImages, completion: completion, returnSends: returnSends)
     }
 }
 
@@ -55,6 +57,8 @@ struct BoundedComposerEditor: UIViewRepresentable {
     var pasteImages: (([NSItemProvider]) -> Void)?
     /// The inline `/` and `@` lists, when the provider offers either.
     var completion: ComposerCompletionModel?
+    /// Send, for a hardware keyboard's Return when This iPhone › Chats says so.
+    var returnSends: (() -> Void)?
 
     func makeUIView(context: Context) -> ComposerTextView {
         // TextKit 1 avoids the TextKit 2 re-layout path seen in the hang sample.
@@ -82,6 +86,7 @@ struct BoundedComposerEditor: UIViewRepresentable {
         if let conversationID { dictation?.attachEditor(context.coordinator, conversationID: conversationID) }
         view.canPasteImages = canPasteImages
         view.pasteImages = pasteImages
+        view.returnSends = returnSends
         if let completion {
             if completion.editor !== context.coordinator { completion.editor = context.coordinator }
             if view.completion !== completion { view.completion = completion }
@@ -305,13 +310,6 @@ struct BoundedComposerEditor: UIViewRepresentable {
             let count = (text as NSString).length
             let location = min(selection.location, count)
             view.selectedRange = NSRange(location: location, length: min(selection.length, count - location))
-            #if WONDER_DIAGNOSTICS
-            // A seeded preview models typing at the end. Ordinary draft restores
-            // retain their selection, including when the fixture is not active.
-            if DiagnosticSubagentFixture.composerPreviewText == text {
-                view.selectedRange = NSRange(location: count, length: 0)
-            }
-            #endif
         }
     }
 }
@@ -438,8 +436,18 @@ final class ComposerTextView: UITextView, UITextPasteDelegate {
 
     /// Hardware keyboard control of the inline suggestion list while it shows.
     weak var completion: ComposerCompletionModel?
+    /// Send, for a hardware keyboard's Return (`ReturnKeySends`).
+    var returnSends: (() -> Void)?
     override var keyCommands: [UIKeyCommand]? {
-        guard let completion, completion.acceptsKeys else { return super.keyCommands }
+        guard let completion, completion.acceptsKeys else {
+            // Return sends and Shift-Return starts a line, except while an
+            // input method is composing (its Return commits the text).
+            guard returnSends != nil, ReturnKeySends.isOn, markedTextRange == nil else { return super.keyCommands }
+            let keys = [UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(returnSend)),
+                        UIKeyCommand(input: "\r", modifierFlags: .shift, action: #selector(returnNewLine))]
+            keys.forEach { $0.wantsPriorityOverSystemBehavior = true }
+            return (super.keyCommands ?? []) + keys
+        }
         let keys = [
             UIKeyCommand(input: UIKeyCommand.inputUpArrow, modifierFlags: [], action: #selector(suggestionUp)),
             UIKeyCommand(input: UIKeyCommand.inputDownArrow, modifierFlags: [], action: #selector(suggestionDown)),
@@ -450,6 +458,8 @@ final class ComposerTextView: UITextView, UITextPasteDelegate {
         keys.forEach { $0.wantsPriorityOverSystemBehavior = true }
         return (super.keyCommands ?? []) + keys
     }
+    @objc private func returnSend() { returnSends?() }
+    @objc private func returnNewLine() { insertText("\n") }
     @objc private func suggestionUp() { completion?.moveHighlight(-1) }
     @objc private func suggestionDown() { completion?.moveHighlight(1) }
     // With nothing to choose, Return and Tab type as usual.

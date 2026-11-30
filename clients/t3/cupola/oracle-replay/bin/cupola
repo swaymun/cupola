@@ -1,0 +1,7 @@
+#!/bin/sh
+# The supervisor the oracle driver starts beside the host for `supervised` scenarios
+# (tests/oracle/tools/host.ts): `cupola start --foreground` with WONDER_DAEMON_BIN naming
+# bin/ts-host. This is Cupola's own CLI (cupola/cli), run by the replay's pinned Node.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+exec "${CUPOLA_ORACLE_NODE:?the replay sets CUPOLA_ORACLE_NODE}" "$here/../../cli/src/main.ts" "$@"

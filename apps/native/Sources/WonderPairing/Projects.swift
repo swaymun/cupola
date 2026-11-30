@@ -16,7 +16,8 @@ public struct ProjectSubagentSummary: Codable, Hashable, Identifiable, Sendable 
     /// Absent from hosts that predate Claude agent tasks; those name their subagents.
     public let namedSubagents: Bool?
     /// `agent`, `bash` (a foreground Bash run), `command` (a background command),
-    /// `monitor`, `session` or `task` for Claude tasks, which have no names of their own.
+    /// `monitor`, `backgroundTask` (a provider's other background work), `session` or `task` for
+    /// Claude tasks, which have no names of their own.
     public let kind: String?
     /// Wonder is driving the session, so a running task can be stopped here.
     public let canStop: Bool?
@@ -28,6 +29,12 @@ public struct ProjectSubagentSummary: Codable, Hashable, Identifiable, Sendable 
     public var currentActivity: CurrentActivity? = nil
     /// The provider's current task summary, never its final result.
     public var progressSummary: String? = nil
+    /// Background work the agent left running after its reply (T3): whether
+    /// the agent waits for it (`true`, "Waiting") or it just keeps running,
+    /// like a dev server (`false`, "Running"). Nil for agent tasks.
+    public var holdsCompletion: Bool? = nil
+    /// Running background work the agent waits for.
+    public var isWaiting: Bool { isRunning && holdsCompletion == true }
     public var currentStep: String? {
         guard isRunning && !isArchived else { return nil }
         return progressSummary ?? currentActivity?.label
@@ -58,7 +65,8 @@ public struct ProjectSubagentSummary: Codable, Hashable, Identifiable, Sendable 
 
     /// SF Symbol for the task's state, so Claude tasks need no avatar.
     public var statusSymbol: String {
-        switch status {
+        if isWaiting { return "hourglass" }
+        return switch status {
         case "active", "running", "inProgress": "circle.dotted"
         case "completed": "checkmark.circle"
         case "interrupted", "shutdown": "stop.circle"
@@ -73,6 +81,8 @@ public struct ProjectSubagentSummary: Codable, Hashable, Identifiable, Sendable 
         if let role = agentRole, !role.isEmpty { return role }
         return switch kind {
         case "command": "Background command"
+        case "monitor": "Monitor"
+        case "backgroundTask": "Background task"
         default: "Agent"
         }
     }
@@ -99,7 +109,7 @@ public struct ProjectSubagentSummary: Codable, Hashable, Identifiable, Sendable 
     }
 
     public var statusLabel: String {
-        let state: String = switch status {
+        let listed: String = switch status {
         case "active", "running", "inProgress": "Running"
         case "idle": "Idle"
         case "pendingInit", "pending", "waiting": "Waiting"
@@ -111,6 +121,7 @@ public struct ProjectSubagentSummary: Codable, Hashable, Identifiable, Sendable 
         case "notLoaded": "Status unknown"
         default: "Status unknown"
         }
+        let state = isWaiting ? "Waiting" : listed
         return isArchived ? "Archived · \(state)" : state
     }
 
@@ -198,6 +209,9 @@ public struct ProjectSubagentList: Codable, Sendable {
 public struct ProjectSubagentTranscript: Codable, Sendable {
     public let subagent: ProjectSubagentSummary
     public let snapshot: ConversationSnapshot
+    public init(subagent: ProjectSubagentSummary, snapshot: ConversationSnapshot) {
+        self.subagent = subagent; self.snapshot = snapshot
+    }
 }
 
 public enum ProjectSubagentPaths {
@@ -263,17 +277,15 @@ public struct ProjectSummary: Codable, Hashable, Identifiable, Sendable {
     public let lastFamily: AgentFamily?
     public let lastUsedAt: String?
     public let createdAt: String
-    /// This Project's own auto-archive rule; nil follows the computer's.
-    public let autoArchive: AutoArchiveRule?
     /// The model last chosen here for each provider, kept by the computer so
     /// every device agrees; nil in a list cached before it existed.
     public let lastModels: [ProjectLastModel]?
     public init(id: String, name: String, isIncluded: Bool = true, isPinned: Bool = false, rootsRevision: Int = 1,
                 folders: [ProjectFolder], lastFamily: AgentFamily? = nil, lastUsedAt: String? = nil, createdAt: String = "",
-                autoArchive: AutoArchiveRule? = nil, lastModels: [ProjectLastModel]? = nil) {
+                lastModels: [ProjectLastModel]? = nil) {
         self.id = id; self.name = name; self.isIncluded = isIncluded; self.isPinned = isPinned; self.rootsRevision = rootsRevision
         self.folders = folders; self.lastFamily = lastFamily; self.lastUsedAt = lastUsedAt; self.createdAt = createdAt
-        self.autoArchive = autoArchive; self.lastModels = lastModels
+        self.lastModels = lastModels
     }
     public var primaryFolder: ProjectFolder? { folders.first(where: \.isPrimary) ?? folders.first }
     /// The model a new `family` chat in this Project starts on when it has no
@@ -289,7 +301,7 @@ public struct ProjectSummary: Codable, Hashable, Identifiable, Sendable {
         let others = (lastModels ?? []).filter { $0.family != family }
         return ProjectSummary(id: id, name: name, isIncluded: isIncluded, isPinned: isPinned, rootsRevision: rootsRevision,
                               folders: folders, lastFamily: startsThread ? family : lastFamily, lastUsedAt: lastUsedAt,
-                              createdAt: createdAt, autoArchive: autoArchive,
+                              createdAt: createdAt,
                               lastModels: (others + [ProjectLastModel(family: family, model: model, effort: effort)])
                                   .sorted { $0.family.rawValue < $1.family.rawValue })
     }
@@ -401,20 +413,19 @@ public struct ProjectCandidate: Codable, Hashable, Identifiable, Sendable {
 public struct ProjectCandidatesResponse: Codable, Sendable {
     public let candidates: [ProjectCandidate]
     public let partial: [ProjectPartialFailure]
+    public init(candidates: [ProjectCandidate], partial: [ProjectPartialFailure]) { self.candidates = candidates; self.partial = partial }
 }
 
 /// Host-wide Project discovery, shared by every provider on this computer.
 public struct ProjectDiscoverySettings: Codable, Equatable, Sendable {
     public let includeWorktrees: Bool
-    /// The computer's auto-archive rule; nil on hosts without auto-archive.
-    public let autoArchive: AutoArchiveRule?
     /// Whether the computer continues work by itself; nil on hosts without it.
     public let resumeAfterLimit: Bool?
     public let continueAfterRestart: Bool?
     public static let path = "/api/v1/settings/projects"
-    public init(includeWorktrees: Bool, autoArchive: AutoArchiveRule? = nil,
+    public init(includeWorktrees: Bool,
                 resumeAfterLimit: Bool? = nil, continueAfterRestart: Bool? = nil) {
-        self.includeWorktrees = includeWorktrees; self.autoArchive = autoArchive
+        self.includeWorktrees = includeWorktrees
         self.resumeAfterLimit = resumeAfterLimit; self.continueAfterRestart = continueAfterRestart
     }
     public var continuation: ContinuationSettings? {
@@ -449,35 +460,6 @@ public enum UsageResume {
         }
         let day = at.formatted(Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone).weekday(.abbreviated))
         return "\(verb) \(day) at \(time)"
-    }
-}
-
-/// Saves only the computer's auto-archive rule (`PUT ProjectDiscoverySettings.path`).
-public struct AutoArchiveSettingsUpdate: Encodable, Sendable {
-    public let autoArchive: AutoArchiveRule
-    public init(_ rule: AutoArchiveRule) { autoArchive = rule }
-}
-
-/// When the computer archives Project threads by itself: after `idleDays`
-/// without activity (0 = never) and, with `onMerge`, once their pull request
-/// merges. Pinned, working and waiting threads are never archived.
-public struct AutoArchiveRule: Codable, Hashable, Sendable {
-    public let idleDays: Int
-    public let onMerge: Bool
-    public init(idleDays: Int, onMerge: Bool) { self.idleDays = idleDays; self.onMerge = onMerge }
-    /// The choices Settings offers; a different saved value is shown as well.
-    public static let dayChoices = [0, 1, 3, 7, 14, 30]
-    public static func daysLabel(_ days: Int) -> String {
-        switch days {
-        case 0: "Never"
-        case 1: "After 1 day"
-        default: "After \(days) days"
-        }
-    }
-    /// The PATCH body value for a Project: a rule, or null to follow the computer.
-    public static func projectField(_ rule: AutoArchiveRule?) -> Any {
-        guard let rule else { return NSNull() }
-        return ["idleDays": rule.idleDays, "onMerge": rule.onMerge]
     }
 }
 
@@ -520,36 +502,45 @@ public struct ProjectThreadSummary: Codable, Hashable, Identifiable, Sendable {
     /// The agent still runs background agents, commands or terminals after its
     /// reply ended. Older Macs omit it.
     public let backgroundWork: Bool?
+    /// The agent waits for that background work before its run is done (T3's
+    /// Waiting); false when it only left work running, such as a dev server.
+    /// Nil from computers that do not say, which read as running.
+    public let backgroundWaiting: Bool?
     /// A reply or background work is running: the Working filter and the spinner.
     public var isRunning: Bool { isWorking || backgroundWork == true }
+    /// The row's word for its background work: Waiting while the agent waits
+    /// for it, otherwise Running (a server it left up has nothing to finish).
+    public var backgroundWorkStatus: String? {
+        guard backgroundWork == true else { return nil }
+        return backgroundWaiting == false ? Self.backgroundWorkLabel : Self.backgroundWaitingLabel
+    }
     public static let backgroundWorkLabel = "Running in the background"
+    public static let backgroundWaitingLabel = "Waiting on background work"
     /// The newest automation run that posted into this thread; nil when none
     /// has, and on older Macs. The row shows a clock for it.
     public let automationRun: ThreadAutomationRun?
     /// A usage limit stopped the thread and the computer continues it then
     /// (RFC 3339); nil otherwise and on older Macs.
     public let resumesAt: String?
-    /// Archived list only: the thread's home app closed it ("Settled in T3
-    /// Code", "Archived in the Claude app"); nil when Cupola or Codex archived
-    /// it, and on older Macs.
-    public let closedIn: String?
-    /// Archived list only: a thread snoozed in T3 Code returns then (RFC 3339).
-    public let returnsAt: String?
-    /// Archived list only: Restore reopens it in its home app too, when the
-    /// computer is connected there.
-    public let reopensThere: Bool?
     /// A T3 Code subagent whose parent chat T3 Code no longer has, so it is
     /// listed on its own (a subagent of a known chat shows in that chat's
     /// agent tasks instead); nil otherwise and on older Macs.
     public let isSubagent: Bool?
     public static let subagentLabel = "Subagent"
-    /// The Archived list's line for a thread its home app closed: "Settled in
-    /// T3 Code", or "Snoozed in T3 Code, returns tomorrow at 9:00 AM".
-    public func closedLabel(now: Date = Date(), calendar: Calendar = .current, locale: Locale = .current) -> String? {
-        guard let closedIn else { return nil }
-        guard let at = UsageResume.date(returnsAt) else { return closedIn }
-        return closedIn + ", " + UsageResume.label(at, now: now, calendar: calendar, locale: locale, verb: "returns")
-    }
+    /// T3 settled the thread (`settledOverride == "settled"`): it leaves the
+    /// active list for the Settled shelf. Nil on rows saved before the shelf.
+    public let isSettled: Bool?
+    /// When it settled, in milliseconds (T3's `settledAt`, else its last
+    /// activity): the shelf lists newest first.
+    public let settledAt: Int?
+    public var settled: Bool { isSettled == true }
+    /// T3 snoozed the thread until this time, in milliseconds (`snoozedUntil`),
+    /// and nothing has woken it early: until then it waits on the Snoozed
+    /// shelf. Nil when not snoozed, and on rows saved before the shelf.
+    public let snoozedUntil: Int?
+    /// On the Snoozed shelf at `now` (milliseconds): T3's `effectiveSnoozed`.
+    /// A chat whose wake time passed is back in its list, where it was.
+    public func snoozed(at now: Int) -> Bool { (snoozedUntil ?? 0) > now }
     public var id: String { reference }
     /// The provider's thread (Codex) or session (Claude Code) ID; nil for a
     /// Wonder draft that has no provider thread yet.
@@ -562,7 +553,9 @@ public struct ProjectThreadSummary: Codable, Hashable, Identifiable, Sendable {
                 isPinned: Bool = false, hasUnread: Bool = false, isWorking: Bool = false, currentActivity: CurrentActivity? = nil,
                 needsInputOnMac: Bool? = nil, waitingOnMacPermission: Bool? = nil, isComputerSession: Bool? = nil, worktreeLabel: String? = nil,
                 backgroundWork: Bool? = nil, branch: String? = nil, automationRun: ThreadAutomationRun? = nil, resumesAt: String? = nil,
-                closedIn: String? = nil, returnsAt: String? = nil, reopensThere: Bool? = nil, isSubagent: Bool? = nil) {
+                isSubagent: Bool? = nil,
+                isSettled: Bool? = nil, settledAt: Int? = nil, backgroundWaiting: Bool? = nil, snoozedUntil: Int? = nil) {
+        self.isSettled = isSettled; self.settledAt = settledAt; self.snoozedUntil = snoozedUntil
         self.reference = reference; self.conversationId = conversationId; self.title = title; self.family = family
         self.updatedAt = updatedAt; self.isPinned = isPinned; self.hasUnread = hasUnread; self.isWorking = isWorking; self.currentActivity = currentActivity
         self.worktreeLabel = worktreeLabel; self.branch = branch
@@ -570,9 +563,9 @@ public struct ProjectThreadSummary: Codable, Hashable, Identifiable, Sendable {
         self.needsInputOnMac = needsInputOnMac
         self.waitingOnMacPermission = waitingOnMacPermission
         self.backgroundWork = backgroundWork
+        self.backgroundWaiting = backgroundWaiting
         self.automationRun = automationRun
         self.resumesAt = resumesAt
-        self.closedIn = closedIn; self.returnsAt = returnsAt; self.reopensThere = reopensThere
         self.isSubagent = isSubagent
     }
 }
@@ -601,15 +594,6 @@ public struct ThreadAutomationRun: Codable, Hashable, Sendable {
         let subject = name.map { "Automation " + $0 } ?? "An automation"
         if failed { return subject + " failed" + (error.map { ": " + $0 } ?? "") }
         return status == "running" ? subject + " is running" : subject + " posted here"
-    }
-}
-
-/// Codex-archived and Wonder-archived (Claude Code) threads of one Project.
-public struct ArchivedProjectThreadsPage: Codable, Sendable {
-    public let threads: [ProjectThreadSummary]
-    public let partial: [ProjectPartialFailure]
-    public init(threads: [ProjectThreadSummary], partial: [ProjectPartialFailure]) {
-        self.threads = threads; self.partial = partial
     }
 }
 
@@ -778,8 +762,6 @@ public enum ProjectAccessChoice: String, CaseIterable, Identifiable, Sendable {
 }
 
 public struct ProjectConversationDetail: Codable, Hashable, Sendable {
-    /// T3's actual modes, absent for other chats and older computers.
-    public let t3CodePermissions: T3CodePermissions?
     public let conversationId: String
     public let projectId: String
     public let projectName: String
@@ -807,8 +789,42 @@ public struct ProjectConversationDetail: Codable, Hashable, Sendable {
     public let claudeApproval: ClaudeApproval?
     /// Codex collaboration plan mode, or Claude's plan permission mode.
     public let planMode: Bool?
+    /// A chat the phone reads from T3: its permission and plan modes, which
+    /// the composer changes. Nil for every other chat.
+    public var t3Modes: T3ThreadModes? = nil
     public var access: ProjectAccess {
         ProjectAccess(accessMode: accessMode, claudeApproval: claudeApproval, planMode: planMode == true)
+    }
+    /// A detail built on the phone (`T3Projection.catalog`) rather than read from the computer.
+    public init(conversationId: String, projectId: String, projectName: String,
+                title: String, family: AgentFamily, model: String? = nil, effort: String? = nil, serviceTier: String? = nil,
+                accessMode: ProjectAccessMode, workingFolder: String, worktreeLabel: String? = nil, workingFolderName: String,
+                isPinned: Bool, hasUnread: Bool, hasNativeSession: Bool, isArchived: Bool? = nil, folderInProject: Bool = true,
+                readOnlyReason: String? = nil, notice: String? = nil, resumesAt: String? = nil,
+                claudeApproval: ClaudeApproval? = nil, planMode: Bool? = nil, t3Modes: T3ThreadModes? = nil) {
+        self.t3Modes = t3Modes
+        self.conversationId = conversationId
+        self.projectId = projectId
+        self.projectName = projectName
+        self.title = title
+        self.family = family
+        self.model = model
+        self.effort = effort
+        self.serviceTier = serviceTier
+        self.accessMode = accessMode
+        self.workingFolder = workingFolder
+        self.worktreeLabel = worktreeLabel
+        self.workingFolderName = workingFolderName
+        self.isPinned = isPinned
+        self.hasUnread = hasUnread
+        self.hasNativeSession = hasNativeSession
+        self.isArchived = isArchived
+        self.folderInProject = folderInProject
+        self.readOnlyReason = readOnlyReason
+        self.notice = notice
+        self.resumesAt = resumesAt
+        self.claudeApproval = claudeApproval
+        self.planMode = planMode
     }
 }
 
@@ -823,6 +839,11 @@ public enum ComposerReachability {
 public struct CreateProjectThreadResponse: Codable, Sendable {
     public let conversation: ProjectThreadSummary
     public let receipt: SendReceipt?
+
+    public init(conversation: ProjectThreadSummary, receipt: SendReceipt? = nil) {
+        self.conversation = conversation
+        self.receipt = receipt
+    }
 }
 
 public struct DesktopContinuation: Codable, Sendable {
@@ -872,6 +893,13 @@ public struct NewChatDraft: Codable, Hashable, Sendable {
     public var claudeApproval: ClaudeApproval?
     /// Starts the thread in plan mode; nil or false starts normally.
     public var planMode: Bool?
+    /// On a computer that serves T3: the permission mode chosen for this chat
+    /// (T3's `runtimeMode`); nil starts with the computer's default for new chats.
+    public var t3RuntimeMode: T3RuntimeMode?
+    /// On a computer that serves T3: where the chat works (the Project's
+    /// folder, a new worktree, or an existing one); nil follows the Project's
+    /// default for new chats.
+    public var t3Workspace: T3NewChatWorkspace?
     public var folderId: String?
     /// Reserved before dispatch so a lost response retries the same creation.
     public var requestID: String
@@ -898,24 +926,6 @@ public struct NewChatDraft: Codable, Hashable, Sendable {
     public var outboxRefusal: String?
     /// Whether Retry can repeat the refused request as it is.
     public var outboxRetryable: Bool?
-    /// Start in T3 Code: the computer starts the thread in T3 Code instead
-    /// (`T3CodeLaunch`); honored only while it is offered there, and only
-    /// for this draft's first message.
-    public var startsInT3Code: Bool?
-    /// T3's permission choice, kept independently of the native provider's access.
-    public var t3RuntimeMode: String?
-
-    /// Nil follows this computer's current default. An explicit per-draft
-    /// choice survives draft restoration without changing that default.
-    public func usesT3Code(defaultEnabled: Bool, status: T3CodeStatus?, project: ProjectSummary?) -> Bool {
-        if let startsInT3Code { return startsInT3Code }
-        // An already submitted normal request keeps its original launch path.
-        return !isSubmitted && defaultEnabled && status?.state == "connected" && project?.primaryFolder != nil
-            && (status?.launchCatalog.map { !$0.families.isEmpty } ?? T3CodeLaunch.runs(family, status: status))
-    }
-    /// Start in T3 Code lost its answer, so T3 Code may have started this
-    /// message (why, in plain words); Send asks before launching it again.
-    public var t3LaunchUnconfirmed: String?
 
     public init(destination: ChatDestination? = nil, text: String = "", family: AgentFamily? = nil,
                 model: String? = nil, effort: String? = nil, accessMode: ProjectAccessMode = .workspace,
@@ -936,6 +946,7 @@ public struct NewChatDraft: Codable, Hashable, Sendable {
         if self.destination != destination {
             folderId = nil
             annotations = nil
+            t3Workspace = nil
             if case .project = destination { applyDefaults(of: project, capabilities: capabilities, startable: startable) }
         }
         self.destination = destination
@@ -1094,7 +1105,7 @@ public struct NewChatDraft: Codable, Hashable, Sendable {
 
     /// After a confirmed creation, start a fresh draft for the same place.
     public mutating func completeSubmission() {
-        text = ""; attachments = nil; annotations = nil; startsInT3Code = nil; t3LaunchUnconfirmed = nil; rejectSubmission()
+        text = ""; attachments = nil; annotations = nil; rejectSubmission()
     }
 
     /// Carry typed text to another Mac without its destinations or settings.
@@ -1195,6 +1206,9 @@ public struct PendingNewChatAnnotation: Codable, Hashable, Identifiable, Sendabl
 public enum SidebarHostNotice: Hashable, Sendable {
     /// The pairing ended; saved projects stay readable.
     case pairAgain
+    /// The computer is out of reach: why, in one sentence. It is tried again
+    /// by itself, so the line has no button.
+    case away(message: String)
     /// Cupola stopped on the computer (or isn't responding) while its recovery
     /// answers: Restart brings it back.
     case rescue(RescueNotice)
@@ -1227,6 +1241,21 @@ public enum SidebarRow: Hashable, Identifiable, Sendable {
     case chatsNotice(hostID: String, projectID: String, message: String, canRetry: Bool, isRetrying: Bool = false)
     /// All chats: older threads exist in at least one Project on this Mac.
     case moreChats(hostID: String, isLoading: Bool)
+    /// The Settled shelf's heading and disclosure, last in its list: every
+    /// computer's settled chats in Chats (`scope` is `SidebarProjection.chatsShelf`),
+    /// one Project's under that Project (`scope` is its expansion key).
+    case settledHeader(scope: String, count: Int, isExpanded: Bool)
+    /// A settled chat on its shelf; `projectName` is nil under its own Project.
+    case settled(hostID: String, projectID: String, projectName: String?, scope: String, thread: ProjectThreadSummary, isSelected: Bool)
+    /// The open shelf holds `hidden` more settled chats than it shows, some
+    /// perhaps still on the computer: `isLoading` while a page is read,
+    /// `failed` when the last read failed.
+    case moreSettled(scope: String, hidden: Int, isLoading: Bool = false, failed: Bool = false)
+    /// The Snoozed shelf's heading, above Settled: chats put away until a set
+    /// time (T3's snooze), soonest wake first.
+    case snoozedHeader(scope: String, count: Int, isExpanded: Bool)
+    /// A snoozed chat on its shelf; `projectName` is nil under its own Project.
+    case snoozed(hostID: String, projectID: String, projectName: String?, scope: String, thread: ProjectThreadSummary, isSelected: Bool)
 
     /// A native session keeps its identity across pinning, layout, attachment,
     /// paging and streaming. Its Mac scopes otherwise identical provider IDs.
@@ -1236,7 +1265,11 @@ public enum SidebarRow: Hashable, Identifiable, Sendable {
         case .projectsHeader: return "projects-header"
         case .pinned(let host, _, _, _, let thread, _),
              .thread(let host, _, let thread, _),
-             .chat(let host, _, _, let thread, _): return "thread:\(host):\(thread.reference)"
+             .chat(let host, _, _, let thread, _), .settled(let host, _, _, _, let thread, _),
+             .snoozed(let host, _, _, _, let thread, _): return "thread:\(host):\(thread.reference)"
+        case .settledHeader(let scope, _, _): return "settled:\(scope)"
+        case .snoozedHeader(let scope, _, _): return "snoozed:\(scope)"
+        case .moreSettled(let scope, _, _, _): return "more-settled:\(scope)"
         case .hostNotice(let host, _, _): return "host-notice:\(host)"
         case .project(let host, let project, _, _): return "project:\(host):\(project.id)"
         case .threadsLoading(let host, let project): return "loading:\(host):\(project)"
@@ -1252,8 +1285,19 @@ public enum SidebarRow: Hashable, Identifiable, Sendable {
     /// A project or thread the owner can open, as opposed to headers and notices.
     public var isResult: Bool {
         switch self {
-        case .pinned, .project, .thread, .chat: return true
+        case .pinned, .project, .thread, .chat, .settled, .snoozed: return true
         default: return false
+        }
+    }
+
+    /// The chat a row stands for, wherever it is listed.
+    public var chatRow: (host: String, project: String, thread: ProjectThreadSummary)? {
+        switch self {
+        case .pinned(let host, let project, _, _, let thread, _), .thread(let host, let project, let thread, _),
+             .chat(let host, let project, _, let thread, _), .settled(let host, let project, _, _, let thread, _),
+             .snoozed(let host, let project, _, _, let thread, _):
+            return (host, project, thread)
+        default: return nil
         }
     }
 }
@@ -1348,15 +1392,43 @@ public struct SidebarHostProjects: Sendable {
     public let notice: SidebarHostNotice?
     /// Providers the Mac reports it cannot run, so retrying their threads cannot help.
     public let unavailableFamilies: Set<AgentFamily>
+    /// Settled chats still on the computer, not yet read (T3's older settled threads).
+    public let olderSettled: SidebarOlderSettled
     public init(hostID: String, name: String, isOnline: Bool, supportsProjects: Bool?,
                 projects: [ProjectSummary], threads: [String: ProjectThreadsState],
                 pinned: [PinnedProjectThread] = [], notice: SidebarHostNotice? = nil,
-                unavailableFamilies: Set<AgentFamily> = [], partial: [ProjectPartialFailure] = []) {
+                unavailableFamilies: Set<AgentFamily> = [], partial: [ProjectPartialFailure] = [],
+                olderSettled: SidebarOlderSettled = SidebarOlderSettled()) {
         self.partial = partial
+        self.olderSettled = olderSettled
         self.hostID = hostID; self.name = name; self.isOnline = isOnline
         self.supportsProjects = supportsProjects; self.projects = projects; self.threads = threads
         self.pinned = pinned; self.notice = notice; self.unavailableFamilies = unavailableFamilies
     }
+}
+
+/// One computer's settled chats that the phone has not read yet: T3 sends the
+/// newest settled threads and counts the rest, which the shelf reads a page at
+/// a time (`T3OlderSettledShelf`).
+public struct SidebarOlderSettled: Equatable, Sendable {
+    /// Not yet read, per Project.
+    public var unread: [String: Int]
+    /// Shelves reading a page now, and those whose read failed: `allProjects` or a Project ID.
+    public var loading: Set<String>
+    public var failed: Set<String>
+    public static let allProjects = ""
+    public init(unread: [String: Int] = [:], loading: Set<String> = [], failed: Set<String> = []) {
+        self.unread = unread; self.loading = loading; self.failed = failed
+    }
+    /// Settled chats of `project` (every Project when nil) not read yet.
+    public func count(_ project: String?) -> Int {
+        project.map { unread[$0] ?? 0 } ?? unread.values.reduce(0, +)
+    }
+    /// A shelf over `project` (every Project when nil) is reading, or failed to read.
+    public func isLoading(_ project: String?) -> Bool {
+        loading.contains(project ?? Self.allProjects) || (project == nil ? false : loading.contains(Self.allProjects))
+    }
+    public func hasFailed(_ project: String?) -> Bool { failed.contains(project ?? Self.allProjects) }
 }
 
 /// A Chats row's second line in reading order: Project, branch or worktree,
@@ -1377,7 +1449,8 @@ extension ProjectThreadSummary {
         ProjectThreadSummary(reference: reference, conversationId: conversationId, title: title, family: family,
                              updatedAt: updatedAt, isPinned: isPinned, hasUnread: hasUnread, isWorking: isWorking, currentActivity: currentActivity,
                              needsInputOnMac: needsInputOnMac, waitingOnMacPermission: waitingOnMacPermission, isComputerSession: isComputerSession, worktreeLabel: worktreeLabel,
-                             backgroundWork: backgroundWork, branch: branch, automationRun: automationRun, resumesAt: resumesAt, isSubagent: isSubagent)
+                             backgroundWork: backgroundWork, branch: branch, automationRun: automationRun, resumesAt: resumesAt, isSubagent: isSubagent,
+                             isSettled: isSettled, settledAt: settledAt, backgroundWaiting: backgroundWaiting, snoozedUntil: snoozedUntil)
     }
     /// A copy the Mac did not just report: its work state is unknown, so it
     /// shows no spinner or step. Finished workers otherwise spin for hours.
@@ -1385,7 +1458,8 @@ extension ProjectThreadSummary {
         ProjectThreadSummary(reference: reference, conversationId: conversationId, title: title, family: family,
                              updatedAt: updatedAt, isPinned: isPinned, hasUnread: hasUnread, isWorking: false, currentActivity: nil,
                              needsInputOnMac: needsInputOnMac, waitingOnMacPermission: waitingOnMacPermission, isComputerSession: isComputerSession, worktreeLabel: worktreeLabel, branch: branch,
-                             automationRun: automationRun, resumesAt: resumesAt, isSubagent: isSubagent)
+                             automationRun: automationRun, resumesAt: resumesAt, isSubagent: isSubagent,
+                             isSettled: isSettled, settledAt: settledAt, snoozedUntil: snoozedUntil)
     }
     /// Line 2 of its Chats row, after the provider icon. `project` is nil inside
     /// the thread's own Project group, where it is redundant; it is never
@@ -1437,8 +1511,8 @@ public enum SidebarLayout: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
     public var title: String {
         switch self {
-        case .byProject: "By Project"
-        case .allChats: "All Chats"
+        case .byProject: "Projects"
+        case .allChats: "Chats"
         }
     }
 }
@@ -1654,6 +1728,9 @@ public enum SidebarProjection {
                 case .thread(let h, let p, _, _), .threadsLoading(let h, let p),
                      .threadsNotice(let h, let p, _, _, _), .moreThreads(let h, let p, _):
                     child = h == host && p == project.id
+                case .settledHeader(let scope, _, _), .settled(_, _, _, let scope, _, _), .moreSettled(let scope, _, _, _),
+                     .snoozedHeader(let scope, _, _), .snoozed(_, _, _, let scope, _, _):
+                    child = scope == expansionKey(host: host, project: project.id)
                 default: child = false
                 }
                 if !child { break }
@@ -1676,13 +1753,17 @@ public enum SidebarProjection {
     public static func rows(hosts: [SidebarHostProjects], expanded: Set<String>,
                             selectedHost: String? = nil, selectedConversation: String?, search: String = "",
                             filter: SidebarSessionFilter = .all, needsInput: Set<String> = [],
-                            layout: SidebarLayout = .byProject, order: SidebarOrder = SidebarOrder()) -> [SidebarRow] {
-        let pinned = pinnedRows(hosts: hosts, selectedHost: selectedHost, selectedConversation: selectedConversation, search: search, filter: filter, needsInput: needsInput, order: order)
+                            layout: SidebarLayout = .byProject, order: SidebarOrder = SidebarOrder(),
+                            shownChats: ShownChats? = nil, shownRows: ShownRows? = nil,
+                            settledExpanded: Set<String> = [], now: Int = SidebarProjection.now()) -> [SidebarRow] {
+        let pinned = pinnedRows(hosts: hosts, selectedHost: selectedHost, selectedConversation: selectedConversation, search: search, filter: filter, needsInput: needsInput, order: order, now: now)
         let rest = layout == .allChats
             ? chatRows(hosts: hosts, selectedHost: selectedHost,
-                       selectedConversation: selectedConversation, search: search, filter: filter, needsInput: needsInput, order: order)
+                       selectedConversation: selectedConversation, search: search, filter: filter, needsInput: needsInput, order: order,
+                       shownChats: shownChats, shownRows: shownRows, settledExpanded: settledExpanded, now: now)
             : projectRows(hosts: hosts, expanded: expanded, selectedHost: selectedHost,
-                          selectedConversation: selectedConversation, selectedProject: nil, search: search, filter: filter, needsInput: needsInput, order: order)
+                          selectedConversation: selectedConversation, selectedProject: nil, search: search, filter: filter, needsInput: needsInput, order: order,
+                          shownRows: shownRows, settledExpanded: settledExpanded, now: now)
         // Computer notices and Automations lead, above the Pinned heading, so they never read as pinned.
         let leading = rest.prefix { if case .hostNotice = $0 { return true } else { return $0 == .automations } }
         let remainder = rest.dropFirst(leading.count)
@@ -1693,18 +1774,18 @@ public enum SidebarProjection {
     /// Pinned threads of one Mac's included projects: what the Mac reported,
     /// plus pinned threads already loaded (older Macs, or a pin not yet
     /// reported), most recent activity first.
-    public static func pinnedThreads(_ host: SidebarHostProjects) -> [PinnedProjectThread] {
+    public static func pinnedThreads(_ host: SidebarHostProjects, now: Int = SidebarProjection.now()) -> [PinnedProjectThread] {
         let included = Set(host.projects.filter(\.isIncluded).map(\.id))
         var references = Set<String>(), conversations = Set<String>()
         var entries: [PinnedProjectThread] = []
         func add(_ entry: PinnedProjectThread) {
-            guard included.contains(entry.projectId), references.insert(entry.thread.reference).inserted else { return }
+            guard !shelved(entry.thread, now: now), included.contains(entry.projectId), references.insert(entry.thread.reference).inserted else { return }
             if let id = entry.thread.conversationId, !conversations.insert(id).inserted { return }
             entries.append(entry)
         }
         host.pinned.forEach(add)
         for project in host.projects where included.contains(project.id) {
-            for thread in host.threads[project.id]?.threads ?? [] where thread.isPinned {
+            for thread in host.threads[project.id]?.threads ?? [] where thread.isPinned && !shelved(thread, now: now) {
                 add(PinnedProjectThread(projectId: project.id, thread: thread))
             }
         }
@@ -1716,11 +1797,12 @@ public enum SidebarProjection {
 
     /// The Pinned section across every visible Mac. Empty when nothing is pinned.
     public static func pinnedRows(hosts: [SidebarHostProjects], selectedHost: String? = nil, selectedConversation: String?,
-                                  search: String = "", filter: SidebarSessionFilter = .all, needsInput: Set<String> = [], order: SidebarOrder = SidebarOrder()) -> [SidebarRow] {
+                                  search: String = "", filter: SidebarSessionFilter = .all, needsInput: Set<String> = [], order: SidebarOrder = SidebarOrder(),
+                                  now: Int = SidebarProjection.now()) -> [SidebarRow] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         var entries: [(host: SidebarHostProjects, entry: PinnedProjectThread, projectName: String)] = []
         for host in hosts {
-            for entry in pinnedThreads(host) {
+            for entry in pinnedThreads(host, now: now) {
                 guard filter.includes(entry.thread, needsInput: needsInput.contains(SidebarSessionFilter.attentionKey(host: host.hostID, thread: entry.thread.reference))) else { continue }
                 guard let project = host.projects.first(where: { $0.id == entry.projectId }) else { continue }
                 if !query.isEmpty && !matches(entry.thread.title, query) && !matches(project.name, query) { continue }
@@ -1751,32 +1833,51 @@ public enum SidebarProjection {
     public static func projectRows(hosts: [SidebarHostProjects], expanded: Set<String>,
                                    selectedHost: String? = nil, selectedConversation: String?,
                                    selectedProject: String?, search: String = "",
-                                   filter: SidebarSessionFilter = .all, needsInput: Set<String> = [], order: SidebarOrder = SidebarOrder()) -> [SidebarRow] {
+                                   filter: SidebarSessionFilter = .all, needsInput: Set<String> = [], order: SidebarOrder = SidebarOrder(),
+                                   shownRows: ShownRows? = nil, settledExpanded: Set<String> = [],
+                                   now: Int = SidebarProjection.now()) -> [SidebarRow] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         var rows = leadingRows(hosts: hosts, filter: filter, query: query)
         let visible = order.sorted(mergedProjects(hosts), in: .projects, id: { SidebarOrderID(host: $0.host.hostID, item: $0.project.id) })
         // Pinned threads live in the Pinned section, not again under their project.
-        let pinnedReferences = Dictionary(hosts.map { ($0.hostID, Set(pinnedThreads($0).map(\.thread.reference))) }, uniquingKeysWith: { $1 })
+        let pinnedReferences = Dictionary(hosts.map { ($0.hostID, Set(pinnedThreads($0, now: now).map(\.thread.reference))) }, uniquingKeysWith: { $1 })
         var shownReferences = Set<String>()
         for (host, project) in visible {
             let state = host.threads[project.id] ?? ProjectThreadsState()
             let key = expansionKey(host: host.hostID, project: project.id)
             let nameMatches = query.isEmpty || matches(project.name, query)
+            // Snoozed and settled chats leave the Project's rows for its shelves.
+            let shelfMatch = { (thread: ProjectThreadSummary) in nameMatches || matches(thread.title, query) }
+            let snoozed = filter == .all ? state.threads.filter { $0.snoozed(at: now) && shelfMatch($0) } : []
+            let settled = filter == .all ? state.threads.filter { $0.settled && !$0.snoozed(at: now) && shelfMatch($0) } : []
+            let unread = query.isEmpty ? host.olderSettled.count(project.id) : 0
             let unpinned = state.threads.filter {
-                !(pinnedReferences[host.hostID] ?? []).contains($0.reference) && filter.includes($0, needsInput: needsInput.contains(
+                !shelved($0, now: now) && !(pinnedReferences[host.hostID] ?? []).contains($0.reference) && filter.includes($0, needsInput: needsInput.contains(
                     SidebarSessionFilter.attentionKey(host: host.hostID, thread: $0.reference)))
             }
             let matchingThreads = nameMatches ? unpinned : unpinned.filter { matches($0.title, query) }
-            if filter == .all && !query.isEmpty && !nameMatches && matchingThreads.isEmpty { continue }
+            if filter == .all && !query.isEmpty && !nameMatches && matchingThreads.isEmpty && settled.isEmpty && snoozed.isEmpty { continue }
             // Keep unresolved pages reachable: an empty first page does not mean no matches.
             if filter != .all && matchingThreads.isEmpty && state.hasLoaded && !state.isLoading
                 && state.nextCursor == nil && state.failure == nil && state.partial.isEmpty { continue }
             // Search temporarily expands matches without changing saved expansion.
-            let isExpanded = filter != .all || expanded.contains(key) || (!nameMatches && !matchingThreads.isEmpty)
+            let isExpanded = filter != .all || expanded.contains(key) || (!nameMatches && !(matchingThreads.isEmpty && settled.isEmpty && snoozed.isEmpty))
             rows.append(.project(hostID: host.hostID, project: project, isExpanded: isExpanded,
                                  isSelected: selectedProject == project.id && selectedConversation == nil))
             guard isExpanded else { continue }
-            for thread in order.sorted(matchingThreads, in: .chats, id: { SidebarOrderID(host: host.hostID, item: $0.reference) })
+            var listed = workingFirst(order.sorted(matchingThreads, in: .chats, id: { SidebarOrderID(host: host.hostID, item: $0.reference) }),
+                                      host: host.hostID, needsInput: needsInput, thread: { $0 })
+            // A long Project lists its first rows and Show more. A search lists every match.
+            var heldBack = false
+            if let limit = shownRows?.limit(key), query.isEmpty, listed.count > limit {
+                // The open chat stays listed under its Project, after the rows shown.
+                let open = listed.dropFirst(limit).first {
+                    isSelected($0, host: host.hostID, selectedHost: selectedHost, conversation: selectedConversation)
+                }
+                heldBack = listed.count > limit + (open == nil ? 0 : 1)
+                listed = Array(listed.prefix(limit)) + (open.map { [$0] } ?? [])
+            }
+            for thread in listed
             where shownReferences.insert(host.hostID + "\n" + thread.reference).inserted {
                 rows.append(.thread(hostID: host.hostID, projectID: project.id, thread: thread,
                                     isSelected: isSelected(thread, host: host.hostID, selectedHost: selectedHost, conversation: selectedConversation)))
@@ -1796,14 +1897,145 @@ public enum SidebarProjection {
                                            canRetry: true, isRetrying: state.isLoading))
             } else if filter != .all && matchingThreads.isEmpty && state.nextCursor != nil {
                 rows.append(.threadsNotice(hostID: host.hostID, projectID: project.id, message: "No matches in loaded chats", canRetry: false))
-            } else if state.hasLoaded && state.threads.isEmpty && nameMatches {
+            } else if state.hasLoaded && state.threads.isEmpty && unread == 0 && nameMatches {
+                // Chats that are all settled are on the shelf below; only an empty Project says so.
                 rows.append(.threadsNotice(hostID: host.hostID, projectID: project.id, message: "No threads yet", canRetry: false))
             }
             if (nameMatches || filter != .all), state.nextCursor != nil, !state.awaitsFirstRows {
                 rows.append(.moreThreads(hostID: host.hostID, projectID: project.id, isLoading: state.isLoadingMore))
+            } else if heldBack {
+                rows.append(.moreThreads(hostID: host.hostID, projectID: project.id, isLoading: false))
             }
+            rows += snoozedShelf(snoozed.map { (host, project, $0) }, scope: key, namesProject: false, expanded: settledExpanded,
+                                 searching: !query.isEmpty, selectedHost: selectedHost, selectedConversation: selectedConversation)
+            rows += settledShelf(settled.map { (host, project, $0) }, scope: key, namesProject: false, expanded: settledExpanded,
+                                 searching: !query.isEmpty, shownRows: shownRows, selectedHost: selectedHost, selectedConversation: selectedConversation,
+                                 unread: unread, isLoading: host.olderSettled.isLoading(project.id), failed: host.olderSettled.hasFailed(project.id))
         }
         return rows
+    }
+
+    // MARK: Working first, Settled last (T3's thread list)
+
+    /// The Chats view's Settled shelf; a Project's shelf is scoped by its expansion key.
+    public static let chatsShelf = "chats"
+
+    /// Chats that need the owner lead, then chats that are working, then the
+    /// rest, each group keeping the order it came in (recent first, or the
+    /// owner's own arrangement).
+    static func workingFirst<Value>(_ values: [Value], host: (Value) -> String, needsInput: Set<String>,
+                                    thread: (Value) -> ProjectThreadSummary) -> [Value] {
+        func rank(_ value: Value) -> Int {
+            let row = thread(value)
+            if needsInput.contains(SidebarSessionFilter.attentionKey(host: host(value), thread: row.reference)) || row.waitsOnMac { return 0 }
+            return row.isRunning ? 1 : 2
+        }
+        return values.enumerated().sorted { left, right in
+            let a = rank(left.element), b = rank(right.element)
+            return a == b ? left.offset < right.offset : a < b
+        }.map(\.element)
+    }
+    static func workingFirst(_ values: [ProjectThreadSummary], host: String, needsInput: Set<String>,
+                             thread: (ProjectThreadSummary) -> ProjectThreadSummary) -> [ProjectThreadSummary] {
+        workingFirst(values, host: { _ in host }, needsInput: needsInput, thread: thread)
+    }
+
+    /// The shelf under a list, as T3's: a heading with its count, closed until
+    /// the owner opens it; open, the newest settled first, ten and then
+    /// twenty-five more at a time. Closed, it still lists the open chat. A
+    /// search lists every settled match. Nothing when no chat is settled.
+    /// `unread` settled chats are still on the computer (T3 sends the newest
+    /// and counts the rest): they count in the heading and Show more reads them.
+    static func settledShelf(_ entries: [(host: SidebarHostProjects, project: ProjectSummary, thread: ProjectThreadSummary)],
+                             scope: String, namesProject: Bool, expanded: Set<String>, searching: Bool, shownRows: ShownRows?,
+                             selectedHost: String?, selectedConversation: String?,
+                             unread: Int = 0, isLoading: Bool = false, failed: Bool = false) -> [SidebarRow] {
+        guard !entries.isEmpty || unread > 0 else { return [] }
+        let sorted = entries.sorted { left, right in
+            let a = left.thread.settledAt ?? left.thread.updatedAt, b = right.thread.settledAt ?? right.thread.updatedAt
+            return a == b ? left.thread.reference < right.thread.reference : a > b
+        }
+        let isExpanded = searching || expanded.contains(scope)
+        var rows: [SidebarRow] = [.settledHeader(scope: scope, count: sorted.count + unread, isExpanded: isExpanded)]
+        let limit = isExpanded ? (searching ? Int.max : shownRows?.settledLimit(scope) ?? ShownRows.settledInitial) : 0
+        var hidden = 0
+        for (index, entry) in sorted.enumerated() {
+            let selected = isSelected(entry.thread, host: entry.host.hostID, selectedHost: selectedHost, conversation: selectedConversation)
+            guard index < limit || selected else { hidden += 1; continue }
+            rows.append(.settled(hostID: entry.host.hostID, projectID: entry.project.id, projectName: namesProject ? entry.project.name : nil,
+                                 scope: scope, thread: entry.thread, isSelected: selected))
+        }
+        if isExpanded, hidden + unread > 0 || failed {
+            rows.append(.moreSettled(scope: scope, hidden: hidden + unread, isLoading: isLoading, failed: failed))
+        }
+        return rows
+    }
+
+    /// The Snoozed shelf, as T3's: above Settled, a heading with its count,
+    /// closed until opened (closed, it still lists the open chat); open, every
+    /// snoozed chat, soonest wake first. A search lists every snoozed match.
+    static func snoozedShelf(_ entries: [(host: SidebarHostProjects, project: ProjectSummary, thread: ProjectThreadSummary)],
+                             scope: String, namesProject: Bool, expanded: Set<String>, searching: Bool,
+                             selectedHost: String?, selectedConversation: String?) -> [SidebarRow] {
+        guard !entries.isEmpty else { return [] }
+        let sorted = entries.sorted { left, right in
+            let a = left.thread.snoozedUntil ?? 0, b = right.thread.snoozedUntil ?? 0
+            return a == b ? left.thread.reference < right.thread.reference : a < b
+        }
+        let isExpanded = searching || expanded.contains(snoozedKey(scope))
+        var rows: [SidebarRow] = [.snoozedHeader(scope: scope, count: sorted.count, isExpanded: isExpanded)]
+        for entry in sorted {
+            let selected = isSelected(entry.thread, host: entry.host.hostID, selectedHost: selectedHost, conversation: selectedConversation)
+            guard isExpanded || selected else { continue }
+            rows.append(.snoozed(hostID: entry.host.hostID, projectID: entry.project.id, projectName: namesProject ? entry.project.name : nil,
+                                 scope: scope, thread: entry.thread, isSelected: selected))
+        }
+        return rows
+    }
+
+    /// The open-shelf key of `scope`'s Snoozed shelf; open Settled shelves are kept by their scope.
+    public static func snoozedKey(_ scope: String) -> String { "snoozed:" + scope }
+
+    /// On a shelf rather than in its list: snoozed until later (T3 shelves snoozed first), or settled.
+    static func shelved(_ thread: ProjectThreadSummary, now: Int) -> Bool { thread.settled || thread.snoozed(at: now) }
+
+    /// The clock the shelves read, in milliseconds.
+    public static func now() -> Int { Int((Date().timeIntervalSince1970 * 1000).rounded()) }
+
+    /// The soonest snooze among `hosts` to end after `now`: the list is built again then.
+    public static func nextWake(_ hosts: [SidebarHostProjects], now: Int) -> Int? {
+        hosts.flatMap { host in host.threads.values.flatMap(\.threads) + host.pinned.map(\.thread) }
+            .compactMap(\.snoozedUntil).filter { $0 > now }.min()
+    }
+
+    /// How many chats the list shows before Show more, when the computer has
+    /// sent every chat at once (a computer that pages its own list bounds it
+    /// with `ProjectThreadsState.nextCursor` instead). Each expanded Project
+    /// starts at one page and All chats at one page; Show more adds a page.
+    /// The rows held back are still searched, filtered and pinned.
+    public struct ShownRows: Equatable, Sendable {
+        /// One page: as many rows as a computer's own page (`ProjectThreadsState.maxPage`).
+        public static let page = 30
+        private var projects: [String: Int] = [:]
+        public private(set) var chats = ShownRows.page
+        /// An open Settled shelf lists ten chats, then twenty-five more at a
+        /// time (T3's `THREAD_LIST_V2_SETTLED_INITIAL_COUNT` and `_PAGE_COUNT`).
+        public static let settledInitial = 10, settledPage = 25
+        private var settled: [String: Int] = [:]
+        public init() {}
+        public func settledLimit(_ scope: String) -> Int { settled[scope] ?? Self.settledInitial }
+        public mutating func showMoreSettled(_ scope: String) { settled[scope] = settledLimit(scope) + Self.settledPage }
+        /// A shelf that was closed starts from its first ten when it opens again.
+        public mutating func keep(settledExpanded: Set<String>) { settled = settled.filter { settledExpanded.contains($0.key) } }
+
+        /// Rows an expanded Project shows, by its expansion key.
+        public func limit(_ key: String) -> Int { projects[key] ?? Self.page }
+        public mutating func showMore(_ key: String) { projects[key] = limit(key) + Self.page }
+        public mutating func showMoreChats() { chats += Self.page }
+        /// A Project that was closed starts from its first page when it opens again.
+        public mutating func keep(expanded: Set<String>) { projects = projects.filter { expanded.contains($0.key) } }
+        /// All chats returns to its first page.
+        public mutating func resetChats() { chats = Self.page }
     }
 
     /// The lines above the merged list: what needs attention on each computer
@@ -1838,27 +2070,45 @@ public enum SidebarProjection {
     }
 
     /// All chats across computers: the threads of every included Project
-    /// merged newest first. Each Project's unread pages can only hold threads
-    /// older than its last loaded one, so a row shows only once no unread page
-    /// could sort above it; Show more reads the page that blocks the next rows.
-    /// A Project still waiting for its first rows holds nothing back.
+    /// merged newest first, the union of each computer's own list. Each
+    /// Project's unread pages can only hold threads older than its last
+    /// loaded one, so a computer shows a row only once none of its own unread
+    /// pages could sort above it; another computer's unread pages never hide
+    /// it. Show more reads the page that blocks the next rows. A Project
+    /// still waiting for its first rows holds nothing back. `shownChats`, the
+    /// rows on screen when Show more was tapped, keep their places at the top
+    /// so newly read rows join below them, even rows newer than some of them.
     public static func chatRows(hosts: [SidebarHostProjects],
                                 selectedHost: String? = nil, selectedConversation: String?, search: String = "",
-                                filter: SidebarSessionFilter = .all, needsInput: Set<String> = [], order: SidebarOrder = SidebarOrder()) -> [SidebarRow] {
+                                filter: SidebarSessionFilter = .all, needsInput: Set<String> = [], order: SidebarOrder = SidebarOrder(),
+                                shownChats: ShownChats? = nil, shownRows: ShownRows? = nil,
+                                settledExpanded: Set<String> = [], now: Int = SidebarProjection.now()) -> [SidebarRow] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         var rows = leadingRows(hosts: hosts, filter: filter, query: query)
+        var settled: [(host: SidebarHostProjects, project: ProjectSummary, thread: ProjectThreadSummary)] = []
+        var snoozed: [(host: SidebarHostProjects, project: ProjectSummary, thread: ProjectThreadSummary)] = []
+        var unread = 0, settledLoading = false, settledFailed = false
         var ready: [(host: SidebarHostProjects, project: ProjectSummary, thread: ProjectThreadSummary)] = []
         var notices: [SidebarRow] = []
         var waiting = false, loadingMore = false
         var blockingHost: String?, blockingAt: Int?
-        // One cutoff for every computer: a row shows only once no unread page
-        // on any computer could sort above it.
-        var cutoff = Int.min
         for host in hosts {
             let merge = chatMerge(host)
-            let pinnedReferences = Set(pinnedThreads(host).map(\.thread.reference))
-            if let frontier = merge.frontier { cutoff = max(cutoff, frontier) }
-            ready += merge.candidates.filter { !pinnedReferences.contains($0.thread.reference) }.map { (host, $0.project, $0.thread) }
+            let pinnedReferences = Set(pinnedThreads(host, now: now).map(\.thread.reference))
+            // Each computer is bounded by its own unread pages only.
+            let frontier = merge.frontier ?? Int.min
+            ready += merge.candidates.filter { !shelved($0.thread, now: now) && !pinnedReferences.contains($0.thread.reference) && $0.thread.updatedAt >= frontier }.map { (host, $0.project, $0.thread) }
+            if filter == .all {
+                let matching = merge.candidates.filter { query.isEmpty || matches($0.thread.title, query) || matches($0.project.name, query) }
+                snoozed += matching.filter { $0.thread.snoozed(at: now) }.map { (host, $0.project, $0.thread) }
+                settled += matching.filter { $0.thread.settled && !$0.thread.snoozed(at: now) }.map { (host, $0.project, $0.thread) }
+                if query.isEmpty {
+                    let included = Set(host.projects.filter(\.isIncluded).map(\.id))
+                    unread += host.olderSettled.unread.filter { included.contains($0.key) }.values.reduce(0, +)
+                    settledLoading = settledLoading || host.olderSettled.isLoading(nil)
+                    settledFailed = settledFailed || host.olderSettled.hasFailed(nil)
+                }
+            }
             for notice in merge.notices {
                 notices.append(.chatsNotice(hostID: host.hostID, projectID: notice.project.id,
                                             message: "\(notice.project.name): \(notice.message)", canRetry: notice.canRetry, isRetrying: notice.isRetrying))
@@ -1867,19 +2117,32 @@ public enum SidebarProjection {
             if merge.loadingMore { loadingMore = true }
             if let at = merge.blockingAt, blockingAt.map({ at > $0 }) ?? true { blockingHost = host.hostID; blockingAt = at }
         }
-        ready = ready.filter { $0.thread.updatedAt >= cutoff }
-        // Computers interleave by recency under the one shared cutoff above.
+        // Computers interleave by recency.
         let merged = ready.enumerated().sorted { lhs, rhs in
             let left = lhs.element.thread.updatedAt, right = rhs.element.thread.updatedAt
             return left != right ? left > right : lhs.offset < rhs.offset
         }.map(\.element)
         var shown = 0
-        for item in order.sorted(merged, in: .chats, id: { SidebarOrderID(host: $0.host.hostID, item: $0.thread.reference) }) {
+        let chatID = { (item: (host: SidebarHostProjects, project: ProjectSummary, thread: ProjectThreadSummary)) in
+            SidebarOrderID(host: item.host.hostID, item: item.thread.reference)
+        }
+        var ordered = workingFirst(order.sorted(merged, in: .chats, id: chatID), host: { $0.host.hostID }, needsInput: needsInput, thread: { $0.thread })
+        if let shownChats { ordered = shownChats.leading(ordered, id: chatID) }
+        // A long list shows its first rows and Show more; a search lists every match.
+        let limit = query.isEmpty ? shownRows?.chats : nil
+        var heldBack = false
+        for item in ordered {
             guard filter.includes(item.thread, needsInput: needsInput.contains(
                 SidebarSessionFilter.attentionKey(host: item.host.hostID, thread: item.thread.reference))) else { continue }
             if !query.isEmpty && !matches(item.thread.title, query) && !matches(item.project.name, query) { continue }
+            let selected = isSelected(item.thread, host: item.host.hostID, selectedHost: selectedHost, conversation: selectedConversation)
+            // The open chat stays listed, after the rows shown.
+            if let limit, shown >= limit, !selected {
+                heldBack = true
+                continue
+            }
             rows.append(.chat(hostID: item.host.hostID, projectID: item.project.id, projectName: item.project.name, thread: item.thread,
-                              isSelected: isSelected(item.thread, host: item.host.hostID, selectedHost: selectedHost, conversation: selectedConversation)))
+                              isSelected: selected))
             shown += 1
         }
         rows += notices
@@ -1888,10 +2151,55 @@ public enum SidebarProjection {
         if waiting, let first = hosts.first { rows.append(.chatsLoading(hostID: first.hostID)) }
         if let blockingHost {
             rows.append(.moreChats(hostID: blockingHost, isLoading: loadingMore))
-        } else if shown == 0 && notices.isEmpty && !waiting && filter == .all && query.isEmpty, let first = hosts.first {
+        } else if heldBack, let first = hosts.first {
+            rows.append(.moreChats(hostID: first.hostID, isLoading: false))
+        } else if shown == 0 && notices.isEmpty && !waiting && filter == .all && query.isEmpty && settled.isEmpty && snoozed.isEmpty && unread == 0,
+                  let first = hosts.first {
             rows.append(.chatsNotice(hostID: first.hostID, projectID: "", message: "No chats yet", canRetry: false))
         }
+        rows += snoozedShelf(snoozed, scope: chatsShelf, namesProject: true, expanded: settledExpanded, searching: !query.isEmpty,
+                             selectedHost: selectedHost, selectedConversation: selectedConversation)
+        rows += settledShelf(settled, scope: chatsShelf, namesProject: true, expanded: settledExpanded, searching: !query.isEmpty,
+                             shownRows: shownRows, selectedHost: selectedHost, selectedConversation: selectedConversation,
+                             unread: unread, isLoading: settledLoading, failed: settledFailed)
         return rows
+    }
+
+    /// The All chats rows on screen when Show more was tapped, in their order.
+    /// They stay first while the next page loads, so the list never moves
+    /// under the reader; new activity ends it (`holds`).
+    public struct ShownChats: Equatable, Sendable {
+        public private(set) var ids: [SidebarOrderID] = []
+        private var updatedAt: [SidebarOrderID: Int] = [:]
+        private var newest = Int.min
+
+        public init(rows: [SidebarRow]) {
+            for row in rows {
+                guard case .chat(let host, _, _, let thread, _) = row else { continue }
+                let id = SidebarOrderID(host: host, item: thread.reference)
+                guard updatedAt[id] == nil else { continue }
+                ids.append(id)
+                updatedAt[id] = thread.updatedAt
+                newest = max(newest, thread.updatedAt)
+            }
+        }
+
+        /// False once a thread has new activity: a kept row changed, or a row
+        /// is newer than every kept one. Older pages never end it.
+        public func holds(_ rows: [SidebarRow]) -> Bool {
+            rows.allSatisfy { row in
+                guard case .chat(let host, _, _, let thread, _) = row else { return true }
+                if let at = updatedAt[SidebarOrderID(host: host, item: thread.reference)] { return at == thread.updatedAt }
+                return thread.updatedAt <= newest
+            }
+        }
+
+        /// Kept rows first, in their kept order; the rest after them in the given order.
+        func leading<Value>(_ values: [Value], id: (Value) -> SidebarOrderID) -> [Value] {
+            let ranks = Dictionary(ids.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: min)
+            let kept = values.compactMap { value in ranks[id(value)].map { (rank: $0, value: value) } }
+            return kept.sorted { $0.rank < $1.rank }.map(\.value) + values.filter { ranks[id($0)] == nil }
+        }
     }
 
     /// The Project whose next page Show more reads in All chats: the one whose

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# The differential harness: replays tests/oracle against Cupola's TypeScript host.
+# Options: oracle-replay --help. Runs with bun (the oracle driver in tests/oracle/tools needs it).
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+command -v bun >/dev/null 2>&1 || { echo "oracle-replay: bun is required (Boat boxes have it)" >&2; exit 2; }
+# The driver pairs and seals with clients/chrome/link; its dependency is installed on first use.
+"$here/bin/link-deps"
+exec bun "$here/src/cli.ts" "$@"

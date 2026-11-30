@@ -1,0 +1,618 @@
+#!/usr/bin/env python3
+"""Hygiene gate for the port of the Rust host into clients/t3/cupola (plans/desktop-client).
+
+  scripts/check-port-hygiene [BASE]            check the working tree against BASE (default origin/main,
+                                               or PORT_HYGIENE_BASE)
+  scripts/check-port-hygiene --floor DIR       only the counts against the committed baseline, with the tests
+                                               that ran in the Vitest JSON reports in DIR
+  scripts/check-port-hygiene --raise-baseline --test-reports DIR
+                                               record today's counts in tests/oracle/test-count-baseline.json
+                                               (only ever upward)
+  scripts/check-port-hygiene --self-test       prove every rule fires, in a scratch repository
+
+No model reviews a port unit: tests gate the land. These are the shortcuts that make a failing or
+missing test look like a pass, refused mechanically. In clients/t3/cupola/** (tracked and new files):
+
+  marker        TODO or FIXME
+  unimplemented a throw (or Effect.die/fail, Promise.reject) that says "unimplemented" or "not implemented"
+  as-any        `as any`
+  ts-ignore     @ts-ignore, @ts-nocheck
+  empty-catch   `catch {}` (comments do not fill it), `.catch(() => {})`, `.catch(() => undefined)`
+  skipped-test  .skip, .only, .todo, .skipIf, .runIf, .fails on it/test/describe; xit, xdescribe, xtest
+  workaround    a comment of more than 3 lines that justifies a workaround (workaround, hack, temporary,
+                for now, stopgap, kludge, monkey-patch, band-aid, bypass): fix the cause or make the comment
+                one line that names it
+
+And across the port:
+
+  test-count    a count is below the committed baseline (tests/oracle/test-count-baseline.json), or a baseline
+                key was lowered or removed (a removed key counts as lowered; a key BASE lacks starts at 0).
+                `cupolaTestsRun`: tests that ran (passed or failed) in the Vitest JSON reports of our suites,
+                DIR/cupola-*.json, which clients/t3/check.sh writes in .check/reports; a skipped, todo or
+                never-loaded test does not count. Only `--floor` judges it (a test count needs a run: the land's
+                check on the Mac has no reports; check.sh's `floor` step has). `cupolaTests`: it()/test()
+                declarations in clients/t3/cupola test files, and `oracleScenarios`: scenario files in
+                tests/oracle, both also never below BASE's own count, unless a unit in tests/oracle/removal-units.txt
+                (read at BASE) removes a feature with its tests
+  oracle-change the branch changes tests/oracle/** and its unit is not in tests/oracle/lead-units.txt (read at
+                BASE, so a branch cannot add itself). The recordings are what the port is judged against;
+                only the lead's oracle units change them. test-count-baseline.json is open to every unit.
+
+The unit is PORT_HYGIENE_UNIT, else the branch name after `agent/`. On a detached checkout (orch lands units in
+one, a commit per unit) each commit in BASE..HEAD that changes tests/oracle is judged by its unit, the
+`<UNIT>:` prefix of its subject. Exit: 0 clean, 1 findings, 2 usage.
+"""
+import fnmatch
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+CUPOLA = "clients/t3/cupola"
+ORACLE = "tests/oracle"
+BASELINE = f"{ORACLE}/test-count-baseline.json"
+LEAD_UNITS = f"{ORACLE}/lead-units.txt"
+REMOVAL_UNITS = f"{ORACLE}/removal-units.txt"
+TEST_FILE = re.compile(r"\.(test|spec)\.[cm]?[jt]sx?$")
+TEST_DECLARATION = re.compile(r"(?<![\w.])(?:it|test)(?:\.\w+)*\s*\(")
+UNIT_SUBJECT = re.compile(r"^([A-Z0-9][A-Z0-9_-]*):")
+KEYS = ("cupolaTests", "cupolaTestsRun", "oracleScenarios")
+CODE = {".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"}
+HASH_COMMENTS = {".py", ".sh", ".bash", ""}
+SKIP_DIRS = {"node_modules", ".check", "dist", ".turbo"}
+
+MARKER = re.compile(r"\b(TODO|FIXME)\b")
+AS_ANY = re.compile(r"\bas\s+any\b")
+TS_IGNORE = re.compile(r"@ts-(ignore|nocheck)\b")
+THROWING = re.compile(r"\b(throw\b|(?:Effect\.)?(?:die|fail|dieMessage)\s*\(|reject\s*\()")
+UNIMPLEMENTED = re.compile(r"unimplemented|not[\s_-]?implemented", re.IGNORECASE)
+EMPTY_CATCH = re.compile(r"\bcatch\s*(\([^)]*\))?\s*\{\s*\}")
+EMPTY_PROMISE_CATCH = re.compile(
+    r"\.catch\s*\(\s*(?:async\s*)?(?:\([^)]*\)|\w+)\s*=>\s*(?:\{\s*\}|undefined|void 0|null)\s*\)")
+SKIPPED = re.compile(
+    r"(?<![\w.])(?:it|test|describe|suite|bench)(?:\.\w+)*\.(skip|only|todo|skipIf|runIf|fails)\b"
+    r"|(?<![\w.])x(?:it|test|describe)\s*\(")
+WORKAROUND = re.compile(
+    r"\b(workarounds?|work[- ]arounds?|hack(?:s|y|ed)?|kludges?|stopgaps?|temporar(?:y|ily)|for now|"
+    r"monkey[- ]?patch(?:es|ed|ing)?|band[- ]?aids?|bypass(?:es|ed|ing)?)\b", re.IGNORECASE)
+MAX_COMMENT_LINES = 3
+
+
+def blank(text, start, end):
+    """The text with [start, end) replaced by spaces, newlines kept, so offsets and line numbers hold."""
+    return text[:start] + re.sub(r"[^\n]", " ", text[start:end]) + text[end:]
+
+
+def split_source(text):
+    """(code, comments): `code` has comments and the contents of strings blanked; `comments` is a list of
+    (first line, text) for every comment. A small scanner for JavaScript and TypeScript, not a parser: a
+    regular expression literal that holds `//` or a quote is read wrongly, which costs a finding at worst."""
+    code, comments, at, size = text, [], 0, len(text)
+    while at < size:
+        char, pair = text[at], text[at:at + 2]
+        if pair == "//":
+            end = text.find("\n", at)
+            end = size if end < 0 else end
+        elif pair == "/*":
+            end = text.find("*/", at + 2)
+            end = size if end < 0 else end + 2
+        elif char in "'\"`":
+            end = at + 1
+            while end < size and text[end] != char:
+                if text[end] == "\\":
+                    end += 1
+                elif char != "`" and text[end] == "\n":
+                    break
+                end += 1
+            code = blank(code, at + 1, min(end, size))
+            at = end + 1
+            continue
+        else:
+            at += 1
+            continue
+        comments.append((text.count("\n", 0, at) + 1, text[at:end]))
+        code = blank(code, at, end)
+        at = end
+    return code, comments
+
+
+def comment_blocks(text, suffix):
+    """(first line, number of lines, text) of each run of comment lines: consecutive `//` (or `#`) lines,
+    and each `/* */` block."""
+    blocks = []
+    if suffix in CODE:
+        _, comments = split_source(text)
+        run = None
+        for line, body in comments:
+            if body.startswith("/*"):
+                blocks.append((line, body.count("\n") + 1, body))
+                run = None
+            elif run is not None and line == run[0] + run[1]:
+                run[1] += 1
+                run[2] += "\n" + body
+            else:
+                run = [line, 1, body]
+                blocks.append(run)
+        return [(first, count, body) for first, count, body in blocks]
+    run = None
+    for number, line in enumerate(text.split("\n"), 1):
+        if line.lstrip().startswith("#") and not line.startswith("#!"):
+            if run is not None and number == run[0] + run[1]:
+                run[1] += 1
+                run[2] += "\n" + line
+            else:
+                run = [number, 1, line]
+                blocks.append(run)
+    return [(first, count, body) for first, count, body in blocks]
+
+
+def line_of(text, offset):
+    return text.count("\n", 0, offset) + 1
+
+
+def scan_file(path, text):
+    """Findings in one file under clients/t3/cupola: (path, line, rule, message)."""
+    suffix = Path(path).suffix
+    if suffix not in CODE and suffix not in HASH_COMMENTS:
+        return []
+    found = []
+
+    def add(offset_or_line, rule, message, by_line=False):
+        found.append((path, offset_or_line if by_line else line_of(text, offset_or_line), rule, message))
+
+    for match in MARKER.finditer(text):
+        add(match.start(), "marker", f"{match.group(1)}: finish it in this unit, or name the follow-up in the report")
+    for first, count, body in comment_blocks(text, suffix):
+        word = WORKAROUND.search(body)
+        if count > MAX_COMMENT_LINES and word:
+            add(first, "workaround", f"a {count}-line comment justifies a workaround (\"{word.group(0)}\"): fix the "
+                                     "cause, or say it in one line", by_line=True)
+    if suffix not in CODE:
+        return found
+    code, _ = split_source(text)
+    for match in AS_ANY.finditer(code):
+        add(match.start(), "as-any", "`as any`: give the value its type, or narrow it")
+    for match in TS_IGNORE.finditer(text):
+        add(match.start(), "ts-ignore", f"@ts-{match.group(1)}: fix the type error")
+    for match in THROWING.finditer(code):
+        # The statement, strings included: from the throw to its semicolon, a few lines at most.
+        end = code.find(";", match.start())
+        statement = text[match.start():min(len(text), match.start() + 400) if end < 0 else min(end, match.start() + 400)]
+        if UNIMPLEMENTED.search(statement):
+            add(match.start(), "unimplemented", "a not-implemented throw: implement it, or leave the route unported")
+    for pattern in (EMPTY_CATCH, EMPTY_PROMISE_CATCH):
+        for match in pattern.finditer(code):
+            add(match.start(), "empty-catch", "an empty catch: handle the failure or let it fail")
+    for match in SKIPPED.finditer(code):
+        add(match.start(), "skipped-test", f"`{match.group(0).rstrip('(').strip()}`: every test runs; never skip or "
+                                           "narrow a test to get green")
+    return sorted(set(found), key=lambda item: (item[1], item[2]))
+
+
+def count_test_declarations(text):
+    code, _ = split_source(text)
+    return len(TEST_DECLARATION.findall(code))
+
+
+def count_executed_tests(reports):
+    """Tests that ran (passed or failed) in the Vitest JSON reports of our suites: reports/cupola-*.json."""
+    reports = Path(reports)
+    if not reports.is_dir():
+        raise SystemExit(f"check-port-hygiene: --test-reports {reports} is not a directory (clients/t3/check.sh "
+                         "writes .check/reports)")
+    files = sorted(reports.glob("cupola-*.json"))
+    if not files:
+        raise SystemExit(f"check-port-hygiene: no cupola-*.json Vitest report in {reports}: run clients/t3/check.sh "
+                         "--only cupola first")
+    executed = 0
+    for path in files:
+        try:
+            report = json.loads(path.read_text())
+            executed += sum(1 for file in report.get("testResults") or [] for test in file.get("assertionResults") or []
+                            if test.get("status") in ("passed", "failed"))
+        except (ValueError, AttributeError, TypeError) as error:
+            raise SystemExit(f"check-port-hygiene: {path} is not a Vitest JSON report: {error}")
+    return executed
+
+
+class Repo:
+    def __init__(self, root):
+        self.root = Path(root)
+
+    def git(self, *args, check=True):
+        ran = subprocess.run(["git", *args], cwd=self.root, capture_output=True, text=True)
+        if check and ran.returncode:
+            raise SystemExit(f"check-port-hygiene: git {' '.join(args)} failed: {ran.stderr.strip()}")
+        return ran
+
+    def files(self, prefix):
+        """Tracked and new (not ignored) files under prefix that exist, repo-relative."""
+        listed = self.git("ls-files", "-co", "--exclude-standard", "--", prefix).stdout.split("\n")
+        return sorted(path for path in listed
+                      if path and (self.root / path).is_file() and not SKIP_DIRS & set(Path(path).parts))
+
+    def read(self, path):
+        return (self.root / path).read_text(encoding="utf-8", errors="replace")
+
+    def has(self, ref):
+        return self.git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}", check=False).returncode == 0
+
+    def show(self, ref, path):
+        ran = self.git("show", f"{ref}:{path}", check=False)
+        return ran.stdout if ran.returncode == 0 else None
+
+    def files_at(self, ref, prefix):
+        return [path for path in self.git("ls-tree", "-r", "--name-only", ref, "--", prefix).stdout.split("\n") if path]
+
+    def unit(self):
+        """PORT_HYGIENE_UNIT, else the branch after `agent/`; None on a detached HEAD (judged per commit)."""
+        given = os.environ.get("PORT_HYGIENE_UNIT", "").strip()
+        if given:
+            return given
+        branch = self.git("symbolic-ref", "--quiet", "--short", "HEAD", check=False).stdout.strip()
+        if not branch:
+            return None
+        return branch[len("agent/"):] if branch.startswith("agent/") else ""
+
+
+def is_scenario(path):
+    parts = Path(path).parts
+    return (len(parts) == 4 and path.startswith(ORACLE + "/") and path.endswith(".jsonl")
+            and not path.endswith(".shapes.jsonl") and parts[2] not in ("tools", "crypto", "known-differences"))
+
+
+def counts_now(repo, reports=None):
+    """Today's counts; cupolaTestsRun only with reports (a test count needs a run)."""
+    now = {"cupolaTests": sum(count_test_declarations(repo.read(path))
+                              for path in repo.files(CUPOLA) if TEST_FILE.search(path)),
+           "oracleScenarios": sum(1 for path in repo.files(ORACLE) if is_scenario(path))}
+    if reports is not None:
+        now["cupolaTestsRun"] = count_executed_tests(reports)
+    return now
+
+
+def counts_at(repo, ref):
+    return {"cupolaTests": sum(count_test_declarations(repo.show(ref, path) or "")
+                               for path in repo.files_at(ref, CUPOLA) if TEST_FILE.search(path)),
+            "oracleScenarios": sum(1 for path in repo.files_at(ref, ORACLE) if is_scenario(path))}
+
+
+def read_baseline(text, where):
+    """The floors; a key the file lacks is 0 (a new key starts there, a removed key reads as lowered)."""
+    try:
+        data = json.loads(text)
+        return {key: int(data.get(key, 0)) for key in KEYS}
+    except (ValueError, AttributeError, TypeError) as error:
+        raise SystemExit(f"check-port-hygiene: {where} is not a baseline ({', '.join(KEYS)}): {error}")
+
+
+def check_counts(repo, base, reports=None):
+    found = []
+    now = counts_now(repo, reports)
+    path = repo.root / BASELINE
+    if not path.is_file():
+        return [(BASELINE, 1, "test-count", "the baseline is missing: scripts/check-port-hygiene --raise-baseline")]
+    committed = read_baseline(path.read_text(), BASELINE)
+    names = {"cupolaTests": "test declarations in clients/t3/cupola", "cupolaTestsRun": "tests ran in "
+             "clients/t3/cupola's suites", "oracleScenarios": "scenario files in tests/oracle"}
+    for key, what in names.items():
+        if key in now and now[key] < committed[key]:
+            found.append((BASELINE, 1, "test-count", f"{now[key]} {what}, below the baseline of {committed[key]}: "
+                                                     "restore the removed tests (the baseline is never lowered)"))
+    if base is not None:
+        before = repo.show(base, BASELINE)
+        if before is not None:
+            for key, value in read_baseline(before, f"{base}:{BASELINE}").items():
+                if committed[key] < value:
+                    found.append((BASELINE, 1, "test-count", f"{key} was lowered from {value} to {committed[key]}: the "
+                                                             "baseline only goes up; a new count is a new key"))
+        removal = removal_unit(repo, base)
+        for key, value in counts_at(repo, base).items():
+            if now[key] < value:
+                if removal:
+                    print(f"check-port-hygiene: {now[key]} {names[key]}, {base} has {value}: allowed, {removal} is in "
+                          f"{REMOVAL_UNITS} (it removes a feature with its tests)", file=sys.stderr)
+                    continue
+                found.append((BASELINE, 1, "test-count", f"{now[key]} {names[key]}, but {base} has {value}: this branch "
+                                                         f"removes tests (a unit that removes a feature with its tests "
+                                                         f"must be in {REMOVAL_UNITS}; only the lead adds it)"))
+    return found
+
+
+def removal_unit(repo, base):
+    """The unit allowed to remove tests here: listed in REMOVAL_UNITS at BASE (so a branch cannot add itself).
+
+    The branch's unit, or on a detached checkout the first commit in BASE..HEAD whose `<UNIT>:` subject is
+    listed. None when no listed unit is involved."""
+    listed = repo.show(base, REMOVAL_UNITS) or ""
+    patterns = [line.split("#")[0].strip() for line in listed.split("\n")]
+    patterns = [pattern for pattern in patterns if pattern]
+    if not patterns:
+        return None
+    unit = repo.unit()
+    candidates = [unit] if unit is not None else [
+        named.group(1) for commit in repo.git("rev-list", "--no-merges", f"{base}..HEAD").stdout.split()
+        if (named := UNIT_SUBJECT.match(repo.git("show", "-s", "--format=%s", commit).stdout.strip()))]
+    for candidate in candidates:
+        if candidate and any(fnmatch.fnmatchcase(candidate, pattern) for pattern in patterns):
+            return candidate
+    return None
+
+
+def check_oracle_changes(repo, base):
+    if base is None:
+        return []
+    changed = set(repo.git("diff", "--name-only", base, "--", ORACLE).stdout.split("\n"))
+    changed |= set(repo.git("ls-files", "-o", "--exclude-standard", "--", ORACLE).stdout.split("\n"))
+    changed = sorted(path for path in changed if path and path != BASELINE)
+    if not changed:
+        return []
+    allowed = repo.show(base, LEAD_UNITS)
+    if allowed is None:
+        allowed = repo.read(LEAD_UNITS) if (repo.root / LEAD_UNITS).is_file() else ""
+    patterns = [line.split("#")[0].strip() for line in allowed.split("\n")]
+    patterns = [pattern for pattern in patterns if pattern]
+
+    def refused(path, unit, who):
+        if unit and any(fnmatch.fnmatchcase(unit, pattern) for pattern in patterns):
+            return []
+        return [(path, 1, "oracle-change", f"{who} is not in {LEAD_UNITS} at {base}: only the lead's oracle units "
+                                           "change tests/oracle. Leave the recording as it is and ask the lead")]
+
+    unit = repo.unit()
+    if unit is not None:
+        who = f"unit {unit}" if unit else "this branch (not agent/<UNIT>; set PORT_HYGIENE_UNIT)"
+        return [finding for path in changed for finding in refused(path, unit, who)]
+    # Detached (orch's land checkout): each commit by the unit its subject names; uncommitted changes have none.
+    found, committed = [], set()
+    for commit in repo.git("rev-list", "--reverse", "--no-merges", f"{base}..HEAD").stdout.split():
+        paths = [path for path in repo.git("diff-tree", "--root", "--no-commit-id", "--name-only", "-r", commit, "--",
+                                           ORACLE).stdout.split("\n") if path and path != BASELINE]
+        if not paths:
+            continue
+        subject = repo.git("show", "-s", "--format=%s", commit).stdout.strip()
+        named = UNIT_SUBJECT.match(subject)
+        who = (f"unit {named.group(1)} (commit {commit[:9]})" if named else
+               f"commit {commit[:9]} (its subject names no <UNIT>: prefix; set PORT_HYGIENE_UNIT)")
+        for path in paths:
+            committed.add(path)
+            found.extend(refused(path, named.group(1) if named else "", who))
+    for path in changed:
+        if path not in committed:
+            found.extend(refused(path, "", "an uncommitted change on a detached HEAD (set PORT_HYGIENE_UNIT)"))
+    return sorted(set(found))
+
+
+def check(root, base, reports=None):
+    repo = Repo(root)
+    if base is not None and not repo.has(base):
+        print(f"check-port-hygiene: {base} is not a commit here; the comparisons with it are skipped", file=sys.stderr)
+        base = None
+    found = []
+    for path in repo.files(CUPOLA):
+        found.extend(scan_file(path, repo.read(path)))
+    found.extend(check_counts(repo, base, reports))
+    found.extend(check_oracle_changes(repo, base))
+    return found, counts_now(repo, reports)
+
+
+def raise_baseline(root, reports, say=print):
+    repo = Repo(root)
+    now = counts_now(repo, reports)
+    path = repo.root / BASELINE
+    before = read_baseline(path.read_text(), BASELINE) if path.is_file() else {key: 0 for key in KEYS}
+    below = [f"{key} is {now[key]}, baseline {before[key]}" for key in now if now[key] < before[key]]
+    if below:
+        raise SystemExit("check-port-hygiene: the baseline is never lowered: " + "; ".join(below))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "//": "Floor for scripts/check-port-hygiene. Written by `scripts/check-port-hygiene --raise-baseline "
+              "--test-reports DIR`; "
+              "it only goes up. cupolaTests: it()/test() declarations in clients/t3/cupola test files. "
+              "cupolaTestsRun: tests that ran (passed or failed) in the Vitest JSON reports of "
+              "clients/t3/cupola's suites (clients/t3/check.sh, step floor). "
+              "oracleScenarios: scenario files in tests/oracle (not *.shapes.jsonl).",
+        **now,
+    }, indent=2) + "\n")
+    say(f"{BASELINE}: " + ", ".join(f"{key} {before[key]} -> {now[key]}" for key in now))
+
+
+def self_test():
+    """Every rule fires on a planted case and stays quiet on clean code, in a scratch repository."""
+    failures = []
+
+    def expect(name, condition):
+        if not condition:
+            failures.append(name)
+
+    def rules(path, text):
+        return [rule for _, _, rule, _ in scan_file(path, text)]
+
+    ts = f"{CUPOLA}/pairing/src/claim.ts"
+    expect("clean code", rules(ts, 'export const claim = (code: string): string => code.trim();\n') == [])
+    expect("marker", rules(ts, "// TODO: sign the claim\n") == ["marker"])
+    expect("marker FIXME", rules(ts, "/* FIXME later */\n") == ["marker"])
+    expect("marker in a script", rules(f"{CUPOLA}/pairing/bin/run", "#!/bin/sh\n# TODO\n") == ["marker"])
+    expect("unimplemented", rules(ts, 'export function f(): never {\n  throw new Error(\n    "Not implemented",\n  );\n}\n')
+           == ["unimplemented"])
+    expect("unimplemented die", rules(ts, 'const x = Effect.die("unimplemented: relay");\n') == ["unimplemented"])
+    expect("an honest error", rules(ts, 'throw new Error("Unknown pairing code");\n') == [])
+    expect("as any", rules(ts, "const x = (value as any).field;\n") == ["as-any"])
+    expect("as any in text only", rules(ts, 'const hint = "cast it as any type";\n// as any\n') == [])
+    expect("ts-ignore", rules(ts, "// @ts-ignore\nconst x: number = y;\n") == ["ts-ignore"])
+    expect("empty catch", rules(ts, "try { run(); } catch {}\n") == ["empty-catch"])
+    expect("empty catch with a comment", rules(ts, "try { run(); } catch (error) {\n  // ignored\n}\n") == ["empty-catch"])
+    expect("empty promise catch", rules(ts, "await close().catch(() => undefined);\nrun().catch((e) => {});\n")
+           == ["empty-catch", "empty-catch"])
+    expect("a catch that handles", rules(ts, "try { run(); } catch (error) { report(error); }\n") == [])
+    test = f"{CUPOLA}/pairing/test/claim.test.ts"
+    expect("skip", rules(test, 'it.skip("claims", () => {});\n') == ["skipped-test"])
+    expect("only", rules(test, 'describe.only("claims", () => {});\n') == ["skipped-test"])
+    expect("todo", rules(test, 'it.todo("claims");\n') == ["skipped-test"])
+    expect("effect skip", rules(test, 'it.effect.skip("claims", () => Effect.void);\n') == ["skipped-test"])
+    expect("xit", rules(test, 'xit("claims", () => {});\n') == ["skipped-test"])
+    expect("a test that runs", rules(test, 'it("skips nothing", () => { expect(list.only).toBe(1); });\n') == [])
+    long_excuse = "// The host sends the frame twice.\n// This is a workaround:\n// we drop the second one\n// until it is fixed.\nrun();\n"
+    expect("workaround comment", rules(ts, long_excuse) == ["workaround"])
+    expect("workaround block comment", rules(ts, "/**\n * Temporary.\n * a\n * b\n */\nrun();\n") == ["workaround"])
+    expect("a long comment that explains", rules(ts, "// a\n// b\n// c\n// d\nrun();\n") == [])
+    expect("a short workaround note", rules(ts, "// Workaround for the doubled frame.\nrun();\n") == [])
+
+    with tempfile.TemporaryDirectory(prefix="port-hygiene-") as scratch, \
+            tempfile.TemporaryDirectory(prefix="port-hygiene-reports-") as reports:
+        repo = Repo(scratch)
+
+        def ran(*suites):
+            """Vitest JSON reports, one cupola-<n>.json per suite: a list of test statuses each."""
+            for old in Path(reports).glob("*.json"):
+                old.unlink()
+            for index, statuses in enumerate(suites):
+                Path(reports, f"cupola-{index}.json").write_text(json.dumps({"testResults": [
+                    {"name": "/x/claim.test.ts", "assertionResults": [{"status": status} for status in statuses]}]}))
+            # An upstream suite's tests are not ours and never count.
+            Path(reports, "server.json").write_text(json.dumps({"testResults": [
+                {"name": "/x/a.test.ts", "assertionResults": [{"status": "passed"}] * 50}]}))
+
+        ran(["passed", "failed", "skipped", "todo", "pending"])
+        expect("count executed tests", count_executed_tests(reports) == 2)
+
+        def write(path, text):
+            target = repo.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text)
+
+        def commit(message):
+            repo.git("add", "-A")
+            repo.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", message)
+
+        def found_rules(base="main", counted=True):
+            return sorted({rule for _, _, rule, _ in check(scratch, base, reports if counted else None)[0]})
+
+        repo.git("init", "-q", "-b", "main")
+        write(test, 'it("a", f);\nit("b", f);\n')
+        write(f"{ORACLE}/pairing/offer.jsonl", "{}\n")
+        write(f"{ORACLE}/pairing/browser.shapes.jsonl", "{}\n")
+        write(LEAD_UNITS, "W0-ORACLE-*  # the recorder\n")
+        # BASE predates cupolaTestsRun, as main did: a key BASE lacks starts at 0.
+        write(BASELINE, json.dumps({"cupolaTests": 2, "oracleScenarios": 1}))
+        commit("base")
+        ran(["passed"], ["passed"])
+        expect("clean repository", check(scratch, "main", reports)
+               == ([], {"cupolaTests": 2, "oracleScenarios": 1, "cupolaTestsRun": 2}))
+        expect("count declarations", count_test_declarations(
+            'it("a", f);\ntest.each([1])("b", f);\nit.effect("c", g);\n// it("d")\nsubmit("x");\n') == 3)
+
+        repo.git("checkout", "-q", "-b", "agent/W3-PAIRING")
+        write(BASELINE, json.dumps({"cupolaTests": 2, "cupolaTestsRun": 2, "oracleScenarios": 1}))
+        expect("a new key over a base without it", found_rules() == [])
+        ran(["passed", "skipped"])
+        expect("fewer tests ran than the baseline", found_rules() == ["test-count"])
+        expect("without reports the run floor is not judged", found_rules(counted=False) == [])
+        write(test, 'it("a", f);\nit("b", f);\nit("c", f);\nit("d", f);\n')
+        ran(["passed", "failed"])
+        expect("declared tests that did not run do not count", found_rules() == [])
+        ran(["passed", "passed", "failed"])
+        raise_baseline(scratch, reports, say=lambda _: None)
+        raised = read_baseline((repo.root / BASELINE).read_text(), BASELINE)
+        expect("raised", (raised["cupolaTestsRun"], raised["cupolaTests"]) == (3, 4))
+        expect("the baseline is open to every unit", found_rules() == [])
+        write(BASELINE, json.dumps({"cupolaTests": 1, "cupolaTestsRun": 3, "oracleScenarios": 1}))
+        expect("a lowered key", found_rules(counted=False) == ["test-count"])
+        write(BASELINE, json.dumps({"cupolaTestsRun": 3, "oracleScenarios": 1}))
+        expect("a removed key is lowered", found_rules(counted=False) == ["test-count"])
+        write(BASELINE, json.dumps({"cupolaTests": 4, "cupolaTestsRun": 3, "oracleScenarios": 1}))
+        write(test, 'it("a", f);\n')
+        expect("a removed declaration, without a run", found_rules(counted=False) == ["test-count"])
+        write(test, 'it("a", f);\nit("b", f);\nit("c", f);\nit("d", f);\n')
+        expect("restored", found_rules() == [])
+
+        write(f"{ORACLE}/pairing/offer.jsonl", '{"edited":true}\n')
+        expect("a port unit edits a recording", found_rules() == ["oracle-change"])
+        write(LEAD_UNITS, "W0-ORACLE-*\nW3-PAIRING\n")
+        expect("a unit cannot add itself to the list", found_rules() == ["oracle-change"])
+        repo.git("checkout", "-q", "--", ORACLE + "/pairing", LEAD_UNITS)
+        write(f"{ORACLE}/known-differences/pairing/offer.diff", "Reason: x\n@@\n")
+        expect("a port unit adds a known difference", found_rules() == ["oracle-change"])
+        os.environ["PORT_HYGIENE_UNIT"] = "W0-ORACLE-REC"
+        expect("a lead unit may", found_rules() == [])
+        del os.environ["PORT_HYGIENE_UNIT"]
+        (repo.root / ORACLE / "known-differences/pairing/offer.diff").unlink()
+        (repo.root / ORACLE / "pairing/offer.jsonl").unlink()
+        expect("a deleted scenario", found_rules() == ["oracle-change", "test-count"])
+        repo.git("checkout", "-q", "--", ORACLE + "/pairing")
+
+        # orch lands on a detached checkout, a commit per unit whose subject starts `<UNIT>:`.
+        commit("W3-PAIRING: the pairing port")
+        write(f"{ORACLE}/known-differences/pairing/offer.diff", "Reason: x\n@@\n")
+        commit("W0-ORACLE-REC: a known difference")
+        repo.git("checkout", "-q", "--detach")
+        expect("detached: a lead unit's commit", found_rules() == [])
+        write(f"{ORACLE}/pairing/offer.jsonl", '{"edited":true}\n')
+        commit("W3-PAIRING: edits a recording")
+        expect("detached: a port unit's commit", found_rules() == ["oracle-change"])
+        os.environ["PORT_HYGIENE_UNIT"] = "W0-ORACLE-REC"
+        expect("detached: PORT_HYGIENE_UNIT names the unit", found_rules() == [])
+        del os.environ["PORT_HYGIENE_UNIT"]
+        repo.git("reset", "-q", "--hard", "HEAD~1")
+        write(f"{ORACLE}/pairing/offer.jsonl", '{"edited":true}\n')
+        commit("edits a recording")
+        expect("detached: a commit that names no unit", found_rules() == ["oracle-change"])
+        repo.git("reset", "-q", "--hard", "HEAD~1")
+        write(f"{ORACLE}/pairing/offer.jsonl", '{"edited":true}\n')
+        expect("detached: an uncommitted change", found_rules() == ["oracle-change"])
+    if failures:
+        print("check-port-hygiene --self-test FAILED: " + "; ".join(failures), file=sys.stderr)
+        return 1
+    print("check-port-hygiene --self-test: every rule fires and clean code passes")
+    return 0
+
+
+def main(argv):
+    if "-h" in argv or "--help" in argv:
+        print(__doc__)
+        return 0
+    if argv == ["--self-test"]:
+        return self_test()
+    root = Path(__file__).resolve().parent.parent
+    usage = ("usage: scripts/check-port-hygiene [BASE] | --floor DIR | --raise-baseline --test-reports DIR | "
+             "--self-test")
+    if len(argv) == 2 and argv[0] == "--floor":
+        found = check_counts(Repo(root), None, argv[1])
+        for path, line, rule, message in found:
+            print(f"{path}:{line}: [{rule}] {message}", file=sys.stderr)
+        now = counts_now(Repo(root), argv[1])
+        summary = (f"{now['cupolaTestsRun']} tests ran in {CUPOLA}'s suites, {now['cupolaTests']} declared, "
+                   f"{now['oracleScenarios']} oracle scenarios")
+        if found:
+            print(f"check-port-hygiene --floor: {len(found)} finding(s) ({summary})", file=sys.stderr)
+            return 1
+        print(f"check-port-hygiene --floor: at or above {BASELINE} ({summary})")
+        return 0
+    args = list(argv)
+    if len(args) == 3 and args[0] == "--raise-baseline" and args[1] == "--test-reports":
+        raise_baseline(root, args[2])
+        return 0
+    if "--raise-baseline" in args:
+        print("check-port-hygiene: --raise-baseline counts the tests that ran: pass --test-reports DIR "
+              "(clients/t3/.check/reports after clients/t3/check.sh)", file=sys.stderr)
+        return 2
+    if len(args) > 1 or any(arg.startswith("-") for arg in args):
+        print(usage, file=sys.stderr)
+        return 2
+    base = args[0] if args else os.environ.get("PORT_HYGIENE_BASE", "origin/main")
+    found, counts = check(root, base)
+    for path, line, rule, message in found:
+        print(f"{path}:{line}: [{rule}] {message}", file=sys.stderr)
+    summary = (f"{counts['cupolaTests']} test declarations, {counts['oracleScenarios']} oracle scenarios; tests that "
+               "ran are counted by --floor")
+    if found:
+        print(f"check-port-hygiene: {len(found)} finding(s) ({summary})", file=sys.stderr)
+        return 1
+    print(f"check-port-hygiene: clean ({summary}; compared with {base})")
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

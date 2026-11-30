@@ -8,8 +8,8 @@
 launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture send-states --fixture voice-preview --fixture voice-hold-to-talk
 wait --id open-sidebar --timeout 30
 sidebar open
-wait --id pinned-thread:codex:read-fixture --timeout 20
-tap --id pinned-thread:codex:read-fixture
+wait --id pinned-thread:codex:fixture-parent-conversation --timeout 20
+tap --id pinned-thread:codex:fixture-parent-conversation
 wait --id message-draft --timeout 15
 tap --id voice-start
 wait --id voice-panel --timeout 5

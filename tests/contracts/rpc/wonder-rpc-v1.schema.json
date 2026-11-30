@@ -345,6 +345,11 @@
           "description": "`GET`, `POST`, `PUT`, `PATCH` or `DELETE`.",
           "type": "string"
         },
+        "openFamilies": {
+          "default": false,
+          "description": "The app reads a chat family it doesn't know: a T3-only agent's, by its\nown name (the HTTP API's `x-wonder-agent-families: open`). Send it only\nafter initialize advertises openAgentFamilies.",
+          "type": "boolean"
+        },
         "path": {
           "description": "An `/api/v1/` path and query, percent-encoded as on the wire.",
           "type": "string"
@@ -1021,6 +1026,11 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "openAgentFamilies": {
+          "default": false,
+          "description": "`http.request` accepts `openFamilies` (an app that reads a chat family\nit doesn't know).",
+          "type": "boolean"
         }
       },
       "required": [
@@ -1070,6 +1080,257 @@
         "actionNonce",
         "issuedAtMs",
         "signature"
+      ],
+      "type": "object"
+    },
+    "TerminalAckParams": {
+      "additionalProperties": false,
+      "properties": {
+        "offset": {
+          "description": "The end of the output applied so far (a `terminal.output`'s `offset`\nplus its decoded length). Lower than an earlier ack is ignored.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "terminalId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "terminalId",
+        "offset"
+      ],
+      "type": "object"
+    },
+    "TerminalAttachParams": {
+      "additionalProperties": false,
+      "description": "`terminal.attach`: a terminal opened with\n`POST /api/v1/conversations/{threadId}/terminals` (through `http.request`).",
+      "properties": {
+        "cols": {
+          "default": null,
+          "description": "This view's grid, 2-500 columns. Send both or neither.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "fromOffset": {
+          "default": null,
+          "description": "The output offset the client already holds (the end of the last\n`terminal.output` it applied). Omit it for a fresh view: the retained\noutput replays from its start.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "rows": {
+          "default": null,
+          "description": "This view's grid, 1-300 rows.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "terminalId": {
+          "description": "The terminal's `id` from the terminal list or open answer.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "terminalId"
+      ],
+      "type": "object"
+    },
+    "TerminalAttachResult": {
+      "properties": {
+        "cols": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "exitCode": {
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "exited": {
+          "type": "boolean"
+        },
+        "offset": {
+          "description": "The end of the output when the view attached; the replay is complete\nonce the client holds bytes up to here.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "replayFrom": {
+          "description": "Where the replay starts: `fromOffset`, or the oldest retained byte when\n`reset` is true. The first `terminal.output` for this attach has\nexactly this `offset`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reset": {
+          "description": "The truncation marker: `fromOffset` was older than the retained output\n(or not an offset this terminal produced). Clear the screen; the\nretained tail follows, starting at a line when one is near.",
+          "type": "boolean"
+        },
+        "rows": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "terminalId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "terminalId",
+        "replayFrom",
+        "offset",
+        "reset",
+        "cols",
+        "rows",
+        "exited"
+      ],
+      "type": "object"
+    },
+    "TerminalExit": {
+      "description": "`terminal.exit` notification params.",
+      "properties": {
+        "exitCode": {
+          "description": "`null` when the shell ended on a signal.",
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "terminalId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "terminalId"
+      ],
+      "type": "object"
+    },
+    "TerminalGrid": {
+      "description": "`terminal.grid` notification params.",
+      "properties": {
+        "cols": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rows": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "terminalId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "terminalId",
+        "cols",
+        "rows"
+      ],
+      "type": "object"
+    },
+    "TerminalInputParams": {
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "description": "The bytes to type, base64 (standard, padded); at most 64 KiB decoded.",
+          "type": "string"
+        },
+        "terminalId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "terminalId",
+        "data"
+      ],
+      "type": "object"
+    },
+    "TerminalOutput": {
+      "description": "`terminal.output` notification params.",
+      "properties": {
+        "data": {
+          "description": "The bytes, base64 (standard, padded); at most 32 KiB decoded. They are\nraw terminal output: a UTF-8 character or escape sequence may span two\nnotifications.",
+          "type": "string"
+        },
+        "offset": {
+          "description": "The stream offset of the first byte in `data`. Each notification starts\nwhere the previous one for this terminal ended, unless `reset`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reset": {
+          "description": "The truncation marker: this connection fell behind the retained output\nand the bytes between its last offset and `offset` are gone. Clear the\nscreen and continue from here.",
+          "type": "boolean"
+        },
+        "terminalId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "terminalId",
+        "offset",
+        "data"
+      ],
+      "type": "object"
+    },
+    "TerminalParams": {
+      "additionalProperties": false,
+      "properties": {
+        "terminalId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "terminalId"
+      ],
+      "type": "object"
+    },
+    "TerminalResizeParams": {
+      "additionalProperties": false,
+      "properties": {
+        "cols": {
+          "description": "2-500.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rows": {
+          "description": "1-300.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "terminalId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "terminalId",
+        "cols",
+        "rows"
       ],
       "type": "object"
     },
@@ -1634,6 +1895,18 @@
         "onMerge"
       ],
       "type": "object"
+    },
+    "chatFamily": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/agentFamily"
+        },
+        {
+          "pattern": "^[A-Za-z0-9._-]{1,64}$",
+          "type": "string"
+        }
+      ],
+      "description": "A chat's family: one Cupola offers, or, only for a request with X-Wonder-Agent-Families: open, the name T3 Code gives an agent Cupola has no family for."
     },
     "chatNotifications": {
       "additionalProperties": false,
@@ -2919,7 +3192,7 @@
           "$ref": "#/$defs/conversationThreadItem"
         },
         "family": {
-          "$ref": "#/$defs/agentFamily"
+          "$ref": "#/$defs/chatFamily"
         },
         "hasUnread": {
           "type": "boolean"
@@ -2962,6 +3235,11 @@
         },
         "returnsAt": {
           "description": "Archived list only: a thread snoozed in T3 Code returns to Chats at this time (RFC 3339).",
+          "minLength": 1,
+          "type": "string"
+        },
+        "settledAt": {
+          "description": "When the owner settled this chat (RFC 3339): done for now, listed under Settled. Omitted unless settled; activity in Cupola after it, work seen on the chat, a pin or an unsettle ends it. Informational in the archived list.",
           "minLength": 1,
           "type": "string"
         },
@@ -3087,6 +3365,10 @@
             "$ref": "#/$defs/projectSummary"
           },
           "type": "array"
+        },
+        "settleVersion": {
+          "const": 1,
+          "description": "The host settles chats: POST /threads/settle, GET /threads/settled, the settled list filter and settledAt on rows. Absent on older hosts, which refuse all three."
         },
         "skillsVersion": {
           "const": 1
@@ -3613,7 +3895,7 @@
   },
   "$id": "https://wonder.app/schemas/wonder-rpc-v1.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "Generated by `cupola rpc --schema` from crates/wonderd/src/rpc. Do not edit; see crates/wonderd/RPC.md.",
+  "description": "Generated by `cupola rpc --schema` from crates/wonderd/src/rpc. Do not edit; see docs/protocol/RPC.md.",
   "envelope": {
     "notification": {
       "$ref": "#/$defs/Notification"
@@ -4042,6 +4324,64 @@
       "route": "GET /api/v1/relay",
       "summary": "Whether this computer can be reached through Cupola's relay, and its address."
     },
+    "terminal.ack": {
+      "authority": "sealedDevice",
+      "params": {
+        "$ref": "#/$defs/TerminalAckParams"
+      },
+      "result": {
+        "additionalProperties": false,
+        "description": "Always `{}`.",
+        "type": "object"
+      },
+      "summary": "Acknowledges `terminal.output` up to an offset, opening the terminal's output window again."
+    },
+    "terminal.attach": {
+      "authority": "sealedDevice",
+      "params": {
+        "$ref": "#/$defs/TerminalAttachParams"
+      },
+      "result": {
+        "$ref": "#/$defs/TerminalAttachResult"
+      },
+      "summary": "Attaches this sealed connection to an open terminal: replays its output from `fromOffset` as `terminal.output` notifications, then streams new output."
+    },
+    "terminal.detach": {
+      "authority": "sealedDevice",
+      "params": {
+        "$ref": "#/$defs/TerminalParams"
+      },
+      "result": {
+        "additionalProperties": false,
+        "description": "Always `{}`.",
+        "type": "object"
+      },
+      "summary": "Stops streaming a terminal to this connection. The terminal keeps running."
+    },
+    "terminal.input": {
+      "authority": "sealedDevice",
+      "params": {
+        "$ref": "#/$defs/TerminalInputParams"
+      },
+      "result": {
+        "additionalProperties": false,
+        "description": "Always `{}`.",
+        "type": "object"
+      },
+      "summary": "Types into an attached terminal (base64 bytes, in call order)."
+    },
+    "terminal.resize": {
+      "authority": "sealedDevice",
+      "params": {
+        "$ref": "#/$defs/TerminalResizeParams"
+      },
+      "result": {
+        "additionalProperties": false,
+        "description": "Always `{}`.",
+        "type": "object"
+      },
+      "summary": "Asks for this view's grid; the most recently active view sizes the shell."
+    },
     "threads.attach": {
       "authority": "any",
       "params": {
@@ -4289,6 +4629,30 @@
         "$ref": "#/$defs/EventsEnded"
       },
       "summary": "A subscription stopped; `reason` says why and whether to read state again."
+    },
+    "terminal.closed": {
+      "params": {
+        "$ref": "#/$defs/TerminalParams"
+      },
+      "summary": "An attached terminal closed; this connection is no longer attached to it."
+    },
+    "terminal.exit": {
+      "params": {
+        "$ref": "#/$defs/TerminalExit"
+      },
+      "summary": "An attached terminal's shell exited; its output stays readable until it closes."
+    },
+    "terminal.grid": {
+      "params": {
+        "$ref": "#/$defs/TerminalGrid"
+      },
+      "summary": "An attached terminal's shell now has this grid."
+    },
+    "terminal.output": {
+      "params": {
+        "$ref": "#/$defs/TerminalOutput"
+      },
+      "summary": "Bytes an attached terminal wrote, from `offset`, in order; `reset` marks a gap."
     }
   },
   "protocolVersion": 1,

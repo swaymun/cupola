@@ -19,5 +19,5 @@ Other documents:
 
 - [INSTALL.md](INSTALL.md): the Mac app and its requirements
 - [TRIAGE.md](TRIAGE.md): when Cupola isn't working (host not running, phone can't connect, screen sharing, provider sign-in), have the person run `cupola triage` and follow this playbook with the redacted facts file it writes
-- [crates/wonderd/RPC.md](crates/wonderd/RPC.md): JSON-RPC over stdio
+- [docs/protocol/RPC.md](docs/protocol/RPC.md): JSON-RPC over stdio
 - [Security](https://getcupola.app/security)

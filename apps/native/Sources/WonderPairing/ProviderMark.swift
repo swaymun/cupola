@@ -15,6 +15,7 @@ public enum ProviderMark: Hashable, Sendable {
         case .codex: self = .artwork("ProviderCodex") // provider identity
         case .opencode: self = .symbol("chevron.left.forwardslash.chevron.right") // provider identity
         case .cursor: self = .artwork("ProviderCursor") // provider identity
+        case .other: self = .symbol("sparkles") // an agent this app does not know: neutral, never Codex's
         }
     }
 }

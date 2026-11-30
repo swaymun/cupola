@@ -3,11 +3,11 @@ import UIKit
 import WebKit
 import WonderPairing
 
-/// Where preview pages come from: the paired Mac's proxy for one Project
-/// thread's folder, or (Diagnostics only) a fixture page served by the same
-/// scheme handler.
+/// Where preview pages come from. The host serves no page proxy to the phone
+/// (Rust wonderd's `/api/v1/projects/…/preview/` is retired and T3's preview
+/// stays off the phone's allow-list), so only Diagnostics' fixture pages load;
+/// a live endpoint returns with a host page proxy.
 enum PreviewEndpoint {
-    case live(projectId: String, conversationId: String, connection: SavedConnection)
     case fixture
 }
 
@@ -44,86 +44,34 @@ struct DevServerMenu: View {
     }
 }
 
-// MARK: - Loading pages through the Mac
+// MARK: - Loading pages
 
-/// Serves `wonder-preview://port-N/...` by sending each request through the
-/// paired Mac's authenticated proxy and streaming the answer into WebKit.
-/// Root-relative URLs resolve on that origin; the session stays in this
-/// handler's headers, out of the page's reach and out of every URL.
+/// Serves `wonder-preview://port-N/...` from the endpoint. Root-relative URLs
+/// resolve on that origin, and each port is its own origin.
 @MainActor final class PreviewSchemeHandler: NSObject, WKURLSchemeHandler {
-    private enum Mode { case waiting, forwarding, collecting(Int) }
-    private final class Load {
-        let task: any WKURLSchemeTask
-        let isMainFrame: Bool
-        var redirects = 0
-        var dataTask: URLSessionDataTask?
-        var mode = Mode.waiting
-        var errorBody = Data()
-        init(task: any WKURLSchemeTask, isMainFrame: Bool) { self.task = task; self.isMainFrame = isMainFrame }
-    }
-
     private let endpoint: PreviewEndpoint
-    private var loads: [ObjectIdentifier: Load] = [:]
-    private var byTask: [Int: ObjectIdentifier] = [:]
-    private let delegate = PreviewSessionDelegate()
-    private var session: URLSession?
-    private(set) var cookies = PreviewCookieJar()
     /// The page the main frame is navigating to, so its failure is explained natively.
     var mainFrameURL: URL?
-    /// The main frame's failure in plain words, and whether the Mac said the
-    /// page's server is no longer running for this chat (404).
+    /// The main frame's failure in plain words, and whether the page's server
+    /// is no longer running for this chat (404).
     var onPageFailure: ((String, Bool) -> Void)?
 
     init(endpoint: PreviewEndpoint) {
         self.endpoint = endpoint
         super.init()
-        delegate.owner = self
-        if case .live(_, _, let connection) = endpoint { delegate.trust.update(connection) }
     }
 
-    private func urlSession() -> URLSession {
-        if let session { return session }
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.httpCookieAcceptPolicy = .never
-        configuration.httpShouldSetCookies = false
-        configuration.timeoutIntervalForRequest = 60
-        configuration.httpMaximumConnectionsPerHost = 6
-        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: .main)
-        self.session = session
-        return session
-    }
-
-    /// Ends every load and releases the session; the handler serves nothing after.
+    /// The handler serves nothing after.
     func close() {
-        for load in loads.values { load.dataTask?.cancel() }
-        loads = [:]
-        byTask = [:]
-        session?.invalidateAndCancel()
-        session = nil
         onPageFailure = nil
     }
 
     func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
-        let url = urlSchemeTask.request.url
-        let isMain = url != nil && (url == mainFrameURL || urlSchemeTask.request.mainDocumentURL == url)
-        let id = ObjectIdentifier(urlSchemeTask)
-        let load = Load(task: urlSchemeTask, isMainFrame: isMain)
-        loads[id] = load
-        start(load, id: id, request: urlSchemeTask.request)
-    }
-
-    func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {
-        guard let load = loads.removeValue(forKey: ObjectIdentifier(urlSchemeTask)) else { return }
-        if let dataTask = load.dataTask {
-            byTask[dataTask.taskIdentifier] = nil
-            dataTask.cancel()
-        }
-    }
-
-    private func start(_ load: Load, id: ObjectIdentifier, request page: URLRequest) {
-        guard let url = page.url, let port = DevServerPreview.port(of: url) else {
-            fail(id, message: "This page address is not allowed.")
+        let page = urlSchemeTask.request
+        let isMain = page.url != nil && (page.url == mainFrameURL || page.mainDocumentURL == page.url)
+        guard let url = page.url, DevServerPreview.port(of: url) != nil else {
+            if isMain { onPageFailure?("This page address is not allowed.", false) }
+            urlSchemeTask.didFailWithError(URLError(.resourceUnavailable))
             return
         }
         switch endpoint {
@@ -131,379 +79,28 @@ struct DevServerMenu: View {
             #if WONDER_DIAGNOSTICS
             let reply = DiagnosticDevServerFixture.respond(to: page)
             guard let response = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: "HTTP/1.1",
-                                                 headerFields: reply.headers) else { fail(id, message: nil); return }
-            if reply.status >= 400 && load.isMainFrame {
+                                                 headerFields: reply.headers) else {
+                urlSchemeTask.didFailWithError(URLError(.resourceUnavailable)); return
+            }
+            if reply.status >= 400 && isMain {
                 onPageFailure?(String(decoding: reply.body, as: UTF8.self), reply.status == 404)
-                fail(id, message: nil)
+                urlSchemeTask.didFailWithError(URLError(.resourceUnavailable))
                 return
             }
-            load.task.didReceive(response)
-            load.task.didReceive(reply.body)
-            load.task.didFinish()
-            loads[id] = nil
+            urlSchemeTask.didReceive(response)
+            urlSchemeTask.didReceive(reply.body)
+            urlSchemeTask.didFinish()
             #else
-            fail(id, message: nil)
+            urlSchemeTask.didFailWithError(URLError(.resourceUnavailable))
             #endif
-        case .live(let projectId, let conversationId, let connection):
-            guard let request = DevServerPreview.request(for: page, projectId: projectId, conversationId: conversationId,
-                                                         connection: connection, cookies: cookies.header(port: port)) else {
-                fail(id, message: "This page address is not allowed.")
-                return
-            }
-            let dataTask = urlSession().dataTask(with: request)
-            load.dataTask = dataTask
-            load.mode = .waiting
-            load.errorBody = Data()
-            byTask[dataTask.taskIdentifier] = id
-            dataTask.resume()
         }
     }
 
-    fileprivate func received(_ response: URLResponse, task taskID: Int) -> URLSession.ResponseDisposition {
-        guard let id = byTask[taskID], let load = loads[id], let http = response as? HTTPURLResponse,
-              let url = load.task.request.url, let port = DevServerPreview.port(of: url) else { return .cancel }
-        if let redirect = DevServerPreview.redirect(from: http) {
-            byTask[taskID] = nil
-            switch redirect {
-            case .path(let path):
-                if load.isMainFrame {
-                    respond(id, document: DevServerPreview.redirectDocument(to: path), url: url)
-                } else if load.redirects < 5, let next = DevServerPreview.url(port: port, path: path) {
-                    load.redirects += 1
-                    var request = load.task.request
-                    request.url = next
-                    if http.statusCode == 303 { request.httpMethod = "GET"; request.httpBody = nil }
-                    start(load, id: id, request: request)
-                } else {
-                    fail(id, message: nil)
-                }
-            case .external(let target):
-                if load.isMainFrame {
-                    respond(id, document: DevServerPreview.redirectDocument(to: target.absoluteString), url: url)
-                } else {
-                    fail(id, message: nil)
-                }
-            }
-            return .cancel
-        }
-        guard DevServerPreview.isFromDevServer(http) else {
-            load.mode = .collecting(http.statusCode)
-            return .allow
-        }
-        if let set = http.value(forHTTPHeaderField: DevServerPreview.setCookieHeader) { cookies.store(set, port: port) }
-        guard let page = HTTPURLResponse(url: url, statusCode: http.statusCode, httpVersion: "HTTP/1.1",
-                                         headerFields: DevServerPreview.pageHeaders(from: http)) else { return .cancel }
-        load.mode = .forwarding
-        load.task.didReceive(page)
-        return .allow
-    }
-
-    fileprivate func received(_ data: Data, task taskID: Int) {
-        guard let id = byTask[taskID], let load = loads[id] else { return }
-        switch load.mode {
-        case .forwarding: load.task.didReceive(data)
-        case .collecting: if load.errorBody.count < 2048 { load.errorBody.append(data.prefix(2048 - load.errorBody.count)) }
-        case .waiting: break
-        }
-    }
-
-    fileprivate func completed(task taskID: Int, error: Error?) {
-        guard let id = byTask.removeValue(forKey: taskID), let load = loads[id] else { return }
-        switch load.mode {
-        case .forwarding:
-            loads[id] = nil
-            if let error { load.task.didFailWithError(error) } else { load.task.didFinish() }
-        case .collecting(let status):
-            let message = Self.failureMessage(status: status, body: load.errorBody)
-            if load.isMainFrame { onPageFailure?(message, status == 404) }
-            fail(id, message: nil)
-        case .waiting:
-            if load.isMainFrame, let error { onPageFailure?(Self.failureMessage(error), false) }
-            fail(id, message: nil)
-        }
-    }
-
-    private func respond(_ id: ObjectIdentifier, document: Data, url: URL) {
-        guard let load = loads.removeValue(forKey: id),
-              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
-                                             headerFields: ["content-type": "text/html; charset=utf-8"]) else { return }
-        load.task.didReceive(response)
-        load.task.didReceive(document)
-        load.task.didFinish()
-    }
-
-    private func fail(_ id: ObjectIdentifier, message: String?) {
-        guard let load = loads.removeValue(forKey: id) else { return }
-        if let message, load.isMainFrame { onPageFailure?(message, false) }
-        load.task.didFailWithError(URLError(.resourceUnavailable))
-    }
-
-    /// Wonder's own refusals, in plain words. The Mac words most of them.
-    static func failureMessage(status: Int, body: Data) -> String {
-        if status == 401 { return "Cupola needs to reconnect to your computer. Close the browser, then open it again." }
-        let text = String(decoding: body, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        if !text.isEmpty, text.count <= 240, !text.contains("<") { return text }
-        return "The page could not load from your computer."
-    }
+    // Fixture replies finish synchronously in `start`; nothing is in flight to stop.
+    func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {}
 
     static func failureMessage(_ error: Error) -> String {
-        if let error = error as? URLError,
-           [.notConnectedToInternet, .networkConnectionLost, .cannotConnectToHost, .cannotFindHost, .timedOut].contains(error.code) {
-            return "Your computer can’t be reached right now. Check its connection."
-        }
-        return "The page could not load from your computer."
-    }
-}
-
-/// Session callbacks arrive on the main queue (`delegateQueue: .main`).
-private final class PreviewSessionDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-    let trust = HomeNetworkTrust()
-    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
-                    completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        trust.urlSession(session, didReceive: challenge, completionHandler: completionHandler)
-    }
-
-    weak var owner: PreviewSchemeHandler?
-
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
-                    completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
-        let id = dataTask.taskIdentifier
-        let disposition = MainActor.assumeIsolated { owner?.received(response, task: id) ?? .cancel }
-        completionHandler(disposition)
-    }
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        let id = dataTask.taskIdentifier
-        MainActor.assumeIsolated { owner?.received(data, task: id) }
-    }
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        let id = task.taskIdentifier
-        MainActor.assumeIsolated { owner?.completed(task: id, error: error) }
-    }
-    // The Mac reports redirects in its own header; URLSession never follows one.
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
-}
-
-// MARK: - Live reload sockets
-
-/// Pages open WebSockets for hot reload (Vite, Next.js). A script replaces the
-/// page's `WebSocket` for its own dev server's address and this bridge opens
-/// the socket through the Mac's proxy with the session in headers.
-@MainActor final class PreviewSocketBridge: NSObject {
-    static let messageName = "wonderPreviewSocket"
-    static let maxSockets = 8
-    static let maxMessage = 16 * 1024 * 1024
-
-    private struct Socket { let task: URLSessionWebSocketTask; let frame: WKFrameInfo }
-    private let endpoint: PreviewEndpoint
-    private let cookies: (Int) -> String?
-    weak var webView: WKWebView?
-    private var sockets: [Int: Socket] = [:]
-    private var pageIDs: [Int: Int] = [:]
-    private let delegate = PreviewSocketDelegate()
-    private var session: URLSession?
-
-    init(endpoint: PreviewEndpoint, cookies: @escaping (Int) -> String?) {
-        self.endpoint = endpoint
-        self.cookies = cookies
-        super.init()
-        delegate.owner = self
-        if case .live(_, _, let connection) = endpoint { delegate.trust.update(connection) }
-    }
-
-    /// Page sockets held open now; a test observes the reset on navigation.
-    var openPageSocketCount: Int { sockets.count }
-
-    func close() {
-        closePageSockets()
-        session?.invalidateAndCancel()
-        session = nil
-    }
-
-    /// A new document starts its socket ids at 1 again and its old sockets are
-    /// gone with it, so a committed navigation must not leave the last page's
-    /// sockets holding those ids (the new page's `open` would be ignored).
-    func closePageSockets() {
-        for socket in sockets.values { socket.task.cancel(with: .goingAway, reason: nil) }
-        sockets = [:]
-        pageIDs = [:]
-    }
-
-    func handle(_ message: WKScriptMessage) {
-        guard let body = message.body as? [String: Any], let type = body["type"] as? String,
-              let id = body["id"] as? Int, id > 0 else { return }
-        switch type {
-        case "open":
-            let path = body["path"] as? String ?? "/"
-            let protocols = (body["protocols"] as? [Any])?.compactMap { $0 as? String } ?? []
-            open(id, path: path, protocols: protocols, frame: message.frameInfo)
-        case "send":
-            guard let socket = sockets[id] else { return }
-            if let text = body["text"] as? String, text.utf8.count <= Self.maxMessage {
-                socket.task.send(.string(text)) { _ in }
-            } else if let encoded = body["binary"] as? String, encoded.count <= Self.maxMessage * 4 / 3 + 4,
-                      let data = Data(base64Encoded: encoded) {
-                socket.task.send(.data(data)) { _ in }
-            }
-        case "close":
-            guard let socket = sockets.removeValue(forKey: id) else { return }
-            pageIDs[socket.task.taskIdentifier] = nil
-            socket.task.cancel(with: .normalClosure, reason: nil)
-            deliver(id, frame: socket.frame, type: "close", detail: ["code": 1000])
-        default:
-            break
-        }
-    }
-
-    private func open(_ id: Int, path: String, protocols: [String], frame: WKFrameInfo) {
-        guard sockets[id] == nil else { return }
-        guard case .live(let projectId, let conversationId, let connection) = endpoint, sockets.count < Self.maxSockets,
-              let page = frame.request.url, let port = DevServerPreview.port(of: page),
-              let request = DevServerPreview.socketRequest(page: page, path: path, protocols: protocols, projectId: projectId,
-                                                           conversationId: conversationId, connection: connection,
-                                                           cookies: cookies(port)) else {
-            deliver(id, frame: frame, type: "close", detail: ["code": 1006])
-            return
-        }
-        if session == nil {
-            session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: .main)
-        }
-        guard let task = session?.webSocketTask(with: request) else { return }
-        task.maximumMessageSize = Self.maxMessage
-        sockets[id] = Socket(task: task, frame: frame)
-        pageIDs[task.taskIdentifier] = id
-        task.resume()
-        receive(id, task)
-    }
-
-    private func receive(_ id: Int, _ task: URLSessionWebSocketTask) {
-        task.receive { [weak self] result in
-            Task { @MainActor in self?.received(id, task: task, result) }
-        }
-    }
-
-    private func received(_ id: Int, task: URLSessionWebSocketTask, _ result: Result<URLSessionWebSocketTask.Message, Error>) {
-        guard let socket = sockets[id], socket.task === task else { return }
-        switch result {
-        case .success(.string(let text)):
-            deliver(id, frame: socket.frame, type: "message", detail: ["text": text])
-            receive(id, task)
-        case .success(.data(let data)):
-            deliver(id, frame: socket.frame, type: "message", detail: ["binary": data.base64EncodedString()])
-            receive(id, task)
-        case .success:
-            receive(id, task)
-        case .failure:
-            sockets[id] = nil
-            pageIDs[task.taskIdentifier] = nil
-            let code = task.closeCode == .invalid ? 1006 : task.closeCode.rawValue
-            deliver(id, frame: socket.frame, type: "close", detail: ["code": code])
-        }
-    }
-
-    fileprivate func opened(task taskID: Int, protocol chosen: String?) {
-        guard let id = pageIDs[taskID], let socket = sockets[id] else { return }
-        deliver(id, frame: socket.frame, type: "open", detail: ["protocol": chosen ?? ""])
-    }
-
-    private func deliver(_ id: Int, frame: WKFrameInfo, type: String, detail: [String: Any]) {
-        guard let webView, let data = try? JSONSerialization.data(withJSONObject: detail),
-              let json = String(data: data, encoding: .utf8) else { return }
-        let script = "window.__wonderPreviewSocket && window.__wonderPreviewSocket(\(id), '\(type)', \(json))"
-        webView.evaluateJavaScript(script, in: frame, in: .page) { _ in }
-    }
-
-    /// Replaces `WebSocket` for addresses on the page's own dev server.
-    static let script = """
-    (() => {
-      if (location.protocol !== 'wonder-preview:' || window.__wonderPreviewSocket) return;
-      const bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.\(messageName);
-      if (!bridge) return;
-      const Native = window.WebSocket;
-      const sockets = new Map();
-      let nextID = 1;
-      const local = new Set([location.hostname, 'localhost', '127.0.0.1', '[::1]', '0.0.0.0']);
-      const toBase64 = (buffer) => { let text = ''; const bytes = new Uint8Array(buffer); for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(text); };
-      const fromBase64 = (text) => { const raw = atob(text); const bytes = new Uint8Array(raw.length); for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i); return bytes.buffer; };
-      class PreviewSocket extends EventTarget {
-        constructor(url, protocols) {
-          super();
-          const target = new URL(String(url), location.href);
-          if (!local.has(target.hostname)) return new Native(url, protocols);
-          this.url = target.href; this.readyState = 0; this.protocol = ''; this.extensions = '';
-          this.bufferedAmount = 0; this.binaryType = 'blob';
-          this.onopen = null; this.onmessage = null; this.onerror = null; this.onclose = null;
-          this._id = nextID++;
-          sockets.set(this._id, this);
-          const list = protocols === undefined ? [] : [].concat(protocols).map(String);
-          bridge.postMessage({ type: 'open', id: this._id, path: (target.pathname || '/') + target.search, protocols: list });
-        }
-        send(data) {
-          if (this.readyState === 0) throw new DOMException('Still connecting', 'InvalidStateError');
-          if (this.readyState !== 1) return;
-          const id = this._id;
-          if (typeof data === 'string') bridge.postMessage({ type: 'send', id, text: data });
-          else if (data instanceof Blob) data.arrayBuffer().then((buffer) => bridge.postMessage({ type: 'send', id, binary: toBase64(buffer) }));
-          else if (data instanceof ArrayBuffer) bridge.postMessage({ type: 'send', id, binary: toBase64(data) });
-          else if (ArrayBuffer.isView(data)) bridge.postMessage({ type: 'send', id, binary: toBase64(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)) });
-          else bridge.postMessage({ type: 'send', id, text: String(data) });
-        }
-        close() {
-          if (this.readyState >= 2) return;
-          this.readyState = 2;
-          bridge.postMessage({ type: 'close', id: this._id });
-        }
-        _fire(event) {
-          this.dispatchEvent(event);
-          const handler = this['on' + event.type];
-          if (typeof handler === 'function') handler.call(this, event);
-        }
-      }
-      [['CONNECTING', 0], ['OPEN', 1], ['CLOSING', 2], ['CLOSED', 3]].forEach(([name, value]) => { PreviewSocket[name] = value; PreviewSocket.prototype[name] = value; });
-      window.WebSocket = PreviewSocket;
-      Object.defineProperty(window, '__wonderPreviewSocket', { value: (id, type, detail) => {
-        const socket = sockets.get(id);
-        if (!socket) return;
-        if (type === 'open') {
-          socket.readyState = 1; socket.protocol = detail.protocol || '';
-          socket._fire(new Event('open'));
-        } else if (type === 'message') {
-          let data = detail.text;
-          if (detail.binary !== undefined) { const buffer = fromBase64(detail.binary); data = socket.binaryType === 'arraybuffer' ? buffer : new Blob([buffer]); }
-          socket._fire(new MessageEvent('message', { data }));
-        } else if (type === 'close') {
-          const clean = detail.code === 1000;
-          if (!clean && socket.readyState !== 2) socket._fire(new Event('error'));
-          socket.readyState = 3; sockets.delete(id);
-          socket._fire(new CloseEvent('close', { code: detail.code || 1006, wasClean: clean }));
-        }
-      } });
-    })();
-    """
-}
-
-private final class PreviewSocketDelegate: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
-    let trust = HomeNetworkTrust()
-    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
-                    completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        trust.urlSession(session, didReceive: challenge, completionHandler: completionHandler)
-    }
-
-    weak var owner: PreviewSocketBridge?
-    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol chosen: String?) {
-        let id = webSocketTask.taskIdentifier
-        MainActor.assumeIsolated { owner?.opened(task: id, protocol: chosen) }
-    }
-}
-
-/// `WKUserContentController` keeps its handlers alive; this keeps the bridge weak.
-private final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
-    weak var bridge: PreviewSocketBridge?
-    init(_ bridge: PreviewSocketBridge) { self.bridge = bridge }
-    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        bridge?.handle(message)
+        "The page could not load from your computer."
     }
 }
 
@@ -541,20 +138,17 @@ private final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
 
     let webView: WKWebView
     private let handler: PreviewSchemeHandler
-    let sockets: PreviewSocketBridge
     private var observations: [NSKeyValueObservation] = []
     private var pageFailure: (message: String, gone: Bool)?
     private var closed = false
 
     init(endpoint: PreviewEndpoint) {
         let handler = PreviewSchemeHandler(endpoint: endpoint)
-        let sockets = PreviewSocketBridge(endpoint: endpoint) { [weak handler] port in handler?.cookies.header(port: port) }
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.setURLSchemeHandler(handler, forURLScheme: DevServerPreview.scheme)
         configuration.allowsInlineMediaPlayback = true
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
-        configuration.userContentController.add(WeakScriptHandler(sockets), contentWorld: .page, name: PreviewSocketBridge.messageName)
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.allowsBackForwardNavigationGestures = true
         webView.accessibilityIdentifier = "browser-preview-web"
@@ -562,10 +156,8 @@ private final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
         webView.isInspectable = true
         #endif
         self.handler = handler
-        self.sockets = sockets
         self.webView = webView
         super.init()
-        sockets.webView = webView
         webView.navigationDelegate = self
         webView.uiDelegate = self
         handler.onPageFailure = { [weak self] message, gone in self?.pageFailure = (message, gone) }
@@ -583,8 +175,6 @@ private final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
     private func installScripts() {
         let controller = webView.configuration.userContentController
         controller.removeAllUserScripts()
-        controller.addUserScript(WKUserScript(source: PreviewSocketBridge.script, injectionTime: .atDocumentStart,
-                                              forMainFrameOnly: false, in: .page))
         if let viewportScript = viewport.viewportScript {
             controller.addUserScript(WKUserScript(source: viewportScript, injectionTime: .atDocumentStart,
                                                   forMainFrameOnly: true, in: .defaultClient))
@@ -649,10 +239,8 @@ private final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
         webView.stopLoading()
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: PreviewSocketBridge.messageName, contentWorld: .page)
         webView.configuration.userContentController.removeAllUserScripts()
         handler.close()
-        sockets.close()
         webView.loadHTMLString("", baseURL: nil)
     }
 
@@ -690,12 +278,6 @@ private final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
             // Mail, phone and app links are not part of the preview.
             decisionHandler(.cancel, preferences)
         }
-    }
-
-    var openPageSocketCount: Int { sockets.openPageSocketCount }
-
-    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        sockets.closePageSockets()
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -794,7 +376,7 @@ private struct PreviewWebView: UIViewRepresentable {
     }
 }
 
-/// A transient full-screen page. Closing releases the proxy, sockets and WebKit.
+/// A transient full-screen page. Closing releases WebKit.
 @MainActor final class BrowserPresentation: ObservableObject {
     @Published private(set) var browser: BrowserPreviewModel?
     func open(_ endpoint: PreviewEndpoint, at link: LoopbackLink) {

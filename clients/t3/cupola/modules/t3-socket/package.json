@@ -1,0 +1,33 @@
+{
+  "name": "@cupola/module-t3-socket",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "vp test run"
+  },
+  "dependencies": {
+    "@cupola/module-devices": "workspace:*",
+    "@cupola/module-pairing": "workspace:*",
+    "@cupola/module-relay": "workspace:*",
+    "@cupola/module-rpc-core": "workspace:*",
+    "@cupola/store": "workspace:*",
+    "@t3tools/contracts": "workspace:*",
+    "effect": "catalog:",
+    "t3": "workspace:*",
+    "ws": "catalog:"
+  },
+  "devDependencies": {
+    "@cupola/api": "workspace:*",
+    "@cupola/module-sealed": "workspace:*",
+    "@effect/platform-node": "catalog:",
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "@types/ws": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

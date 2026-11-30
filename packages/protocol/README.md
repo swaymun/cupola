@@ -1,12 +1,12 @@
 # Cupola protocol authority — v1, revision 2
 
-September 5, 2026. Native migration gates 01–02. This package defines the wire contract; Rust handlers implement it. Changes to either must pass the same response fixtures.
+September 5, 2026. Native migration gates 01–02. This package defines the wire contract; the host's handlers implement it. Changes to either must pass the same response fixtures.
 
 ## Authority and compatibility
 
 - HTTP: `schemas/wonder-http-v1.json`, with the endpoint's named `$defs` schema as the root. The file's outer envelope is a schema catalog, **not** a wrapper emitted by HTTP handlers.
 - WebSocket: `schemas/wonder-websocket-v1.json`. Optional correlation fields are nullable and use camelCase. Event data uses each Rust event variant's existing field names; do not apply a blanket casing conversion.
-- Signing: `crates/wonder-api/src/pairing.rs`; normative byte/signature vectors in `tests/contracts/native/signing-v1.json`.
+- Signing: `clients/t3/cupola/api/src/transcript.ts`; normative byte/signature vectors in `tests/contracts/native/signing-v1.json`.
 - Runtime: root `compatibility-manifest.json` records exact known schema hashes and the local additive-compatibility policy. A newer Codex runtime must preserve the bundled stable and experimental contracts and pass the code-mode probe. Cupola API v1 does not imply compatibility with arbitrary runtime versions.
 - Revision 1 corrects previously omitted `conversationSnapshot.thread` and WebSocket correlation properties. It does not change the emitted response shape or the URI version.
 
@@ -40,7 +40,7 @@ Offer/challenge expiry, nonce consumption, host/device/origin binding, durable s
 
 ## Host recovery endpoint
 
-The host supervisor, not the daemon, serves a three-command recovery endpoint so a paired phone can act when the daemon has stopped, gave up restarting or hangs. Types: `crates/wonder-api/src/rescue.rs`; schemas: `rescue*` in `wonder-http-v1.json`; the rules a request must meet: `crates/wonderd/src/rescue.rs`; the supervisor half: `crates/wonderd/src/headless/rescue.rs`.
+The host supervisor, not the daemon, serves a three-command recovery endpoint so a paired phone can act when the daemon has stopped, gave up restarting or hangs. Types: `clients/t3/cupola/modules/rescue/src/protocol.ts`; schemas: `rescue*` in `wonder-http-v1.json`; the rules a request must meet: `clients/t3/cupola/modules/rescue/src/rescue.ts`; the supervisor half: `clients/t3/cupola/modules/rescue/src/supervisor.ts`.
 
 - **Where:** `https://<home network address>:<home port + 1>` (3779 by default) on the addresses and TLS host key of the home network route, only while home network connections are on. It is not on the Tailscale route, and nothing relays it. macOS and Linux supervisors serve it; the Windows service has no home network listener, so there is nothing to reach.
 - **Requests:** `POST /api/v1/rescue/{status|restart|diagnostics}` with a `rescueRequest` JSON body (no other fields). The device signs the existing `wonder-action-v1` transcript with `action` = `rescue.<command>`, `target` = the request path, `bodySha256` = SHA-256 of the empty string, `sessionBinding` = `rescue-v1`, `expectedState` empty, and the host's installation id (`RescueCommand::transcript_bytes`). `issuedAtMs` must be within 60 s of the host's clock and `actionNonce` (16 to 128 characters of `A-Za-z0-9_-`) is single use.
@@ -77,12 +77,11 @@ acknowledgement independently, without sending to a model.
 From the repository root:
 
 ```sh
-cargo test --workspace --locked
-cargo clippy --workspace --all-targets --locked -- -D warnings
-bash tests/contracts/native/check-signing.sh
+clients/t3/check.sh
+swift test --package-path apps/native
 ```
 
-`jsonschema` is a development-only validator with default network/file resolution disabled. Tests validate saved fixtures and freshly emitted handler responses, and reject a snapshot missing `thread`. To intentionally refresh the synthetic HTTP fixtures, run the named handler test with `WONDER_CONTRACT_FIXTURE_DIR` set to the absolute path of `tests/contracts/native`; review the resulting diff. Do not automatically refresh expected fixtures in ordinary test runs.
+The host's module tests and the native client tests read the shared fixtures in `tests/contracts/native`. Do not automatically refresh expected fixtures in ordinary test runs.
 
 
 ## Step 05 local history
@@ -141,12 +140,14 @@ nonempty plain `text` of at most 256 KiB UTF-8. Older clients omit both fields a
 older hosts omit `clipboard`; neither breaks video.
 The text is never stored in session events, and the Mac never sends items marked
 concealed, transient, remote-clipboard or Cupola's own write.
-# Native reply UI
+### Agents Cupola has no family for
 
-Agent text can carry a versioned, fixed SwiftUI component catalog in a `wonder-ui`
-fence. See [native-reply-ui.md](native-reply-ui.md) and
-[the v1 schema](schemas/wonder-ui-v1.json). Rendering grants no execution authority;
-buttons and forms prepare an ordinary user draft for explicit review and Send.
+An app that reads a chat family it doesn't know sends
+`X-Wonder-Agent-Families: open` (through the relay, `http.request`'s
+`openFamilies: true`, once `initialize` advertises `openAgentFamilies`). Only
+then do the Project thread, recent and archived lists include T3 Code threads on
+such an agent, with `family` set to T3 Code's name for it (`chatFamily`) and a
+`<name>:t3agent-t3:<thread>` reference the attach route opens.
 
 ### Compact tool output
 

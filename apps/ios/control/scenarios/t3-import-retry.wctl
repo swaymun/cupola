@@ -1,0 +1,38 @@
+# Import chats from T3 Code when some chats fail: the row says how many came and the computer's reason, Try importing again brings the rest and the result line counts the chats already in Cupola; a computer without T3 Code's chats shows no row; fixture import answers only
+driver on
+launch --fixture t3-wire --fixture t3-import --fixture t3-import-fail --fixture t3-scripted --arg projects,chats
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+tap --id sidebar-settings
+reveal down --id settings-computer:diagnostic-host
+tap --id settings-computer:diagnostic-host
+reveal up --id t3-import --in connection-settings
+wait --id t3-import --contains "3 chats to import" --timeout 15
+signal t3-import-continue
+tap --id t3-import
+wait --id t3-import --contains "Imported 2 chats. 1 chat could not be imported." --timeout 20
+wait --id t3-import --contains "Try importing again"
+shot t3-import-failed
+tap --id t3-import
+wait --id t3-import --contains "Imported 1 chat. 2 chats were already in Cupola." --timeout 20
+shot t3-import-retried
+driver on
+assert --path t3wire.importStarts --equals 2
+driver off
+driver on
+launch --fixture t3-wire --fixture t3-import --fixture t3-import-none --fixture t3-scripted --arg projects,chats
+driver off
+wait --id open-sidebar --timeout 30
+sidebar open
+tap --id sidebar-settings
+reveal down --id settings-computer:diagnostic-host
+tap --id settings-computer:diagnostic-host
+wait --id connection-rename --timeout 10
+reveal up --id connection-details --in connection-settings
+wait --id t3-import --gone --timeout 5
+driver on
+assert --path t3wire.importRead --equals true --timeout 10
+assert --path t3wire.importStarts --equals 0
+driver off
+shot t3-import-none

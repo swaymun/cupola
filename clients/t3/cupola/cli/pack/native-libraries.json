@@ -1,0 +1,19 @@
+{
+  "//": "System libraries the release ships beside Node because a minimal Ubuntu 22.04 lacks them (pack/build.ts). Each is Ubuntu 22.04's own package from the release pocket (jammy/main, never updated), hashed as apt verified it against the signed index.",
+  "libatomic.so.1": {
+    "why": "Node 26's Linux builds need it (DT_NEEDED); minimal Ubuntu 22.04 and Debian images do not install libatomic1.",
+    "package": "libatomic1 12-20220319-1ubuntu1",
+    "member": "usr/lib/{triplet}/libatomic.so.1",
+    "license": "GPL-3.0-or-later WITH GCC-exception-3.1 (the GCC Runtime Library Exception, which lets it ship with programs under any license); source package gcc-12",
+    "x64": {
+      "url": "http://archive.ubuntu.com/ubuntu/pool/main/g/gcc-12/libatomic1_12-20220319-1ubuntu1_amd64.deb",
+      "sha256": "38ca3edf9a5f7e0a8ee143b65b2671903427de607afd8de9d9fc8aff63844dc6",
+      "triplet": "x86_64-linux-gnu"
+    },
+    "arm64": {
+      "url": "http://ports.ubuntu.com/ubuntu-ports/pool/main/g/gcc-12/libatomic1_12-20220319-1ubuntu1_arm64.deb",
+      "sha256": "cad7d920e727ca5db7bb1d396c205a4f27435971c8121590726c8b80cfdc55d9",
+      "triplet": "aarch64-linux-gnu"
+    }
+  }
+}

@@ -6,14 +6,15 @@ import WonderPairing
 enum SettingsSearch {
     enum Scope: String, Sendable { case phone, computer }
     enum Screen: Hashable, Sendable {
-        case settings, theme, font, pills, voice, computer, connectedApps, routes, defaults, secrets
-        case provider(AgentFamily), defaultModel(AgentFamily), instruction(AgentFamily)
+        case settings, theme, font, pills, voice, computer, routes
+        case notifications, chats, appearance, helpAbout, providers, keepWorking, newChats, archive
+        case provider(AgentFamily), defaultModel(AgentFamily)
     }
     enum Anchor: String, Sendable {
-        case computers, chats, confirmations, about, pills, pillsReset, notifications, account, notificationPrivacy
-        case computer, newChatDefault, remoteAccess, providers, connectedApps, connectedAppsAgents, projects, autoArchive, continuation, skills, advanced
+        case computers, agents, thisDevice, helpAbout, chats, confirmations, keyboard, agentWork, appearance, about, pills, pillsReset, notifications, account, notificationPrivacy
+        case computer, remoteAccess, t3Import, providers, finishedChats, continuation, advanced, newChatPermissions, newChatWorkspace
         case messageFonts, codeFonts, voiceSource, voiceKey, voiceTalking, voiceAsk, voiceAnnounce, voiceLimits, voiceTranscripts
-        case defaultProviders, defaultFields, hiddenModels, providerStatus, claudeApp, runtime, rewind, providerAdditions, chatDetail, instructionEnabled, instructionText, routes
+        case defaultFields, hiddenModels, providerStatus, providerDefaults, claudeApp, runtime, rewind, providerAdditions, chatDetail, instructionEnabled, instructionText, routes
         var id: String { "settings-section:" + rawValue }
     }
     static func themeSectionID(_ group: ThemeGroup) -> String { "settings-section:theme:" + (group.title ?? "system") }
@@ -35,11 +36,12 @@ enum SettingsSearch {
             case "settings-font": "message-font:system"
             case "settings-pills": "pills-row:computer"
             case "settings-voice": "voice-talk-mode"
-            case "settings-secrets": "secrets-list"
-            case "settings-default-models": "provider-default-model:codex"
-            case "connection-connected-apps": "t3code-status"
+            case "settings-archive": "archived-threads"
+            case "settings-agents-providers": "settings-provider:codex"
+            case "settings-keep-working": "continue-after-limit"
+            case "settings-new-chats": "new-chats-plan"
             case "connection-details": "connection-route:home"
-            default: id.hasPrefix("settings-provider:") ? "provider:" + id.dropFirst("settings-provider:".count) : id.hasPrefix("custom-instruction:") ? "custom-instruction-text:" + id.dropFirst("custom-instruction:".count) : id
+            default: id.hasPrefix("settings-provider:") ? "provider:" + id.dropFirst("settings-provider:".count) : id
             }
         }
         /// The list knows its section identity before lazily creating the row.
@@ -48,10 +50,19 @@ enum SettingsSearch {
             switch screen {
             case .settings:
                 if id == "settings-add-computer" { return Anchor.computers.id }
-                if id.hasPrefix("settings-confirm-") { return Anchor.confirmations.id }
-                if id.hasPrefix("account-") || ["settings-notifications", "settings-live-activities"].contains(id) { return Anchor.notifications.id }
-                if ["settings-follow-up", "settings-take-over-warning", "settings-open-links"].contains(id) { return Anchor.chats.id }
-                return Anchor.about.id
+                return Anchor.thisDevice.id
+            case .notifications: return id.hasPrefix("account-") && id != "account-provider" ? Anchor.account.id : Anchor.notifications.id
+            case .chats:
+                if id == "settings-return-sends" { return Anchor.keyboard.id }
+                return id.hasPrefix("settings-confirm-") ? Anchor.confirmations.id : Anchor.chats.id
+            case .appearance: return id.hasPrefix("settings-agent-work") ? Anchor.agentWork.id : Anchor.appearance.id
+            case .helpAbout: return Anchor.about.id
+            case .providers: return Anchor.providers.id
+            case .keepWorking:
+                return focusID.hasPrefix("keep-working-settle") || focusID == "keep-working-keep-prs"
+                    ? Anchor.finishedChats.id : Anchor.continuation.id
+            case .newChats:
+                return focusID.hasPrefix("new-chats-workspace") || focusID == "new-chats-from-remote" ? Anchor.newChatWorkspace.id : Anchor.newChatPermissions.id
             case .theme:
                 let themeID = String(focusID.dropFirst("theme-option:".count))
                 return WonderThemeCatalog.groups.first { $0.themes.contains { $0.id == themeID } }.map(SettingsSearch.themeSectionID) ?? focusID
@@ -66,26 +77,15 @@ enum SettingsSearch {
                 if focusID.contains("transcripts") { return Anchor.voiceTranscripts.id }
                 return Anchor.voiceLimits.id
             case .computer:
-                if focusID == "computer-start-new-chats-in-t3" { return Anchor.newChatDefault.id }
-                if focusID.hasPrefix("auto-archive-") { return Anchor.autoArchive.id }
-                if focusID.hasPrefix("continue-") { return Anchor.continuation.id }
-                if focusID.hasPrefix("wonder-skill:") { return Anchor.skills.id }
                 if focusID == "connection-remote-access" { return Anchor.remoteAccess.id }
-                if focusID == "include-worktrees-chats" || focusID == "connection-projects" { return Anchor.projects.id }
+                if focusID == "t3-import" { return Anchor.t3Import.id }
                 return Anchor.computer.id
-            case .connectedApps: return id == "connected-apps-agent-apps" ? Anchor.connectedAppsAgents.id : Anchor.connectedApps.id
-            case .defaults: return Anchor.defaultProviders.id
-            case .secrets: return "secrets-list"
+            case .archive: return "archived-threads"
             case .defaultModel: return id.hasPrefix("hidden-models-") ? Anchor.hiddenModels.id : Anchor.defaultFields.id
             case .provider:
-                if focusID.hasPrefix("provider-chat-detail:") { return Anchor.chatDetail.id }
                 if focusID.hasPrefix("provider-runtime:") { return Anchor.runtime.id }
-                // Rewind and the Claude app setting sit under Runtime: the search lands on its row.
-                if focusID.hasPrefix("file-restore:") { return Anchor.runtime.id }
-                if focusID.hasPrefix("thread-tools:") { return Anchor.providerAdditions.id }
-                if focusID == "claude-app-sync" { return Anchor.runtime.id }
+                if focusID.hasPrefix("provider-default-model:") { return Anchor.providerDefaults.id }
                 return Anchor.providerStatus.id
-            case .instruction: return focusID.hasPrefix("custom-instruction-enabled:") ? Anchor.instructionEnabled.id : Anchor.instructionText.id
             case .routes: return Anchor.routes.id
             }
         }
@@ -97,50 +97,52 @@ enum SettingsSearch {
     }
     static let rows: [Row] = {
         var rows: [Row] = [
-            Row("computer-start-new-chats-in-t3", "Start new chats in T3 Code", ["default", "new conversation"], "Computer › New chats", .computer, .computer),
             Row("settings-add-computer", "Add computer", ["pair", "connect", "qr"], "Computers"),
-            Row("settings-notifications", "Notifications", ["push", "alerts", "banners", "sign out", "delete account"], "Notifications"),
-            Row("settings-live-activities", "Live Activities", ["lock screen", "dynamic island", "progress"], "Notifications"),
-            Row("settings-secrets", "Secrets", ["vault", "token", "password", "keychain", "api key"], "Secrets", .secrets, .computer),
-            Row("settings-default-models", "Default models", ["reasoning", "speed", "model"], "Default models", .defaults, .computer),
-            Row("settings-follow-up", "Default send behavior", ["queue", "steer", "follow up", "while a reply runs"], "Chats"),
-            Row("settings-take-over-warning", "Warn before taking over", ["handoff", "confirmation"], "Chats"),
-            Row("settings-open-links", "Open links", ["browser", "safari"], "Chats"),
-            Row("settings-pills", "Pills", ["toolbar", "composer", "buttons"], "Chats", .pills),
-            Row("settings-voice", "Voice", ["talk", "speech", "openai", "key"], "Voice", .voice),
-            Row("pills-reset", "Restore default order", ["reset", "pills"], "Chats › Pills", .pills),
-            Row("account-sign-in-apple", "Sign in with Apple", ["account", "notifications"], "Notifications"),
-            Row("account-provider", "Cupola account", ["account", "apple", "sign in"], "Notifications"),
+            Row("settings-agents-providers", "Providers", ["agents", "codex", "claude", "acp"], "Agents", .providers, .computer),
+            Row("settings-new-chats", "New chats", ["agents", "permissions", "plan", "worktree", "workspace"], "Agents", .newChats, .computer),
+            Row("settings-keep-working", "Keep working", ["agents", "continue", "archive", "settle"], "Agents", .keepWorking, .computer),
+            Row("settings-archive", "Archive", ["archived chats", "unarchive", "restore"], "Agents", .archive, .computer),
+            Row("settings-notifications", "Notifications", ["push", "alerts", "banners", "sign out", "delete account"], "This device › Notifications", .notifications),
+            Row("settings-live-activities", "Live Activities", ["lock screen", "dynamic island", "progress"], "This device › Notifications", .notifications),
+            Row("account-sign-in-apple", "Sign in with Apple", ["account", "notifications"], "This device › Notifications", .notifications),
+            Row("account-provider", "Cupola account", ["account", "apple", "sign in"], "This device › Notifications", .notifications),
+            Row("settings-follow-up", "While a reply runs", ["queue", "steer", "follow up", "default send behavior"], "This device › Chats", .chats),
+            Row("settings-take-over-warning", "Warn before taking over", ["handoff", "confirmation"], "This device › Chats", .chats),
+            Row("settings-open-links", "Open links", ["browser", "safari"], "This device › Chats", .chats),
+            Row("settings-pills", "Pills", ["toolbar", "composer", "buttons"], "This device › Chats", .pills),
+            Row("pills-reset", "Restore default order", ["reset", "pills"], "This device › Chats › Pills", .pills),
+            Row("settings-return-sends", "Return key sends", ["keyboard", "enter", "hardware keyboard", "send shortcut"], "This device › Chats", .chats),
+            Row("settings-agent-work:everything", "Agent work in chats", ["tool calls", "thinking", "commentary", "chat detail", "density"], "This device › Appearance", .appearance),
+            Row("settings-confirm-delete", "Confirm before deleting automations", ["delete", "confirmation"], "This device › Chats", .chats),
+            Row("settings-voice", "Voice", ["talk", "speech", "openai", "key"], "This device › Voice", .voice),
             Row("voice-key-remove", "Remove voice key", ["voice", "openai", "api key"], "Voice › OpenAI key", .voice, .computer),
             Row("voice-delete-transcripts", "Delete saved transcripts", ["voice", "privacy", "history"], "Voice › Transcripts", .voice, .computer),
-            Row("settings-confirm-archive", "Confirm before archiving", ["archive", "confirmation"], "Confirmations"),
-            Row("settings-confirm-delete", "Confirm before deleting automations", ["delete", "confirmation"], "Confirmations"),
-            Row("settings-theme", "Theme", ["appearance", "colour", "color"], "Appearance", .theme),
-            Row("settings-font", "Font", ["text size", "typeface", "typography"], "Appearance", .font),
-            Row("settings-triage", "Something not working?", ["help", "triage", "diagnose", "problem", "troubleshoot", "support"], "Help"),
-            Row("settings-version", "Version", ["build", "about"], "About"),
-            Row("settings-privacy", "Privacy policy", ["data"], "About"),
-            Row("settings-acknowledgements", "Acknowledgements", ["licenses", "credits"], "About"),
+            Row("settings-theme", "Theme", ["appearance", "colour", "color"], "This device › Appearance", .theme),
+            Row("settings-font", "Font", ["text size", "typeface", "typography"], "This device › Appearance", .font),
+            Row("settings-triage", "Something not working?", ["help", "triage", "diagnose", "problem", "troubleshoot", "support"], "Help & About", .helpAbout),
+            Row("settings-version", "Version", ["build", "about"], "Help & About", .helpAbout),
+            Row("settings-privacy", "Privacy policy", ["data"], "Help & About", .helpAbout),
+            Row("settings-acknowledgements", "Acknowledgements", ["licenses", "credits"], "Help & About", .helpAbout),
             Row("connection-rename", "Computer name", ["rename"], "Computer", .computer, .computer),
             Row("connection-remote-access", "Reach from anywhere", ["reach", "relay", "remote", "tailscale"], "Computer", .computer, .computer),
-            Row("connection-connected-apps", "Connected apps", ["integrations"], "Computer", .connectedApps, .computer),
-            Row("connection-projects", "Manage Projects", ["folders"], "Computer › Projects", .computer, .computer),
-            Row("include-worktrees-chats", "Worktree chats", ["worktrees", "branches"], "Computer › Projects", .computer, .computer),
-            Row("auto-archive-days", "Archive idle chats", ["archive", "auto archive", "days"], "Computer › Auto-archive", .computer, .computer),
-            Row("auto-archive-on-merge", "Archive when the pull request merges", ["archive", "merge", "pr"], "Computer › Auto-archive", .computer, .computer),
-            Row("continue-after-limit", "Resume after usage limits", ["quota", "continue"], "Computer › Continuing work", .computer, .computer),
-            Row("continue-after-restart", "Continue after restarts", ["crash", "recovery"], "Computer › Continuing work", .computer, .computer),
+            Row("mac-permission:screenRecording", "Screen Recording", ["permissions", "screen sharing", "privacy", "system settings"], "Computer › Screen sharing", .computer, .computer),
+            Row("mac-permission:accessibility", "Accessibility", ["permissions", "screen sharing", "control", "system settings"], "Computer › Screen sharing", .computer, .computer),
+            Row("connection-paired-devices", "Paired devices", ["devices", "phones", "browsers", "remove", "approve", "pair"], "Computer", .computer, .computer),
+            Row("t3-import", "Import chats from T3 Code", ["t3", "t3 code", "import", "move chats"], "Computer", .computer, .computer),
+            Row("continue-after-limit", "Resume when limits reset", ["quota", "continue", "usage limits"], "Agents › Keep working", .keepWorking, .computer),
+            Row("continue-after-restart", "Continue after restarts", ["crash", "recovery"], "Agents › Keep working", .keepWorking, .computer),
+            Row("keep-working-snooze", "Wait for the reset", ["snooze", "usage limits", "quota"], "Agents › Keep working", .keepWorking, .computer),
+            Row("keep-working-settle-days", "Settle after idle", ["archive", "auto settle", "days", "inactive"], "Agents › Keep working", .keepWorking, .computer),
+            Row("keep-working-settle-merge", "Settle when the pull request merges", ["archive", "merge", "pr"], "Agents › Keep working", .keepWorking, .computer),
+            Row("keep-working-keep-prs", "Keep chats with a pull request", ["settle", "pr"], "Agents › Keep working", .keepWorking, .computer),
+            Row("new-chats-permission:approval-required", "Default permissions", ["ask first", "access", "full access", "runtime mode", "approval"], "Agents › New chats", .newChats, .computer),
+            Row("new-chats-plan", "Start in plan mode", ["plan", "plan first"], "Agents › New chats", .newChats),
+            Row("new-chats-workspace:worktree", "Workspace for new chats", ["worktree", "checkout"], "Agents › New chats", .newChats, .computer),
+            Row("new-chats-from-remote", "New worktrees start from remote", ["origin", "worktree", "remote"], "Agents › New chats", .newChats, .computer),
             Row("connection-details", "Connection details", ["routes", "network", "address"], "Computer › Advanced", .routes, .computer),
             Row("connection-route:home", "Home network", ["wifi", "wi fi", "address", "routes"], "Computer › Connection details", .routes, .computer),
             Row("connection-route:tailscale", "Tailscale", ["tailnet", "routes", "address"], "Computer › Connection details", .routes, .computer),
             Row("connection-route:relay", "Cupola relay", ["relay", "routes"], "Computer › Connection details", .routes, .computer),
-            Row("t3code-status", "T3 Code", ["t3", "connect t3"], "Computer › Connected apps", .connectedApps, .computer),
-            Row("claude-app-sync", ClaudeAppSettings.title, ["sync", "claude", "history", "conversations"], "Computer › Claude › Runtime", .provider(.claude), .computer),
-            Row("computer-use-cua-driver", "Control this computer", ["computer use", "remote control", "driver"], "Computer › Connected apps", .connectedApps, .computer),
-            Row("connected-apps-agent-apps", "Apps agents can use", ["integrations", "tools"], "Computer › Connected apps", .connectedApps, .computer),
-            Row("wonder-skill:wonder-share-to-phone", "Share pages to your phone", ["skills", "html", "artifacts"], "Computer › Cupola skills", .computer, .computer),
-            Row("wonder-skill:wonder-phone-replies", "Phone-friendly replies", ["skills", "formatting", "concise"], "Computer › Cupola skills", .computer, .computer),
-            Row("wonder-skill:wonder-phone-questions", "Questions you can tap to answer", ["skills", "questions"], "Computer › Cupola skills", .computer, .computer),
             Row("voice-key-computer", "Use the key on", ["voice", "openai", "key", "computer"], "Voice › OpenAI key", .voice),
             Row("voice-key-add", "Add a key", ["voice", "openai", "api key"], "Voice › OpenAI key", .voice, .computer),
             Row("voice-talk-mode", "Talking", ["voice", "hands free", "hold to talk"], "Voice", .voice),
@@ -165,24 +167,15 @@ enum SettingsSearch {
         rows += ComposerPill.layoutCases.map { Row("pills-row:" + $0.rawValue, $0.title + " pill", ["pills", "toolbar"], "Chats › Pills", .pills) }
         for family in AgentFamily.allCases {
             rows += [
-                Row("settings-provider:" + family.rawValue, family.title, ["provider", "sign in", "account"], "Computer › Providers", .provider(family), .computer),
-                Row("provider:" + family.rawValue, family.title + " sign-in", ["provider", "account", "status"], "Computer › " + family.title, .provider(family), .computer),
-                Row("provider-default-model:" + family.rawValue, family.title + " default models", ["model", "reasoning", "speed"], "Default models", .defaults, .computer),
-                Row("default-model-" + family.rawValue, family.title + " model", ["default model"], "Default models › " + family.title, .defaultModel(family), .computer),
-                Row("default-effort-" + family.rawValue, family.title + " reasoning effort", ["thinking", "default model"], "Default models › " + family.title, .defaultModel(family), .computer),
-                Row("custom-instruction:" + family.rawValue, family.title + " custom instructions", ["prompt", "instructions"], "Computer › " + family.title, .instruction(family), .computer),
-                Row("custom-instruction-enabled:" + family.rawValue, family.title + " instruction enabled", ["instructions", "prompt"], "Computer › " + family.title + " › Custom instruction", .instruction(family), .computer),
-                Row("custom-instruction-text:" + family.rawValue, family.title + " instruction text", ["instructions", "prompt"], "Computer › " + family.title + " › Custom instruction", .instruction(family), .computer),
-                Row("file-restore:" + family.rawValue, "Let " + family.title + " restore files when you rewind", ["undo", "restore", "file restore", "backups"], "Computer › " + family.title + " › Runtime", .provider(family), .computer),
-                Row("provider-runtime:" + family.rawValue, family.title + " runtime", ["program", "binary", "path", "arguments", "environment", "variables", "home folder", "api key"], "Computer › " + family.title, .provider(family), .computer),
-                Row("thread-tools:" + family.rawValue, family.title + " Cupola thread tools", ["tools"], "Computer › " + family.title, .provider(family), .computer),
-                Row("hidden-models-" + family.rawValue, family.title + " hidden models", ["hide models", "models", "delegate"], "Default models › " + family.title, .defaultModel(family), .computer),
-                Row("default-speed-" + family.rawValue, family.title + " speed", ["fast", "default model"], "Default models › " + family.title, .defaultModel(family), .computer),
+                Row("settings-provider:" + family.rawValue, family.title, ["provider", "sign in", "account"], "Agents › Providers", .provider(family), .computer),
+                Row("provider:" + family.rawValue, family.title + " sign-in", ["provider", "account", "status"], "Providers › " + family.title, .provider(family), .computer),
+                Row("provider-default-model:" + family.rawValue, family.title + " default model", ["model", "reasoning", "speed"], "Providers › " + family.title, .provider(family), .computer),
+                Row("default-model-" + family.rawValue, family.title + " model", ["default model"], "Providers › " + family.title + " › Default model", .defaultModel(family), .computer),
+                Row("default-effort-" + family.rawValue, family.title + " reasoning effort", ["thinking", "default model"], "Providers › " + family.title + " › Default model", .defaultModel(family), .computer),
+                Row("provider-runtime:" + family.rawValue, family.title + " runtime", ["program", "binary", "path", "arguments", "environment", "variables", "home folder", "api key"], "Providers › " + family.title, .provider(family), .computer),
+                Row("hidden-models-" + family.rawValue, family.title + " hidden models", ["hide models", "models", "delegate"], "Providers › " + family.title + " › Default model", .defaultModel(family), .computer),
+                Row("default-speed-" + family.rawValue, family.title + " speed", ["fast", "default model"], "Providers › " + family.title + " › Default model", .defaultModel(family), .computer),
             ]
-            for level in ChatDetailLevel.allCases {
-                rows.append(Row("provider-chat-detail:" + family.rawValue + ":" + level.rawValue, family.title + " " + level.title,
-                    ["chat detail", "thinking", "commentary", "activity"], "Computer › " + family.title + " › Chat detail", .provider(family), .computer))
-            }
         }
         return rows
     }()
@@ -197,6 +190,12 @@ enum SettingsSearch {
         let title = normalized(row.title)
         let aliases = row.synonyms.map(normalized)
         return SearchEntry(row: row, title: title, aliases: aliases, terms: [title, normalized(row.path)] + aliases)
+    }
+    /// Rows only a computer that serves T3 has (its settle keys, its archive).
+    /// A result is offered only for a computer whose page shows it.
+    static let t3OnlyRows: Set<String> = ["keep-working-snooze", "keep-working-settle-days", "keep-working-settle-merge", "keep-working-keep-prs", "settings-archive"]
+    static func offered(_ row: Row, t3: Bool) -> Bool {
+        t3 || !t3OnlyRows.contains(row.id)
     }
     static func matches(_ query: String) -> [Row] {
         let query = normalized(query)
@@ -434,17 +433,25 @@ struct SettingsSearchDestination: View {
             case .font: FontPickerView()
             case .pills: PillsSettingsView()
             case .voice: VoiceSettingsView(library: library, settingsHost: target.hostID)
-            case .defaults: AppDefaultModelProvidersView(library: library)
-            case .secrets: SecretsSettingsView(models: library.paired.map { library.model(for: $0) })
-            case .defaultModel(let family): AppDefaultModelsView(library: library, family: family)
+            case .notifications: SettingsNotificationsPage(library: library)
+            case .chats: SettingsChatsPage()
+            case .appearance: SettingsAppearancePage()
+            case .helpAbout: SettingsHelpAboutPage()
+            case .providers:
+                AgentsComputerPage(library: library, title: "Providers", initialHost: target.hostID) { model in AgentsProvidersList(model: model, library: library) }
+            case .keepWorking:
+                AgentsComputerPage(library: library, title: "Keep working", initialHost: target.hostID) { model in AgentsKeepWorkingList(model: model, projects: model.projects) }
+            case .newChats:
+                AgentsComputerPage(library: library, title: "New chats", initialHost: target.hostID) { model in AgentsNewChatsPage(model: model) }
+            case .archive:
+                AgentsComputerPage(library: library, title: "Archive", initialHost: target.hostID) { model in ArchivedThreadsView(model: model, library: model.projects) }
+            case .defaultModel(let family):
+                // T3 keeps the default and hidden models on the provider's own page.
+                if let computer { SettingsProviderDestination(model: computer, projects: computer.projects, family: family, library: library) }
             case .computer:
                 if let computer { ConnectionDetail(model: computer, library: library) }
-            case .connectedApps:
-                if let computer { SettingsConnectedAppsDestination(model: computer) }
-            case .instruction(let family):
-                if let computer { SettingsInstructionDestination(model: computer, family: family) }
             case .provider(let family):
-                if let computer { ProviderSettingsView(model: computer, family: family) }
+                if let computer { SettingsProviderDestination(model: computer, projects: computer.projects, family: family, library: library) }
             case .routes:
                 if let computer { ConnectionRoutesDetail(model: computer) }
             }
@@ -452,34 +459,29 @@ struct SettingsSearchDestination: View {
     }
 }
 
-private struct SettingsConnectedAppsDestination: View {
+/// A provider's page from a search result: T3's page on a computer that
+/// serves T3 (once T3 says which agents it has), the route page otherwise.
+private struct SettingsProviderDestination: View {
     @ObservedObject var model: ConnectionModel
-    @StateObject private var control = ComputerUseSettingsModel()
-    var body: some View { ConnectedAppsView(model: model, computerControl: control) }
-}
-
-private struct SettingsInstructionDestination: View {
-    @ObservedObject var model: ConnectionModel
+    @ObservedObject var projects: ProjectLibrary
     let family: AgentFamily
-    @State private var settings: CustomInstructionSettings?
-    @State private var failed = false
+    let library: ConnectionLibrary
+
     var body: some View {
-        Group {
-            if settings != nil { CustomInstructionEditor(model: model, family: family, settings: $settings) }
-            else if failed { Text("Couldn’t read custom instructions. Open the provider’s settings to try again.").foregroundStyle(.secondary) }
-            else { ProgressView("Loading instructions…") }
-        }
-        .task(id: model.assignmentScope) {
-            let scope = model.assignmentScope
-            settings = nil; failed = false
-            do {
-                let loaded: CustomInstructionSettings = try await model.manage(CustomInstructionSettings.path)
-                guard !Task.isCancelled, model.assignmentScope == scope, !model.accessEnded else { return }
-                settings = loaded
-            } catch {
-                guard !Task.isCancelled, model.assignmentScope == scope else { return }
-                failed = true
+        if model.t3Active {
+            if let provider = projects.t3Providers?.settingsProvider(family) {
+                T3ProviderPage(model: model, instanceId: provider.instanceId, library: library)
+            } else if projects.t3Providers != nil || projects.t3ProvidersUnreadable {
+                WonderForm {
+                    Text(projects.t3Providers == nil ? "\(model.macName) didn’t say which agents it has." : "\(model.macName) doesn’t list \(family.title).")
+                        .foregroundStyle(.secondary).accessibilityIdentifier("provider-gone")
+                }
+                .settingsNavigationTitle(family.title).navigationBarTitleDisplayMode(.inline)
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityLabel("Loading providers")
             }
+        } else {
+            ProviderSettingsView(model: model, family: family, library: library)
         }
     }
 }
@@ -489,8 +491,6 @@ extension WonderThemeSpec { var settingsSearchID: String { "theme-option:" + id 
 extension MessageFont { var settingsSearchID: String { "message-font:" + rawValue } }
 extension CodeFont { var settingsSearchID: String { "code-font:" + rawValue } }
 extension ComposerPill { var settingsSearchID: String { "pills-row:" + rawValue } }
-extension WonderSkillSettings.Skill { var settingsSearchID: String { "wonder-skill:" + id } }
 extension AgentFamily {
     var settingsProviderID: String { "settings-provider:" + rawValue }
-    var settingsDefaultProviderID: String { "provider-default-model:" + rawValue }
 }

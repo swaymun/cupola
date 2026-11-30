@@ -1,0 +1,27 @@
+{
+  "group": "rescue",
+  "ported": true,
+  "owns": "the recovery endpoint a host supervisor serves while its daemon is down: signed, fresh, one of three commands",
+  "rpcMethods": [],
+  "httpRoutes": [],
+  "rust": [
+    {
+      "path": "crates/wonderd/src/rescue.rs",
+      "count": 1063
+    },
+    {
+      "path": "crates/wonderd/src/headless/rescue.rs",
+      "count": 891
+    },
+    {
+      "path": "crates/wonder-api/src/rescue.rs",
+      "count": 219
+    }
+  ],
+  "rustLines": 2173,
+  "oracle": "tests/oracle/rescue",
+  "existingOracles": [
+    "tests/oracle/crypto/actions.json"
+  ],
+  "docs": []
+}

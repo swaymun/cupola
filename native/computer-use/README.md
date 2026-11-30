@@ -24,38 +24,38 @@ of the socket (`LOCAL_PEERPID`, then `proc_pidpath`) against the Cupola host's o
 `Contents/MacOS/cupola` before any token is read or sent; another program of the
 same user that finds the socket is skipped, and a session never sends its token
 to a non-host listener. The helper itself exits unless its parent process is the
-bundled `Contents/MacOS/cupola` beside it, so launching `WonderComputerUse`
-directly or from a copied binary is refused. Debug builds, and release builds made
+bundled `Contents/MacOS/cupola` beside it (the launcher's `cupola-computer-helper`
+relay) and that launcher was started by the app's own bundled Node
+(`Contents/Resources/node/bin/node`, the host); in a signed app both must be running
+code signed by the helper's team. Launching `WonderComputerUse` directly, through the
+relay from a shell or another program, or from a copied or altered app is refused.
+The app's own Node is trusted as the host: a program that runs that Node on its own
+script is not told apart from the host. Debug builds, and release builds made
 with `swift build -c release -Xswiftc -DCUPOLA_DEV_HELPER` (for `scripts/computer-soak`
 and `scripts/verify-computer-use.mjs`), skip that last check and are never shipped.
-The shared logic is `computer_sessions::helper_channel` (tested on Linux) and
+The shared logic is `clients/t3/cupola/modules/computer-sessions/src/helper.ts` and
 `HelperCaller` (Swift tests).
 No listener is exposed on the network. The executable keeps the stable `com.saimun.wonder.computer-use`
 signing identifier for update checks. It communicates over JSONL on standard
-input/output so `wonderd` can supervise it without exposing a network listener.
+input/output so the host can supervise it without exposing a network listener.
 
 `cupola permissions status` launches only `--permissions` (preflight APIs, no
-request flags). `cupola permissions grant` separately opens the LaunchServices
-helper with `--request-screen --request-input` and the Screen Recording and
-Accessibility panes in System Settings. The returned status is the current
-preflight result; run status again after enabling Cupola. The same launcher
+request flags). macOS answers for the app responsible for the helper, so the
+CLI inside Cupola.app asks through LaunchServices (`open -n -a Cupola.app --args
+__computer-permissions`), as the host's own helper runs, and names that app in
+`checkedFor`; a helper run straight from a terminal would answer for the
+terminal. `cupola permissions grant` does the same with `--request-screen
+--request-input` and then opens the Screen Recording and Accessibility panes in
+System Settings for each one still missing. `cupola status --check` reports both
+(`computer-screen-recording`, `computer-accessibility`) while computer sharing
+is on. The returned status is the current preflight result; run status again
+after enabling Cupola. The same launcher
 supports `--watch-dialogs`, `--discover-sources`, capture and control without
 changing the daemon protocol.
 
 Build a Developer ID signed staging bundle with
-`WONDER_BUILD_VERSION=<numeric version> scripts/package-cli-macos.sh <staging>/Cupola.app`.
-`scripts/release-cli-macos.sh <version> <existing notarytool Keychain profile>`
-notarizes, staples and verifies it without installing or publishing. Neither
-script creates signing credentials. `scripts/link-cli-macos.sh <installed>/Cupola.app
-<bin directory>` creates the PATH symlink without copying the signed executable.
-
-`scripts/verify-cli-macos-runtime.py <bundle> --output <report.json>` checks the
-real LaunchServices bridge and helper EOF. Add
-`--window-source app:<bundle-id>#<window-number>` only for an owned capture
-fixture with existing grants: it requires increasing frame metadata from that
-exact window, stores no pixels and never opens a permission prompt. This guards
-against ScreenCaptureKit application-connection failures that preflight and
-source discovery alone cannot detect.
+`WONDER_BUILD_VERSION=<numeric version> scripts/package-t3-mac.sh <staging>/Cupola.app`.
+It does not notarize, install or publish, and creates no signing credentials.
 
 For isolated on-Mac acceptance, set `WONDER_CLI_STAGING=1` when packaging.
 This uses the fixed `com.saimun.wonder.cli-staging` app identity, its own helper
@@ -150,7 +150,7 @@ Use `--dry-run` for protocol and permission checks; it validates inputs without
 posting pointer, keyboard, or application-focus events.
 
 When `computer_use_enabled` is on and the configured executable is present and
-executable, `wonderd` supervises one persistent helper for the host. It stores a
+executable, the host supervises one persistent helper. It stores a
 session as preparing, starts the child with a fresh per-invocation handshake,
 and sends `capture.prepare` followed by `capture.pick`. The system picker stays
 Mac-owned and TCC-gated. Helper responses and lifecycle events are bounded,
@@ -175,8 +175,8 @@ native events without posting input; live shortcut acceptance still requires a
 Mac with the corresponding keyboard shortcuts enabled.
 
 The package script copies the helper into `Contents/Helpers`, adds the
-`@loader_path/../Frameworks` rpath for WebRTC, signs it before the app, and
-rejects a nested helper app or the older `Resources` layout in finished
+`@loader_path/../Frameworks` rpath for WebRTC and signs it before the app;
+`distribution/macos/app/verify.sh` rejects a nested app in finished
 artifacts. Runtime execution and Accessibility/Screen Recording approval remain
 explicit acceptance gates; ordinary builds do not invoke an action.
 
@@ -184,11 +184,10 @@ Run the focused native checks with:
 
 ```text
 swift test --package-path native/computer-use
-python3 -m py_compile scripts/sign-macos-app.py
 ```
 
-`scripts/verify-cli-macos.sh` checks a finished bundle's helper signing identity,
-WebRTC rpath and layout without installing or launching it.
+`distribution/macos/app/verify.sh` checks a finished bundle's layout and
+signatures without installing it.
 
 ### Headless Simulators
 
@@ -231,8 +230,8 @@ one JSON action array per input line; Release builds do not contain it.
 
 ### Dialogs waiting on the Mac
 
-While any thread's turn runs, `wonderd`
-(`crates/wonderd/src/mac_dialogs.rs`) keeps one helper running with `--watch-dialogs`. Once a second it reads the
+While any thread's turn runs, the host
+(`clients/t3/cupola/modules/mac-dialogs`) keeps one helper running with `--watch-dialogs`. Once a second it reads the
 window list and prints `{"dialogs":[…]}` whenever the set of open system
 dialogs changes: windows owned by `UserNotificationCenter` (privacy prompts
 such as Automation), `universalAccessAuthWarn` (Accessibility),

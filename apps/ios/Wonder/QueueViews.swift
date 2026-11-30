@@ -109,6 +109,15 @@ struct QueueDock: View {
             perform(item) { try await model.changeQueue(chat, item: item, turn: turn) }
         }.disabled(changesBlocked || model.sendNowTurn(chat, item: item) == nil)
         Button("Edit", systemImage: "pencil") { edit(item) }.disabled(changesBlocked)
+        // T3 keeps the order of its own queue; the computer's routes deliver in the order sent.
+        if model.canReorderQueue(chat), let index = queue.firstIndex(where: { $0.id == item.id }) {
+            Button("Move earlier", systemImage: "arrow.up") {
+                perform(item) { try await model.moveQueued(chat, item: item, by: -1) }
+            }.disabled(changesBlocked || index == 0)
+            Button("Move later", systemImage: "arrow.down") {
+                perform(item) { try await model.moveQueued(chat, item: item, by: 1) }
+            }.disabled(changesBlocked || index == queue.count - 1)
+        }
         Button("Remove", systemImage: "trash", role: .destructive) {
             perform(item) {
                 try await model.changeQueue(chat, item: item, cancel: true)

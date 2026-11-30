@@ -1,9 +1,8 @@
 import XCTest
 @testable import WonderPairing
 
-/// Settings > computer > provider reads and changes the Mac's custom
-/// instruction (`/api/v1/settings/custom-instructions`) and Cupola thread
-/// tools (`/api/v1/settings/thread-tools`) there.
+/// Settings > Agents > Providers > a provider reads and changes the computer's
+/// custom instruction (`/api/v1/settings/custom-instructions`) there.
 final class AgentInstructionSettingsTests: XCTestCase {
     func testReadsEachProvidersInstructionAndTheHostsLimit() throws {
         let host = #"{"maxLength":4000,"providers":[{"family":"codex","enabled":true,"text":"Answer in British English."},{"family":"claude","enabled":false,"text":"Kept while off"},{"family":"future","enabled":true,"text":"x"}]}"#
@@ -28,17 +27,5 @@ final class AgentInstructionSettingsTests: XCTestCase {
         XCTAssertEqual(body?["enabled"] as? Bool, true)
         XCTAssertEqual(body?["text"] as? String, "Be brief.")
         XCTAssertEqual(body?.count, 2)
-    }
-
-    func testThreadToolsReadAndWriteThePerProviderSwitch() throws {
-        let host = #"{"providers":[{"family":"codex","enabled":true},{"family":"claude","enabled":false},{"family":"future","enabled":true}]}"#
-        let settings = try JSONDecoder().decode(ThreadToolSettings.self, from: Data(host.utf8))
-        XCTAssertEqual(settings.enabled(.codex), true)
-        XCTAssertEqual(settings.enabled(.claude), false)
-        // Not listed: this provider can't take the tools, so no switch shows.
-        XCTAssertNil(settings.enabled(.opencode))
-        XCTAssertEqual(ThreadToolSettings.path(.codex), "/api/v1/settings/thread-tools/codex")
-        let body = try JSONSerialization.jsonObject(with: ThreadToolSettings.request(enabled: false)) as? [String: Bool]
-        XCTAssertEqual(body, ["enabled": false])
     }
 }

@@ -27,8 +27,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 CTL = str(ROOT / "scripts/wonderctl")
 
+# computer-dock: the fixture computer's dock (nine apps, so its row scrolls on a phone-width screen).
 BASE = ["computer-session-fixture", "computer-session-available-fixture", "computer-reconnect",
-        "no-hardware-keyboard"]
+        "no-hardware-keyboard", "computer-dock"]
 # The Duo (and anything that shows the status pill) needs the entry fixtures; they are harmless elsewhere.
 ENTRY = ["subagent-fixture", "chat-layout", "chat-layout-unsaved", "project-actions", "sidebar-status",
          "mac-waiting", "mac-permission", "computer-menu-fixture", "open-project-thread", "rail-fixture"]

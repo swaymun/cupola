@@ -1,67 +1,73 @@
-# Settings > Default models > Codex (set on every computer): the page reads from
-# this device, so a failed first load shows no error and no Try again; reopening
-# lists Codex's models with the computer's own default chosen (never "Cupola's
-# default"), a chosen model and effort are kept after leaving and reopening the
-# screen, and hiding a model removes it from the Mac's model list.
+# Settings > Agents > Providers > Codex (set on every computer): the page's
+# New chats section shows T3's own default (`defaultModelSelection`, from its
+# settings stream; no Cupola route is read, so its failing changes nothing):
+# with nothing saved the pickers show the computer's own default (never
+# "Cupola's default") with no error and no Try again; a chosen model and
+# effort are saved with `server.updateSettings` and kept after leaving and
+# reopening the page; hiding the chosen model in Models shown (T3's hidden models) moves the
+# default picker to a model still shown, and showing it again turns its
+# switch back on. Codex's models come from the computer's T3 (`t3-providers`).
 # The fixture stands in for the Mac; nothing is sent.
-launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture default-models --fixture default-models-fail-once
+launch --fixture subagent-fixture --fixture chat-layout --fixture chat-layout-unsaved --fixture default-models --fixture default-models-fail-once --fixture t3-providers
 wait --id open-sidebar --timeout 30
 sidebar open
 wait --id sidebar-settings --timeout 10
 tap --id sidebar-settings
 wait --id settings-add-computer --timeout 10
-tap --id settings-default-models
-wait --id provider-default-model:codex --timeout 15
-# A computer that lacks the model is named on the provider's page, so the list
-# itself carries no scope footer.
-wait --contains "each of your computers" --never 1
-tap --id provider-default-model:codex
-# The first load fails: no error row and no Try again.
-wait --id default-models-retry --gone --timeout 5
+tap --id settings-agents-providers
+wait --id settings-provider:codex --contains "Ready" --timeout 15
+tap --id settings-provider:codex
+# The first load fails: no error row and no Try again; nothing saved shows the
+# computer's own default model and its effort.
+wait --id provider-default-model:codex --contains "Codex Fixture" --timeout 15
+wait --id provider-default-effort:codex --contains "Medium" --timeout 5
+wait --id provider-default-failure:codex --gone --timeout 2
 wait --contains "couldn’t be loaded" --never 1
-shot default-models-load-failed
-back
-wait --id provider-default-model:codex --timeout 10
-tap --id provider-default-model:codex
-wait --id default-model-codex --timeout 15
-wait --id default-model-claude --gone --timeout 2
-# Nothing saved shows the computer's own default model and its effort.
-wait --id default-effort-codex --timeout 5
+wait --contains "Try again" --never 1
+wait --contains "each of your computers" --never 1
 wait --contains "Cupola’s default" --never 1
 wait --contains "Model default" --never 1
 shot default-models-loaded
-tap --id default-model-codex
+tap --id provider-default-model:codex
 wait --label "Codex Fixture Mini" --timeout 10
 tap --label "Codex Fixture Mini" --type Button
-wait --id default-effort-codex --timeout 10
-tap --id default-effort-codex
+wait --id provider-default-model:codex --contains "Codex Fixture Mini" --timeout 10
+tap --id provider-default-effort:codex
 wait --label "Low" --timeout 10
-tap --label "Low"
-wait --contains "Codex Fixture Mini" --timeout 10
+tap --label "Low" --type Button
+wait --id provider-default-effort:codex --contains "Low" --timeout 10
 shot default-models-chosen
 back
-wait --id provider-default-model:codex --timeout 10
-tap --id provider-default-model:codex
-wait --id default-model-codex --timeout 15
-wait --contains "Codex Fixture Mini" --timeout 10
-wait --contains "Low" --timeout 10
+wait --id settings-provider:codex --timeout 10
+tap --id settings-provider:codex
+wait --id provider-default-model:codex --contains "Codex Fixture Mini" --timeout 15
+wait --id provider-default-effort:codex --contains "Low" --timeout 5
 shot default-models-persisted
 # Hide the chosen model: its switch turns off (the switch sits near the row's
 # right edge, which a centre tap misses, and AXe actuates it only with a short
-# press), and the default picker moves to the model still shown with no "saved
-# model unavailable" note.
-wait --id model-shown:gpt-fixture-mini --contains "1" --timeout 10
-hold --id model-shown:gpt-fixture-mini --x-fraction 0.87 --seconds 0.15
-wait --id model-shown:gpt-fixture-mini --contains "0" --timeout 10
-wait --id model-shown:gpt-fixture --contains "1" --timeout 5
-wait --id default-model-codex --contains "Mini" --gone --timeout 5
-wait --id default-model-unavailable --gone --timeout 2
+# press), and the default picker moves to the model still shown.
+reveal up --id provider-models-shown:codex
+wait --id provider-models-shown:codex --contains "2 of 2" --timeout 10
+tap --id provider-models-shown:codex
+wait --id provider-model-shown:gpt-fixture-mini --contains "1" --timeout 10
+hold --id provider-model-shown:gpt-fixture-mini --x-fraction 0.87 --seconds 0.15
+wait --id provider-model-shown:gpt-fixture-mini --contains "0" --timeout 10
+wait --id provider-model-shown:gpt-fixture --contains "1" --timeout 5
 shot default-models-hidden
+back
+wait --id provider-models-shown:codex --contains "1 of 2" --timeout 10
+reveal down --id provider-default-model:codex
+wait --id provider-default-model:codex --contains "Mini" --gone --timeout 5
+wait --id provider-default-model:codex --contains "Codex Fixture" --timeout 5
+shot default-models-moved
 # Showing it again: its switch is back on.
-hold --id model-shown:gpt-fixture-mini --x-fraction 0.87 --seconds 0.15
-wait --id model-shown:gpt-fixture-mini --contains "1" --timeout 10
+reveal up --id provider-models-shown:codex
+tap --id provider-models-shown:codex
+hold --id provider-model-shown:gpt-fixture-mini --x-fraction 0.87 --seconds 0.15
+wait --id provider-model-shown:gpt-fixture-mini --contains "1" --timeout 10
 back
+wait --id provider-models-shown:codex --contains "2 of 2" --timeout 10
 back
-tap --id settings-default-models
-tap --id provider-default-model:claude
-wait --id default-model-claude --timeout 15
+# Claude's page lists only Claude's models.
+tap --id settings-provider:claudeAgent
+wait --id provider-default-model:claudeAgent --contains "Claude Fixture" --timeout 15

@@ -49,8 +49,9 @@ Surface Duo (folded and unfolded), not as a test that found the right element.
   available pixel; its controls float as translucent pills over it. The header
   buttons (Close, the computer picker, More, window size) stay put and never
   fade or hide on idle, so the first tap always lands on the control; below the
-  picture is one control row (who controls, keyboard, trackpad, dictation, the
-  Mac's dock), not a stack of bars. No bar background or hairline.
+  picture are the computer's dock (a scrolling row of its apps, always there,
+  no button to open it), then the key row (Esc, app switcher, modifiers), then
+  the actions, not a stack of bars. No bar background or hairline.
 - **Who is in control is unmistakable.** You, the agent or nobody: a border
   color plus a short label, always in the same spot; take/give control is one
   tap in one fixed place.
@@ -88,15 +89,24 @@ From the owner's folded and unfolded Duo recordings
 
 - **Icons without captions.** Composer, rail and computer shortcut buttons
   are icon-only; names live in accessibility labels and long-press (1, 27).
-- **No header bar.** The conversation title floats on the page color with a
-  scroll-edge fade only when content is beneath; unfolded and iPad portrait
-  keep the header to one row (2, 4).
+- **No header bar.** The conversation title floats on the page color with no
+  fade, blur or band at the top: messages stay fully visible as they scroll
+  behind and beside the pill; unfolded and iPad portrait keep the header to
+  one row (2, 4).
 - **Floating chrome.** The title is a pill floating over the timeline (messages
   scroll beneath it, no band above them), centered on its display and never on
   the hinge; the scroll-to-end control is a centered icon with no fill or
   shadow, sitting below the last visible line so it never covers the chat.
   The title menu's first row is the whole title and copies it; commands in the
   timeline stay one line with an ellipsis and copy whole on long-press.
+- **Title pill in the chat column.** With Chats beside the chat (unfolded Duo,
+  iPad), the title pill sits in the chat's column, never across the sidebar's
+  edge or under a round button; when the column is narrow it drops the
+  Project line first, then ends the title in an ellipsis (owner, 2026-11-14).
+- **Round glass header buttons.** The Chats button and the context ring are
+  the same round Liquid Glass buttons in every layout: the horizontal bar and
+  the Duo's vertical rail, folded and unfolded. The glass sets them apart from
+  the chat (owner, 2026-11-14).
 - **Offline is a red dot.** No "Try again", "Retrying…" or "couldn't check"
   rows; reconnects retry silently, and unreachable hosts are simply absent
   from tool lists (11, 19).
@@ -105,8 +115,11 @@ From the owner's folded and unfolded Duo recordings
 - **One rail icon per tool.** Computer, Simulators, Files, Terminal and
   Browser each have their own icon and close with it; no Back plus Close (19).
 - **Strips scroll along their own axis.** The folded computer view is
-  portrait-locked, and the Mac dock is a horizontal strip above the shortcut
-  row, never in the vertical rail (21, 22).
+  portrait-locked, and the computer's dock is a horizontal strip right above
+  the key row in every layout (folded, half-open, flat, full screen, iPhone,
+  iPad), never in the vertical rail; while typing it stays unless the picture
+  would keep under 40% of its height, or (half-open Duo) the lower screen has
+  room above the keyboard for only the key row (21, 22).
 - **Keys release.** Modifier and switcher keys release on the next tap;
   double-tap latches with a visible underline. No unexplained keys (24, 25).
 - **Popovers match their surface** and never cover Search (8).

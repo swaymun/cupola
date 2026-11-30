@@ -1,0 +1,26 @@
+# devices: duo
+# Folded Duo: the dock row sits right above the key row; scroll it and tap an app.
+# Duo input is on its canary (#387): the swipe is optional and the tap is the driver's semantic tap
+# (the same openDockApp path as the button); the open request is asserted.
+driver on
+hinge 0
+orient portrait
+launch --fixture computer-session-fixture --fixture computer-session-available-fixture --fixture computer-control-active --fixture computer-reconnect --fixture computer-dock --fixture no-hardware-keyboard
+assert --path computer.hasPicture --equals true --timeout 30
+assert --path computer.controlling --equals true --timeout 15
+assert --path computer.dockAvailable --equals true --timeout 10
+assert --path computer.openedApps --equals '[]'
+driver off
+wait --id computer-session-mini-dock --timeout 15
+wait --id computer-session-key-escape --timeout 10
+shot computer-dock-row-duo-folded
+swipe left --in computer-session-mini-dock --optional
+pause 1
+wait --id computer-session-dock-app:com.apple.dt.Xcode --timeout 10
+driver on
+tap --id computer-session-dock-app:com.apple.dt.Xcode
+assert --path computer.openedApps --equals '["com.apple.dt.Xcode"]' --timeout 10
+assert --path computer.controlling --equals true
+driver off
+pause 2
+shot computer-dock-row-duo-folded-opened
